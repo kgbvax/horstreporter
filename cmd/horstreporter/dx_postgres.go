@@ -171,6 +171,7 @@ type rawSpotRow struct {
 	band               string
 	source4            string
 	sc, rc, sl, rl, md string
+	rawOnly            bool // stored for history only, feeds no baseline (observeRawOnly)
 }
 
 type dxPulseRegionBaselineDailyKey struct {
@@ -940,6 +941,7 @@ func (s *dxPostgresStore) ensureDxBaselineCluster(ctx context.Context) error {
 		SELECT spot_time, band, sender_locator, receiver_locator, signal_report_db
 		FROM dx_raw_spots
 		WHERE source_type = 'mqtt'
+		  AND sender_locator <> '' AND receiver_locator <> '' -- the live gate (dxBaselineObserveGate)
 		ORDER BY spot_time ASC
 	`)
 	if err != nil {
@@ -1082,12 +1084,9 @@ func dxPulseRegionBaselineKeysForSpot(ts int64, band string, senderLoc string, r
 	return keys
 }
 
-func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTier, snrTier int) error {
-	// Precompute the derived dx_raw_spots columns BEFORE taking the store lock
-	// (these only depend on m) so flushRawSpots can emit a multi-VALUES INSERT
-	// without recomputing per row and so the ingest lock critical section isn't
-	// extended by the normalization/geo work.
-	row := rawSpotRow{
+// newRawSpotRow precomputes the derived dx_raw_spots columns of a spot.
+func newRawSpotRow(m MQTTMessage, band string) rawSpotRow {
+	return rawSpotRow{
 		m:       m,
 		band:    band,
 		source4: normalizeSource4(m.SL),
@@ -1097,6 +1096,30 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 		rl:      strings.ToUpper(strings.TrimSpace(m.RL)),
 		md:      strings.ToUpper(strings.TrimSpace(m.MD)),
 	}
+}
+
+// observeRawOnly queues a spot for dx_raw_spots without touching any baseline
+// counter (see dxRawOnlyGate).
+func (s *dxPostgresStore) observeRawOnly(m MQTTMessage, band string) {
+	row := newRawSpotRow(m, band)
+	row.rawOnly = true
+	s.mu.Lock()
+	s.pendingRawSpots = append(s.pendingRawSpots, row)
+	s.trimPendingRawSpotsLocked()
+	s.pendingCount++
+	shouldFlush := s.pendingCount >= dxBaselineFlushMaxPending
+	s.mu.Unlock()
+	if shouldFlush {
+		s.signalFlush()
+	}
+}
+
+func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTier, snrTier int) error {
+	// Precompute the derived dx_raw_spots columns BEFORE taking the store lock
+	// (these only depend on m) so flushRawSpots can emit a multi-VALUES INSERT
+	// without recomputing per row and so the ingest lock critical section isn't
+	// extended by the normalization/geo work.
+	row := newRawSpotRow(m, band)
 
 	// Live-only late-spot clamp (Almanac KTD6): region keys from spots outside
 	// [now − 24 h, now + 10 min] are dropped and counted, so no spot can land
@@ -1199,7 +1222,7 @@ func (s *dxPostgresStore) flushRawSpots(ctx context.Context) error {
 		}
 		chunk := rows[start:end]
 		for _, row := range chunk {
-			if row.m.T > 0 && almanacRegionTimestampAccepted(row.m.T, flushNow) &&
+			if !row.rawOnly && row.m.T > 0 && almanacRegionTimestampAccepted(row.m.T, flushNow) &&
 				(minSpotTime == 0 || row.m.T < minSpotTime) {
 				minSpotTime = row.m.T
 			}

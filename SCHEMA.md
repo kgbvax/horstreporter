@@ -75,7 +75,7 @@ Raw event store for MQTT, RBN and WSPR spots (older rows may carry `source_type=
 | `band` | `TEXT` | NOT NULL | Band token |
 | `sender_callsign` | `TEXT` | NOT NULL | Sender/source callsign |
 | `receiver_callsign` | `TEXT` | NOT NULL | Receiver/destination callsign |
-| `sender_locator` | `TEXT` | NOT NULL | Sender locator |
+| `sender_locator` | `TEXT` | NOT NULL | Sender locator; empty for an MQTT spot whose sender sent no grid (FT8 nonstandard call such as `DL9ET/A`). Those rows serve history and activity only: no baseline counts them, live or in a backfill (`dxRawOnlyGate`) |
 | `receiver_locator` | `TEXT` | NOT NULL | Receiver locator |
 | `mode` | `TEXT` | NOT NULL | Mode (`FT8`, `FT4`, `CW`, ...; legacy `DXCLUSTER`) |
 | `signal_report_db` | `INTEGER` | NOT NULL | Signal report (dB) |
