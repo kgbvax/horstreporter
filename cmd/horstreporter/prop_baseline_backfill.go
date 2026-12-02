@@ -209,8 +209,13 @@ func (s *dxPostgresStore) backfillPropBaselineChunk(ctx context.Context, prof pr
 		if err := collect(pass1, wStart, wEnd); err != nil {
 			return err
 		}
-		if err := collect(pass2, wStart, wEnd); err != nil {
-			return err
+		// pass2 counts rows with only the receiver end located. Live MQTT spots
+		// like that never fed the baseline (propBaselineEngine.Observe needs
+		// both ends); they reach dx_raw_spots for history only (dxRawOnlyGate).
+		if prof.InternalTag != "mqtt" {
+			if err := collect(pass2, wStart, wEnd); err != nil {
+				return err
+			}
 		}
 		time.Sleep(propBaselineChunkSleep)
 	}

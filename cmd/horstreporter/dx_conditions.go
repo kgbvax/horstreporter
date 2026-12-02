@@ -530,9 +530,30 @@ func dxBaselineObserveGate(m MQTTMessage) (string, bool) {
 	return band, true
 }
 
+// dxRawOnlyGate admits the spots that fail dxBaselineObserveGate only because
+// the sender locator is missing: a known band and a receiver locator. FT8
+// messages with a nonstandard call (DL9ET/A, a compound call, a hashed call)
+// carry no grid, so PSKReporter knows no sender locator for them. They go to
+// dx_raw_spots (history, activity) but feed no baseline.
+func dxRawOnlyGate(m MQTTMessage) (string, bool) {
+	band := normalizeBand(m.B)
+	if band == "" || strings.TrimSpace(m.SL) != "" || strings.TrimSpace(m.RL) == "" {
+		return "", false
+	}
+	return band, true
+}
+
 func (e *DxBaselineEngine) Observe(m MQTTMessage) {
 	band, ok := dxBaselineObserveGate(m)
 	if !ok {
+		if band, raw := dxRawOnlyGate(m); raw {
+			e.mu.RLock()
+			st := e.store
+			e.mu.RUnlock()
+			if st != nil {
+				st.observeRawOnly(m, band)
+			}
+		}
 		return
 	}
 	sl := strings.ToUpper(strings.TrimSpace(m.SL))
