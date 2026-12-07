@@ -699,6 +699,11 @@ body[data-theme="dark"] .band-lab-decision-badge.is-wait {
 body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     background: color-mix(in srgb, var(--heat) 50%, var(--bg-color));
 }
+/* Column hover (Day / Trend): a faint tint down the hovered region's column.
+   An inset shadow, not a background, so it also lies over the Heat tint. */
+.wspr-matrix-table .is-col-hover {
+    box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--text-color) 8%, transparent);
+}
 .wspr-heat-key {
     white-space: nowrap;
 }
