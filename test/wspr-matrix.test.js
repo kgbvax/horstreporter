@@ -916,6 +916,40 @@ describe('wspr-matrix keyboard grid', () => {
         expect(tabStops().map(at)).toEqual(['15m/AS']);
     });
 
+    for (const look of ['day', 'trend']) {
+        it(`${look}: hovering a cell or header tints its region column, across re-renders`, async () => {
+            runtime.style = look;
+            await openWith(payload());
+            const table = () => document.querySelector('.wspr-matrix-table');
+            const tinted = () => Array.from(table().querySelectorAll('.is-col-hover'))
+                .map((el) => `${el.tagName}:${el.getAttribute('data-band') || ''}/${el.getAttribute('data-region')}`);
+            const over = (el) => el.dispatchEvent(new Event('pointerover', { bubbles: true }));
+
+            // An empty cell (15m/NA) still tints its column.
+            over(table().querySelector('td[data-band="15m"][data-region="NA"]'));
+            expect(tinted()).toEqual(['TH:/NA', 'TD:20m/NA', 'TD:15m/NA', 'TD:10m/NA']);
+
+            over(table().querySelector('th[data-region="JA"]'));
+            expect(tinted()).toEqual(['TH:/JA', 'TD:20m/JA', 'TD:15m/JA', 'TD:10m/JA']);
+
+            // Next poll rebuilds the table: the column stays tinted.
+            mockFetch(payload({ ja: { spot_count: 1300 } }));
+            runtime.lastFetchedAt = 0;
+            const { updateWsprMatrix } = await import('../static/wspr-matrix.js');
+            await updateWsprMatrix();
+            await new Promise((r) => setTimeout(r, 0));
+            expect(cellAt('20m', 'JA').getAttribute('aria-label')).toContain('1,300 spots');
+            expect(tinted()).toEqual(['TH:/JA', 'TD:20m/JA', 'TD:15m/JA', 'TD:10m/JA']);
+
+            // The row header is not a region column; leaving the table clears it.
+            over(table().querySelector('tbody th[role="rowheader"]'));
+            expect(tinted()).toEqual([]);
+            over(cellAt('20m', 'EU'));
+            table().dispatchEvent(new Event('pointerleave'));
+            expect(tinted()).toEqual([]);
+        });
+    }
+
     it('falls back to the grid tab stop when the focused cell is gone', async () => {
         await openWith(payload());
         cellAt('15m', 'AS').focus();

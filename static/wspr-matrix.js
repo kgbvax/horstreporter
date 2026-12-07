@@ -94,6 +94,7 @@ function surgeStrength(cell) {
 }
 
 const runtime = {
+    hoverRegion: '',
     enabled: false,
     pollTimer: null,
     abortController: null,
@@ -521,7 +522,7 @@ function renderMatrix() {
         html += `<th scope="col" role="columnheader" class="wspr-strip-head"><span class="wspr-sr-only">Regions against their normal</span>${stripAxisHtml()}</th>`;
     } else {
         for (const region of regions) {
-            html += `<th scope="col" role="columnheader" class="wspr-matrix-region" title="${escapeHtml(regionNames[region] || region)}">${region}</th>`;
+            html += `<th scope="col" role="columnheader" class="wspr-matrix-region" data-region="${region}" title="${escapeHtml(regionNames[region] || region)}">${region}</th>`;
         }
     }
     html += '</tr></thead><tbody>';
@@ -558,6 +559,7 @@ function renderMatrix() {
     attachSourceChipHandlers(body);
     const table = body.querySelector('.wspr-matrix-table');
     attachGridHandlers(table);
+    if (runtime.hoverRegion) setHoverColumn(table, runtime.hoverRegion);
     const drill = findCell(table, state.drillDownBand, state.drillDownRegion);
     const first = table.querySelector('.wspr-matrix-cell');
     if (drill || first) setRovingCell(drill || first);
@@ -815,11 +817,29 @@ function attachGridHandlers(table) {
         toggleDrillDown(td.getAttribute('data-band'), td.getAttribute('data-region'));
     });
     table.addEventListener('keydown', onGridKeydown);
+    // Column hover (Day / Trend): tint the hovered region's whole column so
+    // a region reads easily across the bands. The dot strip has no region
+    // columns (its dots are not table cells), so nothing matches there.
+    table.addEventListener('pointerover', (e) => {
+        const cell = e.target.closest?.('th[data-region], td[data-region]');
+        setHoverColumn(table, cell && table.contains(cell) ? cell.getAttribute('data-region') : '');
+    });
+    table.addEventListener('pointerleave', () => setHoverColumn(table, ''));
     // A clicked (or otherwise focused) cell becomes the tab stop.
     table.addEventListener('focusin', (e) => {
         const td = e.target.closest?.('.wspr-matrix-cell');
         if (td) setRovingCell(td);
     });
+}
+
+function setHoverColumn(table, region) {
+    runtime.hoverRegion = region;
+    if ((table.dataset.hoverRegion || '') === region) return;
+    table.dataset.hoverRegion = region;
+    table.querySelectorAll('.is-col-hover').forEach((el) => el.classList.remove('is-col-hover'));
+    if (!region) return;
+    table.querySelectorAll(`th[data-region="${region}"], td[data-region="${region}"]`)
+        .forEach((el) => el.classList.add('is-col-hover'));
 }
 
 // --- Drill-down -------------------------------------------------------------
@@ -915,6 +935,7 @@ export const __test = {
         runtime.heat = false;
         runtime.rowExtras = null;
         runtime.detailRetryKey = '';
+        runtime.hoverRegion = '';
     },
     invalidateCache,
     toggleSource,
