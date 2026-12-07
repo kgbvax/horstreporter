@@ -1612,8 +1612,13 @@ document.getElementById('btn-geo')?.addEventListener('click', () => {
     );
 });
 
-document.getElementById('qth')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+// Enter in the locator/callsign field applies the typed value as the new
+// target (always a fresh start), instead of the form's implicit submit, which
+// toggles start/stop. Delegated on the form: #qth is mounted by the Svelte
+// bundle (dist/horst-ui.js), which loads after app.js, so a direct
+// getElementById('qth') listener here would never attach.
+document.getElementById('fetch-form')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target?.id === 'qth' && !e.isComposing) {
         e.preventDefault();
         const btnSubmit = document.getElementById('btn-submit');
         if (btnSubmit) setSubmitMode(btnSubmit, 'go');
