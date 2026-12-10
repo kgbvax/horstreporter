@@ -134,6 +134,30 @@ Spot fields: `lat`, `lng` float; `snr` int; `ageSeconds`; `locator` (the far
 end); `reporterLocator` (omitempty); `sourceType`
 (`"mqtt"`|`"rbn"`|`"wspr"`); `band`. v1 has no ids and no resume.
 
+**`calls=true` (v1 only, opt-in)** — for machine clients. Each spot frame
+also carries these fields, after `band`:
+
+- `sender`, `receiver`: the transmitting and the receiving callsign, for every
+  source. RBN and WSPR store the reporting station first, so the server swaps
+  them back.
+- `mode`: for example `"FT8"`, `"FT4"`, `"CW"`, `"WSPR"`.
+- `senderLocator`: the locator of the transmitting station.
+- `t`: the spot time, Unix seconds.
+- `f`: the absolute frequency in Hz. PSKReporter sends it as `f`. For RBN and
+  WSPR the server converts the kHz value. The field is absent when it is 0.
+- `t_tx`: the start of the transmit period, Unix seconds (PSKReporter `t_tx`,
+  about 96 percent of reports). The field is absent when it is 0.
+
+```
+data: {"lat":…,"lng":…,"snr":-14,"ageSeconds":5,"locator":"KN57","reporterLocator":"KN57WE","sourceType":"mqtt","band":"40m","sender":"DL9ET","receiver":"UW5ZM","mode":"FT8","senderLocator":"JO32WE","t":1795479045,"f":7075404,"t_tx":1795479030}
+```
+
+Without `calls=true`, the v1 frame is unchanged. The v2 wire ignores
+`calls`. `calls=1` is the same as `calls=true`. Example requests:
+`/api/stream?qth=JO32&surroundings=true&enabled_bands=40m&minutes=15&calls=true&include_rbn=false&include_wspr=false`
+(reports near a square) and `/api/stream?qth=DL9ET&minutes=15&calls=true`
+(reports of one callsign).
+
 **v2 (`v=2`, opt-in; used by the web app)** — compact tuples in batched frames,
 about a quarter of the v1 bytes:
 

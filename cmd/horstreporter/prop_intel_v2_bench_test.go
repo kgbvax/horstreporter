@@ -26,7 +26,7 @@ func v2Window(n, minutes int) []MQTTMessage {
 	for i := range hist {
 		switch {
 		case i%20 < 6:
-			hist[i].Source, hist[i].MD, hist[i].TXPower = "wspr", "WSPR", []int{20, 23, 37, 43}[i%4]
+			hist[i].Source, hist[i].MD, hist[i].TXPower = "wspr", "WSPR", []int32{20, 23, 37, 43}[i%4]
 		case i%20 == 19:
 			hist[i].Source, hist[i].MD = "rbn", "CW"
 		default:

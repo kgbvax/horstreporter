@@ -86,6 +86,10 @@ func matchAndCreateSpotRef(client *Client, m MQTTMessage, now int64) (Spot, bool
 		Sender:          m.SC,
 		Receiver:        m.RC,
 		T:               m.T,
+		Mode:            m.MD,
+		SenderLocator:   senderLocatorForMessage(m),
+		FreqHz:          freqHzForMessage(m),
+		TTx:             int64(m.TTx),
 	}, true
 }
 

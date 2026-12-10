@@ -329,7 +329,7 @@ func wsprMessageFromRow(s wsprSpot, now int64) (MQTTMessage, bool) {
 		MD:      "WSPR",
 		F:       float64(s.Frequency) / 1000.0, // Hz → kHz
 		Source:  "wspr",
-		TXPower: s.Power,
+		TXPower: int32(s.Power),
 	}
 	if m.SC == "" || m.RC == "" {
 		return MQTTMessage{}, false

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"strings"
 
 	"horstreporter/internal/maidenhead"
@@ -22,6 +23,35 @@ type Spot struct {
 	// time (exact spot time for the v2 wire) and its hub sequence number.
 	T   int64  `json:"-"`
 	Seq uint64 `json:"-"`
+
+	// Machine-client fields, serialized only by the opt-in calls=true v1
+	// stream (toStreamSpotCalls). Mode is the message's MD; SenderLocator is
+	// the transmitting station's locator (PSKReporter SL; RBN/WSPR RL, since
+	// those ingests put the reporting station in SC/SL). FreqHz is the
+	// absolute frequency in Hz (PSKReporter `f`, else the RBN/WSPR kHz value
+	// scaled); TTx the transmit period start (PSKReporter `t_tx`), 0 = unknown.
+	Mode          string `json:"-"`
+	SenderLocator string `json:"-"`
+	FreqHz        int64  `json:"-"`
+	TTx           int64  `json:"-"`
+}
+
+// isReporterFirstSource reports whether the ingest stores the reporting
+// (receiving) station in SC/SL and the heard station in RC/RL (RBN, WSPR).
+func isReporterFirstSource(src string) bool {
+	return src == "rbn" || src == "wspr"
+}
+
+// freqHzForMessage returns the message's absolute frequency in Hz: the
+// PSKReporter `f` when present, else the RBN/WSPR kHz value scaled.
+func freqHzForMessage(m MQTTMessage) int64 {
+	if m.FreqHz > 0 {
+		return m.FreqHz
+	}
+	if m.F > 0 {
+		return int64(math.Round(m.F * 1000))
+	}
+	return 0
 }
 
 func sourceTypeForMessage(m MQTTMessage) string {
@@ -40,6 +70,15 @@ func reporterLocatorForMessage(m MQTTMessage) string {
 		return strings.ToUpper(strings.TrimSpace(m.SL))
 	}
 	return strings.ToUpper(strings.TrimSpace(m.RL))
+}
+
+// senderLocatorForMessage is the transmitting station's square, the
+// counterpart of reporterLocatorForMessage.
+func senderLocatorForMessage(m MQTTMessage) string {
+	if isReporterFirstSource(sourceTypeForMessage(m)) {
+		return strings.ToUpper(strings.TrimSpace(m.RL))
+	}
+	return strings.ToUpper(strings.TrimSpace(m.SL))
 }
 
 // matchCall checks for an exact callsign match, or a match with common prefix/suffix modifiers (e.g., W1AW/P, DL/W1AW).
@@ -152,6 +191,10 @@ func matchAndCreateSpot(client *Client, m MQTTMessage, now int64) (Spot, bool) {
 		Sender:          m.SC,
 		Receiver:        m.RC,
 		T:               m.T,
+		Mode:            m.MD,
+		SenderLocator:   senderLocatorForMessage(m),
+		FreqHz:          freqHzForMessage(m),
+		TTx:             int64(m.TTx),
 	}, true
 }
 

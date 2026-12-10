@@ -20,7 +20,7 @@ func makeWSPRSpot(ts int64, band, senderLoc, receiverLoc string, snr, powerDbm i
 		B:       band,
 		MD:      "WSPR",
 		Source:  "wspr",
-		TXPower: powerDbm,
+		TXPower: int32(powerDbm),
 	}
 }
 

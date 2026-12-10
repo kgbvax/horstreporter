@@ -38,7 +38,10 @@ type streamRequest struct {
 	surroundings bool
 	minutes      int
 	v2           bool
-	filter       streamClientFilter
+	// calls (calls=true, v1 only): spot frames also carry callsigns, mode,
+	// sender locator, spot time, frequency and t_tx (toStreamSpotCalls).
+	calls  bool
+	filter streamClientFilter
 
 	// Resume (v2 only). sinceRaw is the Last-Event-ID header, else `since`.
 	sinceRaw   string
@@ -68,6 +71,7 @@ func parseStreamRequest(r *http.Request) (streamRequest, error) {
 		v2:           q.Get("v") == "2",
 		filter:       streamFilterFromQuery(q, "", true),
 	}
+	req.calls = !req.v2 && parseOptInFlag(q.Get("calls"))
 	if req.v2 {
 		req.sinceRaw = strings.TrimSpace(r.Header.Get("Last-Event-ID"))
 		if req.sinceRaw == "" {
@@ -86,6 +90,12 @@ func parseStreamRequest(r *http.Request) (streamRequest, error) {
 	return req, nil
 }
 
+// parseOptInFlag reads a boolean query flag that defaults to false.
+func parseOptInFlag(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	return strings.EqualFold(raw, "true") || raw == "1"
+}
+
 // streamWriter serializes stream frames onto the (optionally gzipped)
 // response and tracks flush accounting.
 type streamWriter struct {
@@ -95,6 +105,7 @@ type streamWriter struct {
 	buf       []byte
 	lastWrite time.Time
 	err       error
+	calls     bool // v1 frames use toStreamSpotCalls
 }
 
 func newStreamWriter(cw *countingResponseWriter, gz *gzip.Writer) *streamWriter {
@@ -136,7 +147,12 @@ func (s *streamWriter) heartbeat() error {
 // writeSpotsV1 writes one `data:` frame per spot (the original wire format).
 func (s *streamWriter) writeSpotsV1(spots []Spot) {
 	for _, spot := range spots {
-		b, _ := json.Marshal(toStreamSpot(spot))
+		var b []byte
+		if s.calls {
+			b, _ = json.Marshal(toStreamSpotCalls(spot))
+		} else {
+			b, _ = json.Marshal(toStreamSpot(spot))
+		}
 		s.buf = append(s.buf[:0], "data: "...)
 		s.buf = append(s.buf, b...)
 		s.buf = append(s.buf, "\n\n"...)
@@ -287,6 +303,7 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		defer gz.Close()
 	}
 	sw := newStreamWriter(cw, gz)
+	sw.calls = req.calls
 
 	if area != nil {
 		b, _ := json.Marshal(area)
