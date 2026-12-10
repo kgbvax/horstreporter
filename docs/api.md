@@ -780,7 +780,9 @@ with `qth=<grid4>&surroundings=true&minutes=15&modes=FT8,FT4`.
 Params: `qth` (QTH resolution as above, but it must be a Maidenhead locator;
 missing, a callsign, or not a locator → `400`), `surroundings` (`true` = the
 3×3 block), `minutes` (default 15, max 60), `modes` (comma-separated, default
-`FT8,FT4`, case-insensitive).
+`FT8,FT4`, case-insensitive), `min_receivers` (default 1; rows with fewer
+receivers are dropped, and `count` counts only the rows that remain; a value
+that is not a whole number above 1 means 1).
 
 Only PSKReporter reports count (no RBN, no WSPR). A report counts when its
 receiver locator lies in one of the area squares and its mode is in `modes`.
@@ -791,13 +793,19 @@ Response:
 ```json
 {"generated_at":1764180000,"qth":"JO62","squares":["JO51","JO52","JO53","JO61","JO62","JO63","JO71","JO72","JO73"],
  "window_minutes":15,"count":1,
- "stations":[{"call":"K1ABC","band":"20m","mode":"FT8","grid":"FN42"}]}
+ "stations":[{"call":"K1ABC","band":"20m","mode":"FT8","grid":"FN42","receivers":2}]}
 ```
 
 - One row per sender call, band, and mode, however many receivers heard it.
 - `grid` is the sender locator as reported; when a sender reported several
   locators in the window, it is the one of the latest report (empty when no
   report carried one).
+- `receivers` is the number of different receiver calls in the area squares
+  that reported this sender call on this band in this mode in the window.
+  Receiver calls are compared in upper case. Reports without a receiver call
+  do not add to it, so a row can show `0`. Repeated reports by the same
+  receiver count once. A client that reads a row without `receivers` talks to
+  an older server and must keep the row.
 - Rows are sorted by band (as a string), then call, then mode.
 
 ### `GET /api/stats` — server counters

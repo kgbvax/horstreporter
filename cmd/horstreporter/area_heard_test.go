@@ -16,10 +16,11 @@ type areaHeardTestResponse struct {
 	WindowMinutes int      `json:"window_minutes"`
 	Count         int      `json:"count"`
 	Stations      []struct {
-		Call string `json:"call"`
-		Band string `json:"band"`
-		Mode string `json:"mode"`
-		Grid string `json:"grid"`
+		Call      string `json:"call"`
+		Band      string `json:"band"`
+		Mode      string `json:"mode"`
+		Grid      string `json:"grid"`
+		Receivers int    `json:"receivers"`
 	} `json:"stations"`
 }
 
@@ -172,6 +173,79 @@ func TestAreaHeardRowsAreSorted(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("run %d: rows = %v, want %v", i, got, want)
+		}
+	}
+}
+
+func TestAreaHeardCountsDistinctReceiversInTheArea(t *testing.T) {
+	now := time.Now().Unix()
+	withAreaHeardHistory(t, []MQTTMessage{
+		// K1ABC: two receivers in the area, one of them twice and once in lower case.
+		{T: now - 120, SC: "K1ABC", SL: "FN42", RC: "DL1AAA", RL: "JO62QM", B: "20m", MD: "FT8"},
+		{T: now - 90, SC: "K1ABC", SL: "FN42", RC: "dl1aaa", RL: "JO62QM", B: "20m", MD: "FT8"},
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: "DL2BBB", RL: "JO51AB", B: "20m", MD: "FT8"},
+		// A receiver outside the area does not count.
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: "W1OUT", RL: "FN42", B: "20m", MD: "FT8"},
+		// W2DEF: the same receiver twice gives 1.
+		{T: now - 120, SC: "W2DEF", SL: "FN31", RC: "DL1AAA", RL: "JO62QM", B: "20m", MD: "FT8"},
+		{T: now - 60, SC: "W2DEF", SL: "FN31", RC: "DL1AAA", RL: "JO62QM", B: "20m", MD: "FT8"},
+		// Another band and another mode are other rows with their own counts.
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: "DL3CCC", RL: "JO62QM", B: "40m", MD: "FT8"},
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: "DL3CCC", RL: "JO62QM", B: "20m", MD: "FT4"},
+	})
+	_, resp := getAreaHeard(t, areaHeardQuery)
+	got := map[string]int{}
+	for _, s := range resp.Stations {
+		got[s.Band+" "+s.Call+" "+s.Mode] = s.Receivers
+	}
+	want := map[string]int{"20m K1ABC FT8": 2, "20m W2DEF FT8": 1, "40m K1ABC FT8": 1, "20m K1ABC FT4": 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("receivers = %v, want %v", got, want)
+	}
+}
+
+func TestAreaHeardSkipsEmptyReceiverCalls(t *testing.T) {
+	now := time.Now().Unix()
+	withAreaHeardHistory(t, []MQTTMessage{
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: "", RL: "JO62QM", B: "20m", MD: "FT8"},
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: " ", RL: "JO62QM", B: "20m", MD: "FT8"},
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: "DL1AAA", RL: "JO62QM", B: "20m", MD: "FT8"},
+	})
+	_, resp := getAreaHeard(t, areaHeardQuery)
+	if len(resp.Stations) != 1 || resp.Stations[0].Receivers != 1 {
+		t.Fatalf("stations = %+v, want one row with 1 receiver", resp.Stations)
+	}
+}
+
+func TestAreaHeardMinReceiversDropsRows(t *testing.T) {
+	now := time.Now().Unix()
+	withAreaHeardHistory(t, []MQTTMessage{
+		{T: now - 120, SC: "K1ABC", SL: "FN42", RC: "DL1AAA", RL: "JO62QM", B: "20m", MD: "FT8"},
+		{T: now - 60, SC: "K1ABC", SL: "FN42", RC: "DL2BBB", RL: "JO51AB", B: "20m", MD: "FT8"},
+		{T: now - 60, SC: "W2DEF", SL: "FN31", RC: "DL1AAA", RL: "JO62QM", B: "20m", MD: "FT8"},
+	})
+	cases := []struct {
+		param string
+		want  []string
+	}{
+		{"", []string{"K1ABC", "W2DEF"}},
+		{"&min_receivers=1", []string{"K1ABC", "W2DEF"}},
+		{"&min_receivers=0", []string{"K1ABC", "W2DEF"}},
+		{"&min_receivers=x", []string{"K1ABC", "W2DEF"}},
+		{"&min_receivers=2", []string{"K1ABC"}},
+		{"&min_receivers=3", nil},
+	}
+	for _, c := range cases {
+		rec, resp := getAreaHeard(t, areaHeardQuery+c.param)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%q: status = %d", c.param, rec.Code)
+		}
+		var got []string
+		for _, s := range resp.Stations {
+			got = append(got, s.Call)
+		}
+		if !reflect.DeepEqual(got, c.want) || resp.Count != len(c.want) {
+			t.Errorf("%q: calls = %v, count = %d, want %v", c.param, got, resp.Count, c.want)
 		}
 	}
 }
