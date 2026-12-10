@@ -30,12 +30,24 @@ type MQTTMessage struct {
 	// surfaces via toStreamSpot.sourceType, never the raw MQTT payload.
 	Source string `json:"-"`
 
+	// FreqHz is the PSKReporter payload's absolute frequency in Hz (`f`).
+	// Zero when the payload has none (the minimal {"t","rp"} shape) and for
+	// RBN/WSPR, which carry their frequency in F (kHz). Surfaced only by the
+	// opt-in calls=true v1 stream (toStreamSpotCalls).
+	FreqHz int64 `json:"f"`
+
+	// TTx is the start of the sender's transmit period, Unix seconds
+	// (PSKReporter `t_tx`; zero when absent). uint32 (valid until 2106) keeps
+	// MQTTMessage inside its 152-byte budget (TestMQTTMessageStaysCompact).
+	TTx uint32 `json:"t_tx"`
+
 	// TXPower is the reported transmitter power in dBm (wspr.live convention).
 	// Populated only by the WSPR ingest path (wspr.go handleWSPRSpot). Zero
 	// for all other sources. Used by the WSPR propagation-intelligence nowcast
 	// to compute SSB/CW viability from a SNR+Power budget model. json:"-" —
 	// never in the raw MQTT payload; carried in hub.history for the nowcast.
-	TXPower int `json:"-"`
+	// int32 packs it beside TTx (see the size budget above).
+	TXPower int32 `json:"-"`
 }
 
 func startMQTT() {

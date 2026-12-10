@@ -79,7 +79,7 @@ func buildLatencyHistory(count int) []MQTTMessage {
 			m.SC = "RXCALL"
 			m.RC = "TXCALL"
 			m.RP = rng.Intn(30) - 25
-			m.TXPower = []int{20, 23, 37, 43}[rng.Intn(4)]
+			m.TXPower = []int32{20, 23, 37, 43}[rng.Intn(4)]
 		}
 		out = append(out, m)
 	}

@@ -200,6 +200,55 @@ func toStreamSpot(spot Spot) streamSpot {
 	}
 }
 
+// streamSpotCalls is the v1 spot frame with calls=true: the default frame's
+// fields in the same order, plus the callsigns, mode, sender locator, spot
+// time, frequency and transmit period start a machine client needs. A
+// separate type keeps the default frame byte-for-byte unchanged.
+type streamSpotCalls struct {
+	Lat             float64 `json:"lat"`
+	Lng             float64 `json:"lng"`
+	SNR             int     `json:"snr"`
+	AgeSeconds      int64   `json:"ageSeconds"`
+	Locator         string  `json:"locator"`
+	ReporterLocator string  `json:"reporterLocator,omitempty"`
+	SourceType      string  `json:"sourceType,omitempty"`
+	Band            string  `json:"band"`
+	Sender          string  `json:"sender"`
+	Receiver        string  `json:"receiver"`
+	Mode            string  `json:"mode"`
+	SenderLocator   string  `json:"senderLocator"`
+	T               int64   `json:"t"`
+	FreqHz          int64   `json:"f,omitempty"`
+	TTx             int64   `json:"t_tx,omitempty"`
+}
+
+// toStreamSpotCalls builds the calls=true frame. sender/receiver are the
+// transmitting and the receiving station for every source: RBN and WSPR
+// store the reporting station in SC (Spot.Sender), so they are swapped back.
+func toStreamSpotCalls(spot Spot) streamSpotCalls {
+	sender, receiver := spot.Sender, spot.Receiver
+	if isReporterFirstSource(spot.SourceType) {
+		sender, receiver = receiver, sender
+	}
+	return streamSpotCalls{
+		Lat:             spot.Lat,
+		Lng:             spot.Lng,
+		SNR:             spot.SNR,
+		AgeSeconds:      spot.AgeSeconds,
+		Locator:         spot.Locator,
+		ReporterLocator: spot.ReporterLocator,
+		SourceType:      spot.SourceType,
+		Band:            spot.Band,
+		Sender:          sender,
+		Receiver:        receiver,
+		Mode:            spot.Mode,
+		SenderLocator:   spot.SenderLocator,
+		T:               spot.T,
+		FreqHz:          spot.FreqHz,
+		TTx:             spot.TTx,
+	}
+}
+
 // streamClientFilter carries the band/SNR filters the browser requests so the
 // server can avoid sending spots the client will immediately discard. This cuts
 // both server-side serialization cost and the on-the-wire byte count.

@@ -96,7 +96,7 @@ func TestScanPropIntelV2WindowMatchesReference(t *testing.T) {
 			msgs[i].RL = string([]byte{letters[rng.Intn(18)], letters[rng.Intn(18)], byte('0' + rng.Intn(10)), byte('0' + rng.Intn(10))})
 		}
 		if i%7 == 0 {
-			msgs[i].TXPower = []int{0, 20, 23, 37, 43}[rng.Intn(5)]
+			msgs[i].TXPower = []int32{0, 20, 23, 37, 43}[rng.Intn(5)]
 		}
 		if i%11 == 0 {
 			msgs[i].T = now - 7200 // outside the window
@@ -269,7 +269,7 @@ func TestScanPropIntelWindowMatchesReference(t *testing.T) {
 			msgs[i].SL = string([]byte{letters[rng.Intn(18)], letters[rng.Intn(18)], byte('0' + rng.Intn(10)), byte('0' + rng.Intn(10))}) + strings.ToLower(string([]byte{letters[rng.Intn(18)], letters[rng.Intn(18)]}))
 		}
 		if i%5 == 0 {
-			msgs[i].TXPower = []int{0, 20, 23, 37, 43}[rng.Intn(5)]
+			msgs[i].TXPower = []int32{0, 20, 23, 37, 43}[rng.Intn(5)]
 		}
 	}
 	cutoff := now - 900
