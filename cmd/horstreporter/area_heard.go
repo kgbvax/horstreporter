@@ -22,6 +22,9 @@ type areaHeardStation struct {
 	Band string `json:"band"`
 	Mode string `json:"mode"`
 	Grid string `json:"grid"`
+	// Receivers is the number of distinct receiver calls in the area that
+	// reported this sender on this band in this mode in the window.
+	Receivers int `json:"receivers"`
 }
 
 type areaHeardResponse struct {
@@ -35,7 +38,8 @@ type areaHeardResponse struct {
 
 // areaHeardHandler serves GET /api/area_heard: the stations that PSKReporter
 // receivers in the area (the qth square, or the 3x3 block with surroundings)
-// heard in the window, one row per sender call, band and mode.
+// heard in the window, one row per sender call, band and mode. Each row
+// carries the number of distinct receivers; min_receivers drops rows below it.
 func areaHeardHandler(w http.ResponseWriter, r *http.Request) {
 	qth, surroundings := resolveQTHQuery(r)
 	if !maidenhead.IsLocator(qth) {
@@ -49,6 +53,11 @@ func areaHeardHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if minutes > maxAreaHeardMinutes {
 		minutes = maxAreaHeardMinutes
+	}
+
+	minReceivers := 1
+	if n, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("min_receivers"))); err == nil && n > 1 {
+		minReceivers = n
 	}
 
 	rawModes := strings.TrimSpace(r.URL.Query().Get("modes"))
@@ -77,7 +86,8 @@ func areaHeardHandler(w http.ResponseWriter, r *http.Request) {
 		grid string
 		t    int64
 	}
-	rows := make(map[rowKey]struct{})
+	// Each row holds the set of distinct receiver calls that reported it.
+	rows := make(map[rowKey]map[string]struct{})
 	// A sender's grid is the locator of its latest report in the window.
 	grids := make(map[string]locAt)
 	for i := range hist {
@@ -105,7 +115,15 @@ func areaHeardHandler(w http.ResponseWriter, r *http.Request) {
 		if call == "" || band == "" {
 			continue
 		}
-		rows[rowKey{call, band, mode}] = struct{}{}
+		key := rowKey{call, band, mode}
+		rcvs, ok := rows[key]
+		if !ok {
+			rcvs = make(map[string]struct{})
+			rows[key] = rcvs
+		}
+		if rc := strings.ToUpper(strings.TrimSpace(m.RC)); rc != "" {
+			rcvs[rc] = struct{}{}
+		}
 		if sl := strings.TrimSpace(m.SL); sl != "" {
 			if prev, ok := grids[call]; !ok || m.T >= prev.t {
 				grids[call] = locAt{grid: sl, t: m.T}
@@ -115,8 +133,14 @@ func areaHeardHandler(w http.ResponseWriter, r *http.Request) {
 	release()
 
 	stations := make([]areaHeardStation, 0, len(rows))
-	for k := range rows {
-		stations = append(stations, areaHeardStation{Call: k.call, Band: k.band, Mode: k.mode, Grid: grids[k.call].grid})
+	for k, rcvs := range rows {
+		if len(rcvs) < minReceivers {
+			continue
+		}
+		stations = append(stations, areaHeardStation{
+			Call: k.call, Band: k.band, Mode: k.mode, Grid: grids[k.call].grid,
+			Receivers: len(rcvs),
+		})
 	}
 	sort.Slice(stations, func(i, j int) bool {
 		a, b := stations[i], stations[j]
