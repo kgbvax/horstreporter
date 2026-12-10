@@ -67,7 +67,7 @@ go run ./cmd/horstreporter -dev -port 8080 -wspr-enable
 
 `cmd/horstoperator-agent` is a local agent. It connects the browser's operator mode to PSTrotator (antenna rotator software) over UDP. It uses a built-in command profile, so you do not write templates.
 
-If you set `-rig-transport`, the agent can also tune your radio through WaveLogGate or Log4OM.
+If you set `-rig-transport waveloggate`, the agent also reads the live frequency and mode of your radio from WaveLogGate. The agent does not tune the radio.
 
 ```bash
 go run ./cmd/horstoperator-agent -listen 127.0.0.1:9955 -station-locator JO62qm

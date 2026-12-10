@@ -293,11 +293,14 @@ Not called by the web UI: `/api/stats`, `/api/prop_intel`,
   (memory *Replay raw-spots gap*). Only its `dxcluster_*` keys go with C1.
 - **K4. RBN and WSPR ingests:** visible as the "RBN spots" / "WSPR spots"
   toggles (`index.html:237-242`) and in the Propagation matrix.
-- **K5. Opmode / operator agent:** a real optional feature. Note:
-  `static/opmode.js` exports `rigTune` and `operate`, and the agent serves
-  `/v1/rig/tune` and `/v1/operate`, but no module imports those two exports
-  (only `getRigBand` is used). That is unwired rig control within a kept feature,
-  not a removal candidate.
+- **K5. Opmode / operator agent:** a real optional feature. Update 2026-12-10:
+  the unused browser functions `rigTune`, `operate` and `getOpModeStation` were
+  removed from `static/opmode.js`, with the `lastTuned` and `rigCapabilities`
+  state that only they used. The agent endpoints `/v1/rig/tune` and
+  `/v1/operate`, the `rigController` interface, the WaveLogGate HTTP tune
+  backend, and the Log4OM backend (`-rig-log4om-addr`, `RIG_LOG4OM_ADDR`) were
+  removed the same day. The WaveLogGate WebSocket readback stays, because the
+  status line and Horst-Kevin read the live frequency and mode from it.
 - **K6. Web Push (`/api/push/*`, `-push-*`):** removed 2026-11-12 in favour of
   Horst-Kevin's desktop nag (surge alerts were repetitive; `deploy.sh` strips the
   flags from prod ARGS).

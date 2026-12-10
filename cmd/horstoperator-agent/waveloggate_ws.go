@@ -15,9 +15,16 @@ import (
 )
 
 // WaveLogGate broadcasts live radio status on a fixed WebSocket port (54322),
-// separate from its HTTP tune callback (54321). See the WaveLogGate manual:
+// separate from its HTTP callback port (54321). See the WaveLogGate manual:
 // https://github.com/wavelog/WaveLogGate — "WebSocket broadcast".
 const waveLogGateWSPort = 54322
+
+// rigStateProvider reports the rig's live operating state (frequency/mode, and
+// split RX). waveLogGateWS implements it from WaveLogGate's WebSocket status
+// broadcast.
+type rigStateProvider interface {
+	RadioState() (rigRadioState, bool)
+}
 
 // rigRadioState is an immutable snapshot of the rig's last-known operating state,
 // sourced from WaveLogGate's WebSocket broadcast. FreqRxHz/ModeRx are populated
@@ -58,7 +65,7 @@ type waveLogGateWS struct {
 	connected bool
 }
 
-// deriveWaveLogGateWSURL turns the tune-callback base URL (e.g.
+// deriveWaveLogGateWSURL turns the WaveLogGate base URL (e.g.
 // http://127.0.0.1:54321) into the WebSocket status URL (ws://127.0.0.1:54322).
 // The WS port is fixed by WaveLogGate; only the host is taken from the base.
 func deriveWaveLogGateWSURL(base string) (string, error) {

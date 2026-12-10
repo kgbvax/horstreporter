@@ -11,9 +11,9 @@ import (
 )
 
 // beamController abstracts the UltraBeam control surface so the HTTP handlers
-// depend on an interface rather than the concrete MQTT client. This mirrors
-// rigController (rig.go) and lets handleBeam be unit-tested with a fake that
-// records published payloads, with no live broker.
+// depend on an interface rather than the concrete MQTT client. It lets
+// handleBeam be unit-tested with a fake that records published payloads, with
+// no live broker.
 type beamController interface {
 	// Publish sets the UltraBeam beam direction by publishing a canonical
 	// ubctrl mode (forward|reverse|bidirectional) to <prefix>/command/mode.

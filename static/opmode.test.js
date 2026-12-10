@@ -302,8 +302,7 @@ describe('opmode status line (Band | Mode | QRG | Antenna)', () => {
         __setOpModeStateForTest({
             enabled: true,
             antenna: null,
-            liveRig: null,
-            lastTuned: null
+            liveRig: null
         });
     });
 
@@ -315,11 +314,10 @@ describe('opmode status line (Band | Mode | QRG | Antenna)', () => {
         expect(document.getElementById('opmode-status-line').style.display).toBe('none');
     });
 
-    it('is hidden when there are no values (no live rig, no last tune)', () => {
+    it('is hidden when there is no live rig readback', () => {
         __setOpModeStateForTest({
             enabled: true,
             liveRig: null,
-            lastTuned: null,
             antenna: { azimuthDeg: 245, mode: 'forward', azimuthOnline: true }
         });
         updateOpModeStatusLine();
@@ -347,30 +345,6 @@ describe('opmode status line (Band | Mode | QRG | Antenna)', () => {
         updateOpModeStatusLine();
         expect(txt('opmode-sl-qrg')).toBe('TX 14.074 / RX 14.080 MHz');
         expect(txt('opmode-sl-mode')).toContain('split');
-    });
-
-    it('falls back to the last commanded tune when no live rig', () => {
-        __setOpModeStateForTest({
-            liveRig: null,
-            lastTuned: { freqHz: 7040000, mode: 'CW' },
-            antenna: null
-        });
-        updateOpModeStatusLine();
-        expect(txt('opmode-sl-band')).toBe('40m');
-        expect(txt('opmode-sl-mode')).toBe('CW');
-        expect(txt('opmode-sl-qrg')).toBe('7.040 MHz');
-        expect(txt('opmode-sl-antenna')).toBe('—');
-    });
-
-    it('prefers live rig over the last commanded tune', () => {
-        __setOpModeStateForTest({
-            liveRig: { freqHz: 21074000, mode: 'USB', split: false, online: true, freqRxHz: null, modeRx: '' },
-            lastTuned: { freqHz: 7040000, mode: 'CW' },
-            antenna: null
-        });
-        updateOpModeStatusLine();
-        expect(txt('opmode-sl-band')).toBe('15m');
-        expect(txt('opmode-sl-qrg')).toBe('21.074 MHz');
     });
 });
 

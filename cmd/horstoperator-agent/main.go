@@ -106,9 +106,8 @@ type serviceConfig struct {
 	PSTHost          string
 	PSTPort          int
 	Station          stationConfig
-	RigTransport     string // none | waveloggate | log4om
-	RigWaveLogGate   string // WaveLogGate callback base URL
-	RigLog4OM        string // Log4OM Remote Control inbound UDP host:port
+	RigTransport     string // none | waveloggate
+	RigWaveLogGate   string // WaveLogGate base URL (live rig readback)
 	EnvFile          string // absolute path to the .env the Settings page reads/writes
 	TaskName         string // Windows scheduled task name, for clean restart-to-apply (optional)
 	LogFile          string // absolute path of the log file, when logging to a file ("" = stderr)
@@ -502,8 +501,8 @@ func decodeJSON[T any](r *http.Request, out *T) error {
 type server struct {
 	cfg    serviceConfig
 	client *pstUDPClient
-	rig    rigController  // nil when -rig-transport=none
-	ub     beamController // nil when UltraBeam control is disabled
+	rig    rigStateProvider // live rig readback; nil when -rig-transport=none
+	ub     beamController   // nil when UltraBeam control is disabled
 
 	pollMu    sync.RWMutex
 	pollState polledAntennaState
@@ -542,13 +541,15 @@ func newServer(cfg serviceConfig) *server {
 	s := &server{cfg: cfg, client: newPSTUDPClient(cfg)}
 	switch strings.ToLower(strings.TrimSpace(cfg.RigTransport)) {
 	case "", "none":
-		// rig control disabled
+		// rig readback disabled
 	case "waveloggate":
-		s.rig = newWaveLogGateBackend(cfg.RigWaveLogGate)
-	case "log4om":
-		s.rig = newLog4OMBackend(cfg.RigLog4OM)
+		// newWaveLogGateWS returns nil when it cannot derive the WebSocket URL;
+		// assign only a real client so s.rig stays a nil interface otherwise.
+		if ws := newWaveLogGateWS(cfg.RigWaveLogGate); ws != nil {
+			s.rig = ws
+		}
 	default:
-		log.Printf("[WARN] unknown -rig-transport %q; rig control disabled", cfg.RigTransport)
+		log.Printf("[WARN] unknown -rig-transport %q; rig readback disabled", cfg.RigTransport)
 	}
 	if cfg.UBEnabled && cfg.UBBrokerURL != "" {
 		s.ub = newUltrabeamClient(cfg)
@@ -677,8 +678,6 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/antenna/rotate", s.handleRotate)
 	mux.HandleFunc("/v1/antenna/mode", s.handleMode)
 	mux.HandleFunc("/v1/antenna/beam", s.handleBeam)
-	mux.HandleFunc("/v1/rig/tune", s.handleRigTune)
-	mux.HandleFunc("/v1/operate", s.handleOperate)
 	mux.HandleFunc("/v1/config", s.handleConfig)
 	mux.HandleFunc("/v1/pst/test", s.handlePSTTest)
 	mux.HandleFunc("/v1/diagnostics", s.handleDiagnostics)
@@ -734,10 +733,6 @@ func (s *server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"control":      s.cfg.ControlPermitted,
 		"mode_control": s.cfg.ControlPermitted,
 		"modes":        s.cfg.AllowedModes,
-	}
-	if s.rig != nil {
-		c := s.rig.Capabilities()
-		capabilities["rig"] = map[string]any{"tune": c.Tune, "preview": c.Preview, "split": c.Split}
 	}
 	if s.ub != nil {
 		// UltraBeam beam-direction control over MQTT. online == broker connected
@@ -843,15 +838,14 @@ func (s *server) handleAntennaState(w http.ResponseWriter, r *http.Request) {
 }
 
 // liveRigState returns the rig's live operating state (frequency/mode, plus split
-// RX) when the backend can report it (WaveLogGate over its WebSocket broadcast),
-// or nil so the JSON omits the block for tune-only backends. Powers the operator
-// status line's Band | Mode | QRG fields.
+// RX) from WaveLogGate's WebSocket broadcast, or nil so the JSON omits the block
+// when no rig readback is configured or no status has arrived. Powers the
+// operator status line's Band | Mode | QRG fields.
 func (s *server) liveRigState() map[string]any {
-	provider, ok := s.rig.(rigStateProvider)
-	if !ok {
+	if s.rig == nil {
 		return nil
 	}
-	st, have := provider.RadioState()
+	st, have := s.rig.RadioState()
 	if !have {
 		return nil
 	}
@@ -1132,9 +1126,8 @@ func main() {
 	beamwidth3db := flag.Float64("beamwidth-3db-deg", envFloatOr("BEAMWIDTH_3DB_DEG", 60), "Antenna 3dB beamwidth reported to UI")
 	allowedModesRaw := flag.String("allowed-modes", envOr("ALLOWED_MODES", "forward,backward,bidirectional"), "Comma-separated allowed antenna modes")
 
-	rigTransport := flag.String("rig-transport", envOr("RIG_TRANSPORT", "none"), "Rig control backend: none|waveloggate|log4om (waveloggate = WaveLogGate HTTP callback; log4om = Log4OM Remote Control UDP; both tune VFO A, preview/split need a future rigctld/FLRig backend)")
-	rigWaveLogGate := flag.String("rig-waveloggate-url", envOr("RIG_WAVELOGGATE_URL", "http://127.0.0.1:54321"), "WaveLogGate callback base URL (used when -rig-transport=waveloggate)")
-	rigLog4OM := flag.String("rig-log4om-addr", envOr("RIG_LOG4OM_ADDR", log4omDefaultAddr), "Log4OM Remote Control inbound UDP host:port (used when -rig-transport=log4om)")
+	rigTransport := flag.String("rig-transport", envOr("RIG_TRANSPORT", "none"), "Live rig readback: none|waveloggate (waveloggate = WaveLogGate WebSocket status broadcast)")
+	rigWaveLogGate := flag.String("rig-waveloggate-url", envOr("RIG_WAVELOGGATE_URL", "http://127.0.0.1:54321"), "WaveLogGate base URL; only its host is used (used when -rig-transport=waveloggate)")
 	trayEnabled := flag.Bool("tray", false, "Run with a Windows tray icon showing live status (Windows only; ignored elsewhere)")
 	logFilePath := flag.String("log-file", envOr("LOG_FILE", ""), "Write logs to this file; the tray (GUI) build has no console, so it defaults to a file next to the exe")
 	debugLogging := flag.Bool("debug-logging", envBoolOr("DEBUG_LOGGING", false), "Verbose logging of all external traffic (PSTrotator UDP + backend/rig HTTP); secrets redacted")
@@ -1203,7 +1196,6 @@ func main() {
 		},
 		RigTransport:   strings.TrimSpace(*rigTransport),
 		RigWaveLogGate: strings.TrimSpace(*rigWaveLogGate),
-		RigLog4OM:      strings.TrimSpace(*rigLog4OM),
 		EnvFile:        envFile,
 		TaskName:       strings.TrimSpace(*taskName),
 		LogFile:        resolvedLogFile,
@@ -1253,11 +1245,9 @@ func main() {
 	log.Printf("[INFO] Control permitted: %v, allowed modes: %s", cfg.ControlPermitted, strings.Join(cfg.AllowedModes, ","))
 	switch strings.ToLower(cfg.RigTransport) {
 	case "waveloggate":
-		log.Printf("[INFO] Rig control: WaveLogGate (tune VFO A) via %s", cfg.RigWaveLogGate)
-	case "log4om":
-		log.Printf("[INFO] Rig control: Log4OM Remote Control (tune VFO A) via UDP %s", cfg.RigLog4OM)
+		log.Printf("[INFO] Rig readback: WaveLogGate via %s", cfg.RigWaveLogGate)
 	default:
-		log.Printf("[INFO] Rig control: disabled (-rig-transport=%s)", cfg.RigTransport)
+		log.Printf("[INFO] Rig readback: disabled (-rig-transport=%s)", cfg.RigTransport)
 	}
 	log.Printf("[INFO] Station: %s (lat=%.6f lng=%.6f locator=%s)", cfg.Station.Name, cfg.Station.Lat, cfg.Station.Lng, strings.ToUpper(cfg.Station.Locator))
 	if cfg.UDPLogTraffic {

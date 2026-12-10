@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,10 +39,9 @@ var configFields = []configField{
 	{Key: "STATION_NAME", Label: "Station name", Help: "Display name", Kind: "text"},
 	{Key: "PST_HOST", Label: "PSTrotator host", Help: "IP/hostname of the PSTrotator PC", Kind: "text"},
 	{Key: "PST_PORT", Label: "PSTrotator UDP port", Help: "Default 12000", Kind: "number"},
-	{Key: "CONTROL_PERMITTED", Label: "Allow control", Help: "Master switch for rotor + rig control. Off = monitor only", Kind: "bool"},
-	{Key: "RIG_TRANSPORT", Label: "Rig control", Help: "How the agent tunes the radio. Log4OM = Remote Control over UDP; WaveLogGate = local HTTP callback.", Kind: "select", Options: []configOption{{"none", "Disabled"}, {"log4om", "Log4OM remote (UDP)"}, {"waveloggate", "WaveLogGate (HTTP)"}}},
-	{Key: "RIG_LOG4OM_ADDR", Label: "Log4OM address", Help: "host:port of Log4OM's Inbound UDP (Connections \u2192 Inbound). Default " + log4omDefaultAddr, Kind: "text"},
-	{Key: "RIG_WAVELOGGATE_URL", Label: "WaveLogGate URL", Help: "WaveLogGate tune callback base, e.g. http://127.0.0.1:54321", Kind: "text"},
+	{Key: "CONTROL_PERMITTED", Label: "Allow control", Help: "Master switch for rotor control. Off = monitor only", Kind: "bool"},
+	{Key: "RIG_TRANSPORT", Label: "Rig readback", Help: "Where the agent reads the live rig frequency and mode. WaveLogGate = its WebSocket status broadcast.", Kind: "select", Options: []configOption{{"none", "Disabled"}, {"waveloggate", "WaveLogGate"}}},
+	{Key: "RIG_WAVELOGGATE_URL", Label: "WaveLogGate URL", Help: "WaveLogGate base URL, e.g. http://127.0.0.1:54321 (only the host is used for the status broadcast)", Kind: "text"},
 	{Key: "ALLOWED_MODES", Label: "Allowed modes", Help: "Comma-separated: forward,backward,bidirectional", Kind: "text"},
 	{Key: "BEAMWIDTH_3DB_DEG", Label: "Beamwidth (°)", Help: "Antenna 3 dB beamwidth shown in UI", Kind: "number"},
 	{Key: "BACKEND_URL", Label: "Backend URL", Help: "HorstReporter server, e.g. https://horstreporter.kgbvax.net", Kind: "text"},
@@ -122,8 +120,6 @@ func (s *server) runningValue(key string) string {
 		return strconv.FormatBool(s.cfg.ControlPermitted)
 	case "RIG_TRANSPORT":
 		return s.cfg.RigTransport
-	case "RIG_LOG4OM_ADDR":
-		return s.cfg.RigLog4OM
 	case "RIG_WAVELOGGATE_URL":
 		return s.cfg.RigWaveLogGate
 	case "ALLOWED_MODES":
@@ -321,14 +317,9 @@ func validateConfig(updates map[string]string) error {
 	}
 	if v, ok := updates["RIG_TRANSPORT"]; ok && v != "" {
 		switch strings.ToLower(v) {
-		case "none", "waveloggate", "log4om":
+		case "none", "waveloggate":
 		default:
-			return fmt.Errorf("rig control must be none, waveloggate, or log4om")
-		}
-	}
-	if v, ok := updates["RIG_LOG4OM_ADDR"]; ok && v != "" {
-		if _, _, err := net.SplitHostPort(v); err != nil {
-			return fmt.Errorf("Log4OM address must be host:port (e.g. %s)", log4omDefaultAddr)
+			return fmt.Errorf("rig readback must be none or waveloggate")
 		}
 	}
 	if v, ok := updates["UB_ENABLED"]; ok && v != "" {
@@ -495,7 +486,6 @@ func restartArgs() []string {
 		"pst-port":            true,
 		"control-permitted":   true,
 		"rig-transport":       true,
-		"rig-log4om-addr":     true,
 		"rig-waveloggate-url": true,
 		"allowed-modes":       true,
 		"beamwidth-3db-deg":   true,
