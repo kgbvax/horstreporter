@@ -228,6 +228,8 @@ func main() {
 	propBaselineFile := flag.String("prop-baseline-file", "prop_baseline.json", "Path to persistent unified per-source climatology storage (JSONL fallback when Postgres is not configured); imports -wspr-climatology-file as WSPR seed on first run")
 	dxPostgresDSN := flag.String("dx-postgres-dsn", "", "Postgres DSN for DX baseline and raw spot storage (falls back to env DX_POSTGRES_DSN, then the built-in default; keep secrets out of argv via the env var)")
 	dxPostgresFailFast := flag.Bool("dx-postgres-fail-fast", true, "Exit immediately when Postgres init/migration fails")
+	mcpEnable := flag.Bool("mcp-enable", false, "Serve a read-only Model Context Protocol endpoint at /mcp (streamable HTTP, stateless)")
+	mcpDefaultQTHFlag := flag.String("mcp-default-qth", "", "Locator or callsign the /mcp tools use when a call carries no qth")
 	rbnEnable := flag.Bool("rbn-enable", false, "Enable optional RBN (Reverse Beacon Network) CW/RTTY telnet ingest")
 	rbnEndpoint := flag.String("rbn-endpoint", "telnet.reversebeacon.net:7000", "RBN raw telnet endpoint (host:port). :7000 = CW/RTTY no-auth; :7001 = FT8 (redundant with PSKReporter)")
 	rbnCallsign := flag.String("rbn-callsign", "", "Callsign sent at the RBN relay's \"enter your call\" prompt (required-in-practice to get a spot stream; no password/auth). Falls back to env RBN_CALLSIGN")
@@ -578,6 +580,11 @@ func main() {
 	// Stations that PSKReporter receivers in an area heard (75auto band survey).
 	appMux.HandleFunc("/api/area_heard", areaHeardHandler)
 	appMux.HandleFunc("/api/history", historyHandler)
+	// Read-only MCP endpoint (mcp.go); the tools call the handlers above in-process.
+	if *mcpEnable {
+		appMux.Handle("/mcp", newMCPHandler(*mcpDefaultQTHFlag))
+		logInfo("MCP endpoint enabled at /mcp (default qth %q)", *mcpDefaultQTHFlag)
+	}
 
 	// dx_raw_spots retention loop: prune rows older than the configured
 	// window once an hour. Disabled when retention is set to 0 days.

@@ -808,6 +808,37 @@ Response:
   an older server and must keep the row.
 - Rows are sorted by band (as a string), then call, then mode.
 
+### `POST /mcp` — Model Context Protocol endpoint (opt-in)
+
+A read-only MCP server over streamable HTTP, in stateless mode with JSON responses. The endpoint exists only when the server runs with `-mcp-enable`. LLM clients (Claude Code, Claude Desktop) use it to ask about conditions in plain terms. The code is in `mcp.go` and `mcp_tools_*.go`.
+
+Each tool calls the handlers on this page in-process, so the same QTH resolution, `rings=auto`, late-feed shift, caches and timeouts apply. The one exception is `who_heard`, which reads a zero-copy view of the live history. Every answer carries a one-line `summary` and compact data. Conditions answers also carry `feed_lag_seconds` and `area`.
+
+Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign that tools use when a call has no `qth`). At most 8 tool calls run at once, each with a 30 s limit.
+
+| Tool | Compares | Built on |
+|---|---|---|
+| `band_conditions` | each band vs its own normal (activity, reach, trend) | `dx_conditions` |
+| `path_conditions` | band x far-end region vs normal, open flags, silent paths | `prop_intel/v2` from-here, `silent=1` |
+| `whats_unusual` | one ranked list: surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet | `hot_bands`, `prop_intel/v2`, `dx_conditions` |
+| `today_vs_typical` | usual openings now and in the next hours vs live | `almanac`, `prop_intel/v2` |
+| `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
+| `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |
+| `compare_areas` | 2 to 5 areas side by side, each vs its own normal | `dx_conditions` |
+| `rank_bands` | bands for one mode: open regions + log2(vs_normal) | `dx_conditions`, `prop_intel/v2` |
+| `who_heard` | receivers of one callsign, with distance and region | live history |
+| `area_heard` | stations heard by receivers in an area | `area_heard` |
+| `square_details` | one grid square's reports | `square_details` |
+| `feed_status` | feed lag, history size, Postgres flush health | `stats` |
+
+Resources: `horstreporter://reference/bands`, `horstreporter://reference/regions`, `horstreporter://reference/glossary`. Prompt: `should_i_get_on_the_air` (arguments `qth`, `mode`). Without Postgres, `today_vs_typical` and `seasonal_pattern` return a tool error, and the other tools answer with live data only.
+
+To register the endpoint in Claude Code, run:
+
+```bash
+claude mcp add --transport http horstreporter http://localhost:8080/mcp
+```
+
 ### `GET /api/stats` — server counters
 
 No params. Active connections, hub history size/minutes/KB, session totals

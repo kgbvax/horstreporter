@@ -1,0 +1,320 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// mcpTestSession connects an in-memory MCP client to a fresh server.
+func mcpTestSession(t *testing.T, defaultQTH string) *mcp.ClientSession {
+	t.Helper()
+	prev := mcpDefaultQTH
+	mcpDefaultQTH = defaultQTH
+	t.Cleanup(func() { mcpDefaultQTH = prev })
+	ctx := context.Background()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := newMCPServer().Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { cs.Close(); ss.Close() })
+	return cs
+}
+
+func mcpCall(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: protocol error: %v", name, err)
+	}
+	var out map[string]any
+	if !res.IsError && res.StructuredContent != nil {
+		raw, _ := json.Marshal(res.StructuredContent)
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("%s: structured content: %v", name, err)
+		}
+	}
+	return res, out
+}
+
+func mcpErrText(res *mcp.CallToolResult) string {
+	var sb strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			sb.WriteString(tc.Text)
+		}
+	}
+	return sb.String()
+}
+
+func mcpTestHistory(now int64) []MQTTMessage {
+	return []MQTTMessage{
+		{T: now - 300, SC: "DL9ET", SL: "JO32WE", RC: "K1ABC", RL: "FN42AA", B: "20m", MD: "FT8", RP: -12},
+		{T: now - 200, SC: "DL9ET", SL: "JO32WE", RC: "K1ABC", RL: "FN42AA", B: "20m", MD: "FT8", RP: -5},
+		{T: now - 100, SC: "DL9ET", SL: "JO32WE", RC: "VK2XYZ", RL: "QF56AA", B: "20m", MD: "FT8", RP: -20},
+		{T: now - 150, SC: "G4ABC", SL: "IO91AA", RC: "DL1AAA", RL: "JO32AB", B: "40m", MD: "FT8", RP: 3},
+		// RBN stores the skimmer (reporter) first: SC is the receiver.
+		{T: now - 60, SC: "W3LPL", SL: "FM19AA", RC: "DL9ET", RL: "JO32WE", B: "20m", MD: "CW", RP: 18, Source: "rbn"},
+		// Outside the window.
+		{T: now - 3600, SC: "DL9ET", SL: "JO32WE", RC: "JA1AAA", RL: "PM95AA", B: "15m", MD: "FT8", RP: 0},
+	}
+}
+
+func TestMCPListsToolsResourcesPrompts(t *testing.T) {
+	cs := mcpTestSession(t, "")
+	ctx := context.Background()
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"band_conditions", "path_conditions", "whats_unusual", "today_vs_typical", "band_timeline",
+		"seasonal_pattern", "compare_areas", "rank_bands", "who_heard", "area_heard", "square_details", "feed_status"}
+	got := map[string]*mcp.Tool{}
+	for _, tl := range tools.Tools {
+		got[tl.Name] = tl
+	}
+	for _, n := range want {
+		tl := got[n]
+		if tl == nil {
+			t.Errorf("tool %s missing", n)
+			continue
+		}
+		if tl.Annotations == nil || !tl.Annotations.ReadOnlyHint {
+			t.Errorf("tool %s is not marked read-only", n)
+		}
+		if tl.OutputSchema == nil {
+			t.Errorf("tool %s has no output schema", n)
+		}
+	}
+	if len(tools.Tools) != len(want) {
+		t.Errorf("got %d tools, want %d", len(tools.Tools), len(want))
+	}
+	res, err := cs.ListResources(ctx, nil)
+	if err != nil || len(res.Resources) != 3 {
+		t.Fatalf("resources: %v, %d", err, len(res.Resources))
+	}
+	rr, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "horstreporter://reference/regions"})
+	if err != nil || !strings.Contains(rr.Contents[0].Text, "\"KH6\"") {
+		t.Fatalf("regions resource: %v %+v", err, rr)
+	}
+	p, err := cs.GetPrompt(ctx, &mcp.GetPromptParams{Name: "should_i_get_on_the_air", Arguments: map[string]string{"qth": "JO32", "mode": "cw"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := p.Messages[0].Content.(*mcp.TextContent).Text
+	if !strings.Contains(text, "I operate cw from JO32") || !strings.Contains(text, "rank_bands for JO32 with mode cw") {
+		t.Errorf("prompt text: %s", text)
+	}
+}
+
+func TestMCPQTHRequiredWithoutDefault(t *testing.T) {
+	cs := mcpTestSession(t, "")
+	res, _ := mcpCall(t, cs, "band_conditions", map[string]any{})
+	if !res.IsError || !strings.Contains(mcpErrText(res), "qth is required") {
+		t.Fatalf("want qth error, got %+v", res)
+	}
+}
+
+// Every tool must answer (or fail cleanly) without Postgres, and every
+// answer must validate against its own output schema.
+func TestMCPToolsAnswerWithoutPostgres(t *testing.T) {
+	now := time.Now().Unix()
+	withHubHistory(t, mcpTestHistory(now))
+	cs := mcpTestSession(t, "JO32")
+
+	ok := []struct {
+		name string
+		args map[string]any
+	}{
+		{"band_conditions", map[string]any{}},
+		{"path_conditions", map[string]any{"band": "20m"}},
+		{"whats_unusual", map[string]any{}},
+		{"band_timeline", map[string]any{"band": "20m"}},
+		{"rank_bands", map[string]any{"mode": "cw"}},
+		{"compare_areas", map[string]any{"qths": []string{"JO32", "FN42"}}},
+		{"who_heard", map[string]any{"callsign": "dl9et"}},
+		{"area_heard", map[string]any{}},
+		{"square_details", map[string]any{"locator": "FN42"}},
+		{"feed_status", map[string]any{}},
+	}
+	for _, c := range ok {
+		res, out := mcpCall(t, cs, c.name, c.args)
+		if res.IsError {
+			t.Errorf("%s: error: %s", c.name, mcpErrText(res))
+			continue
+		}
+		if s, _ := out["summary"].(string); s == "" {
+			t.Errorf("%s: empty summary: %v", c.name, out)
+		}
+	}
+	// The Almanac needs Postgres: a clean tool error, not a crash.
+	for _, name := range []string{"today_vs_typical", "seasonal_pattern"} {
+		res, _ := mcpCall(t, cs, name, map[string]any{"band": "20m", "region": "NA"})
+		if !res.IsError {
+			t.Errorf("%s: want an error without Postgres", name)
+		}
+	}
+	res, _ := mcpCall(t, cs, "band_timeline", map[string]any{"band": "11m"})
+	if !res.IsError || !strings.Contains(mcpErrText(res), "unknown band") {
+		t.Errorf("band_timeline bad band: %+v", res)
+	}
+	res, _ = mcpCall(t, cs, "compare_areas", map[string]any{"qths": []string{"JO32"}})
+	if !res.IsError {
+		t.Errorf("compare_areas with one qth must fail")
+	}
+}
+
+func TestMCPWhoHeardSwapsReporterFirstSources(t *testing.T) {
+	now := time.Now().Unix()
+	rows, loc, _, total := whoHeardScan(mcpTestHistory(now), "DL9ET", "", now-15*60, now)
+	if total != 4 {
+		t.Fatalf("total %d, want 4 (3 PSKReporter + 1 RBN, one outside the window)", total)
+	}
+	if loc != "JO32WE" {
+		t.Errorf("sender locator %q", loc)
+	}
+	k := rows["K1ABC|20m"]
+	if k == nil || k.Reports != 2 || k.BestSNR != -5 || k.Locator != "FN42AA" || k.Source != "mqtt" {
+		t.Errorf("K1ABC row: %+v", k)
+	}
+	w := rows["W3LPL|20m"]
+	if w == nil || w.Source != "rbn" || w.Locator != "FM19AA" || w.BestSNR != 18 {
+		t.Errorf("RBN skimmer must be the receiver: %+v", w)
+	}
+	if rows["DL1AAA|40m"] != nil {
+		t.Errorf("G4ABC's report must not count for DL9ET")
+	}
+	rows, _, _, total = whoHeardScan(mcpTestHistory(now), "dl9et", "40m", now-15*60, now)
+	if total != 0 || len(rows) != 0 {
+		t.Errorf("band filter: %d %v", total, rows)
+	}
+}
+
+func TestMCPWhoHeardOutput(t *testing.T) {
+	now := time.Now().Unix()
+	withHubHistory(t, mcpTestHistory(now))
+	out, err := mcpWhoHeard(context.Background(), mcpWhoHeardIn{Callsign: "DL9ET", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Receivers != 3 || !out.Truncated || len(out.HeardBy) != 2 {
+		t.Fatalf("receivers %d truncated %v rows %d", out.Receivers, out.Truncated, len(out.HeardBy))
+	}
+	if out.HeardBy[0].Receiver != "VK2XYZ" || out.HeardBy[0].Region != "OC" && out.HeardBy[0].Region != "VK" {
+		t.Errorf("farthest first: %+v", out.HeardBy[0])
+	}
+	if len(out.Bands) != 1 || out.Bands[0].Band != "20m" || out.Bands[0].Receivers != 3 {
+		t.Errorf("bands: %+v", out.Bands)
+	}
+	if !strings.Contains(out.Summary, "DL9ET heard by 3 stations") {
+		t.Errorf("summary: %s", out.Summary)
+	}
+}
+
+// who_heard reads a zero-copy view while ingest appends (run with -race).
+func TestMCPWhoHeardConcurrentWithIngest(t *testing.T) {
+	now := time.Now().Unix()
+	withHubHistory(t, mcpTestHistory(now))
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 500; i++ {
+			hub.Lock()
+			hub.history = append(hub.history, MQTTMessage{T: now, SC: "DL9ET", SL: "JO32WE", RC: "N0CALL", RL: "EN34AA", B: "20m", MD: "FT8"})
+			hub.Unlock()
+		}
+	}()
+	for i := 0; i < 20; i++ {
+		if _, err := mcpWhoHeard(context.Background(), mcpWhoHeardIn{Callsign: "DL9ET"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wg.Wait()
+}
+
+func TestSeasonWindows(t *testing.T) {
+	var n, m [almanacSlotsPerDay]uint8
+	for s := range m {
+		m[s] = 20
+	}
+	for s := 26; s < 30; s++ { // 13:00-15:00
+		n[s] = 15
+	}
+	n[46], n[47] = 12, 11 // 23:00-24:00
+	m[10], n[10] = 3, 3   // too few days to count
+	wins, peak, share := seasonWindows(&n, &m, 8)
+	if strings.Join(wins, ",") != "13:00-15:00,23:00-00:00" {
+		t.Errorf("windows %v", wins)
+	}
+	if peak != 26 || share != 0.75 {
+		t.Errorf("peak %d share %v", peak, share)
+	}
+}
+
+func TestTrendDirection(t *testing.T) {
+	cases := map[string][]int{
+		"rising":          {1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3},
+		"falling":         {4, 4, 4, 4, 4, 4, 1, 1, 1, 1, 1, 1},
+		"flat":            {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
+		"too_few_reports": {0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0},
+	}
+	for want, tr := range cases {
+		if got := trendDirection(tr); got != want {
+			t.Errorf("%v: got %s want %s", tr, got, want)
+		}
+	}
+}
+
+func TestBandRowsAndSummary(t *testing.T) {
+	resp := &dxConditionsResponse{Bands: []dxBandCondition{
+		{Band: "40m", ActivityRatio: 0.41, ActivityLevel: activityLevelBelow},
+		{Band: "20m", ActivityRatio: 2.345, ActivityLevel: activityLevelAbove, P90DistanceKm: 6123.6},
+		{Band: "15m", ActivityRatio: 1.0, ActivityLevel: activityLevelNormal},
+		{Band: "10m", ActivityLevel: activityLevelLowSample},
+	}}
+	rows := bandRowsFrom(resp)
+	if rows[0].Band != "40m" || rows[1].Band != "20m" || rows[1].VsNormal != 2.35 || rows[1].P90Km != 6124 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	s := bandConditionsSummary("JO32", 20, rows, 900)
+	for _, want := range []string{"above 20m 2.4x", "normal 15m", "below 40m 0.4x", "15 min late"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary %q lacks %q", s, want)
+		}
+	}
+}
+
+func TestFilterPathRowsAndRatio(t *testing.T) {
+	exp, live := 10.0, 25
+	z := &propIntelV2Atypical{ZScore: 3.21}
+	resp := &propIntelV2Response{Cells: []propIntelV2Cell{
+		{Band: "20m", Region: "NA", SpotCount: 30, ExpectedSpots: &live, Expected: &exp, Open: true, Atypical: z},
+		{Band: "20m", Region: "EU", SpotCount: 4},
+		{Band: "40m", Region: "NA", SpotCount: 2},
+	}}
+	rows := filterPathRows(resp, "20M", "")
+	if len(rows) != 2 || rows[0].Region != "EU" || rows[1].Region != "NA" {
+		t.Fatalf("rows: %+v", rows)
+	}
+	na := rows[1]
+	if na.Live != 25 || *na.VsNormal != 2.5 || *na.Z != 3.2 {
+		t.Errorf("NA row: %+v", na)
+	}
+	if rows[0].VsNormal != nil {
+		t.Errorf("no expected -> no ratio")
+	}
+	if s := pathSummary("JO32", rows, 0); !strings.Contains(s, "20m NA 2.5x") {
+		t.Errorf("summary: %s", s)
+	}
+}
