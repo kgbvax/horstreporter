@@ -45,7 +45,7 @@ func fptr(v float64) *float64 { return &v }
 //   - wspr:    unchanged KTD8 budget model (prop_intel.go) — SSB +10 dB,
 //     CW -5 dB effective SNR at 100W reference. Basis "budget".
 //   - pskr:    FT8/FT4 reports on the 2.5 kHz-equivalent scale: a decode at
-//     -24 dB proves a digital path; -18 dB implies comfortable CW; -5 dB
+//     -24 dB proves a digital path; -18 dB implies comfortable CW; 0 dB
 //     suggests an SSB-workable path. TX power unknown → the cell carries
 //     unknown_power. Basis "snr_floor".
 //   - rbn:     CW/RTTY skimmer, 0..40 dB scale; CW open at >= +8 dB.
@@ -60,10 +60,12 @@ var propIntelSourceProfiles = []propIntelSourceProfile{
 		CWFloorDb:    fptr(-5.0),
 	},
 	{
-		PublicName:     "pskr",
-		InternalTag:    "mqtt",
-		ReceiverSide:   "rc",
-		SSBFloorDb:     fptr(-5.0),
+		PublicName:   "pskr",
+		InternalTag:  "mqtt",
+		ReceiverSide: "rc",
+		// Same SSB bar as the per-band mode rule (dxSSBViableMinDb), so a
+		// path and its band agree on what "strong enough for SSB" means.
+		SSBFloorDb:     fptr(float64(dxSSBViableMinDb)),
 		CWFloorDb:      fptr(-18.0),
 		DigitalFloorDb: fptr(-24.0),
 	},

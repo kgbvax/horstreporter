@@ -360,7 +360,7 @@ func TestMCPModeVerdictsAreTransparent(t *testing.T) {
 	now := time.Now().Unix()
 	var h []MQTTMessage
 	for i := 0; i < 6; i++ {
-		// JO32 heard in NA at 0 dB: above the pskr SSB floor (-5 dB).
+		// JO32 heard in NA at 0 dB: exactly the pskr SSB floor (0 dB).
 		h = append(h, MQTTMessage{T: now - int64(30+i*20), SC: "DL9ET", SL: "JO32WE", RC: "K1ABC", RL: "FN42AA", B: "20m", MD: "FT8", RP: 0})
 	}
 	withHubHistory(t, h)
@@ -372,7 +372,7 @@ func TestMCPModeVerdictsAreTransparent(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("path_conditions: %s", mcpErrText(res))
 		}
-		if rule, _ := out["mode_rule"].(string); !strings.Contains(rule, "SSB -5 dB / CW -18 dB / digital -24 dB") {
+		if rule, _ := out["mode_rule"].(string); !strings.Contains(rule, "SSB 0 dB / CW -18 dB / digital -24 dB") {
 			t.Errorf("mode_rule lacks the pskr floors: %q", rule)
 		}
 		for _, p := range out["paths"].([]any) {
@@ -395,7 +395,7 @@ func TestMCPModeVerdictsAreTransparent(t *testing.T) {
 
 	row := path(map[string]any{"band": "20m"})
 	e := ev(row)
-	if row["ssb"] != true || e["best_snr_db"] != 0.0 || e["ssb_floor_db"] != -5.0 || e["cw_floor_db"] != -18.0 || e["basis"] != "snr_floor" || e["unknown_power"] != true {
+	if row["ssb"] != true || e["best_snr_db"] != 0.0 || e["ssb_floor_db"] != 0.0 || e["cw_floor_db"] != -18.0 || e["basis"] != "snr_floor" || e["unknown_power"] != true {
 		t.Errorf("default floors: row %v evidence %v", row, e)
 	}
 	// An own SSB floor above the best report closes the path for SSB and is echoed.
