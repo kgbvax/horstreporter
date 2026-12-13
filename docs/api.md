@@ -1,14 +1,15 @@
 # HorstReporter HTTP API
 
 Canonical reference for all HTTP endpoints served by the main `horstreporter`
-binary (`main.go`, one mux, one listener). Authority for request/response
-shapes is this document; when it disagrees with the code, the code is the bug
-or this doc is stale — check `git log docs/api.md` last.
+binary (`main.go`, one mux, one listener). This document is the authority for
+request/response shapes. When it disagrees with the code, either the code has
+a bug or this document is out of date. `git log docs/api.md` shows which one
+changed last.
 
 Related contracts documented elsewhere:
 
-- `docs/dxcluster-agent-api.md` — local operator agent at `http://127.0.0.1:9955/v1/*`
-  (browser-direct; the main binary NEVER proxies it).
+- `docs/dxcluster-agent-api.md`: local operator agent at `http://127.0.0.1:9955/v1/*`
+  (browser-direct; the main binary never proxies it).
 
 ## Transport
 
@@ -19,10 +20,9 @@ Related contracts documented elsewhere:
   `Cache-Control: no-cache, no-store, must-revalidate`; production serves the
   embedded `//go:embed static` with SHA-256 ETags + `Cache-Control: no-cache`
   (revalidate → 304).
-- **pprof**: `-pprof` flag starts a separate listener on `localhost:6060` —
-  not part of this API.
-- JSON responses are compact bodies with `Content-Type: application/json`
-  .
+- **pprof**: `-pprof` flag starts a separate listener on `localhost:6060`,
+  which is not part of this API.
+- JSON responses are compact bodies with `Content-Type: application/json`.
 - With `-compress` (default on) responses are gzip-encoded for clients that
   send `Accept-Encoding: gzip`: `/api/stream` compresses itself (sync flush per
   batch), `/api/history` bodies are always pre-gzipped, and every other
@@ -30,7 +30,7 @@ Related contracts documented elsewhere:
   middleware that adds `Vary: Accept-Encoding`. Embedded static files are
   precompressed once at startup and served with a `…-gz"` ETag. HEAD and Range requests are never compressed.
 - There is **no auth** on any endpoint; production is a public read-only
-  service. There is **no health/readiness endpoint** — `GET /api/stats` is
+  service. There is **no health/readiness endpoint**. `GET /api/stats` is
   the closest.
 
 ## Conventions
@@ -90,12 +90,12 @@ wall clock.
 
 ## Core endpoints
 
-### `GET /api/stream` — live spot stream (SSE)
+### `GET /api/stream`: live spot stream (SSE)
 
 Server-sent events: initial history dump, then live spots.
 
 Params: `qth` (required), `minutes` (default 15, max 60), `surroundings`,
-`rings` (int 0..30, or `auto`; see Conventions — area-of-interest: any
+`rings` (int 0..30, or `auto`; see Conventions. Area of interest: any
 sender/receiver within N grid squares of a locator qth; 0 disables; `auto`
 is what the web app sends).
 
@@ -103,7 +103,7 @@ Server-side filters (spots the client would discard are not sent):
 `enabled_bands` (CSV; empty = all), `min_snr_mode` (`"ssb"`|`"cw"`, applies to
 FT8/PSKReporter and RBN spots only), `ssb_min_db` (default 0), `cw_min_db`
 (default -15), `include_rbn` / `include_wspr` (default
-true; `false` drops that source — the web app sends `include_rbn` and
+true; `false` drops that source. The web app sends `include_rbn` and
 `include_wspr` for sources the user has hidden).
 
 Every source is scoped to the client's area: WSPR, RBN and
@@ -120,7 +120,7 @@ are coalesced and flushed at most once per second (or at 500 spots), and a
 `: hb` comment is written after 25 s idle so proxies keep the connection open.
 A failed write ends the session. Two wire formats:
 
-**v1 (default)** — one frame per spot:
+**v1 (default).** One frame per spot:
 
 ```
 data: {"lat":…,"lng":…,"snr":…,"ageSeconds":…,"locator":"JO62qm", …}
@@ -134,7 +134,7 @@ Spot fields: `lat`, `lng` float; `snr` int; `ageSeconds`; `locator` (the far
 end); `reporterLocator` (omitempty); `sourceType`
 (`"mqtt"`|`"rbn"`|`"wspr"`); `band`. v1 has no ids and no resume.
 
-**`calls=true` (v1 only, opt-in)** — for machine clients. Each spot frame
+**`calls=true` (v1 only, opt-in).** For machine clients. Each spot frame
 also carries these fields, after `band`:
 
 - `sender`, `receiver`: the transmitting and the receiving callsign, for every
@@ -158,7 +158,7 @@ Without `calls=true`, the v1 frame is unchanged. The v2 wire ignores
 (reports near a square) and `/api/stream?qth=DL9ET&minutes=15&calls=true`
 (reports of one callsign).
 
-**v2 (`v=2`, opt-in; used by the web app)** — compact tuples in batched frames,
+**v2 (`v=2`, opt-in; used by the web app).** Compact tuples in batched frames,
 about a quarter of the v1 bytes:
 
 ```
@@ -196,36 +196,43 @@ Overflow beyond `-max-clients` (default 150) → an `event: server_error`
 frame, not an HTTP error. With `-compress` and `Accept-Encoding: gzip` the
 stream is gzip-encoded, sync-flushed per batch.
 
-### `GET /api/dx_conditions` — DX baseline scoring per band
+### `GET /api/dx_conditions`: DX baseline scoring per band
 
 Params: `qth` (required), `minutes` (default 20, max 180), `cw_min_db`
 (default -15), `surroundings`.
 
-Response: top-level `overall_score`, `confidence`, `status`, `condition`,
-`trend`, `qth_cluster` (the inferred DXPulse region used for the regional
-baseline tier; `""` when unresolvable), plus recommendation lists `best_bands`,
-`recommended_bands`, `worst_bands`, `avoid_bands`; and `bands[]`, one object
-per band with ~38 fields — activity (`current_links`, `unique_links`,
-`repeat_ratio`, `spots_per_minute`, unique station/grid counts), geometry
-(`avg/median/max/p90_distance_km`, `long_haul_ratio`, `dx_ratio`), signal
-(`avg_snr`, `median_snr`, `peak_snr`, `p90_snr`), baseline comparison
-(`baseline_activity`, `cluster_baseline_used`, ``,
-`baseline_activity_by_slot`, `baseline_slot_used_by_cluster`,
-``), `dominant_direction`, `azimuth_sectors`,
-`region_counts`, trend + `sparkline`, `activity_by_bin`; the band's mode
-(`mode` = `ssb`|`cw`|`digital`|`none`, with its inputs `ssb_viable_share` and
-`cw_viable_share`: the shares of the band's reports at or above 0 dB and
--12 dB; `ssb` or `cw` needs a share of at least 0.55, see `classifyMode`) and
-`recommendation`; band vs its own
-normal (`activity_ratio`, `activity_level` =
-`above`|`normal`|`below`|`low_sample`|`no_baseline`, `regional_spots`,
-`regional_expected`, `baseline_local_scale`), the late-feed figures
-`feed_lag_seconds` (how far the window moved) and `pskr_feed_lag_seconds`
-(the measured delay, 0 while on time or above 30 minutes; larger than
-`feed_lag_seconds` when the window could not move back that far, see Late
-PSKReporter feed) and reach
-(`baseline_p90_distance_km`, `reach_ratio`, `reach_level` =
-`longer`|`typical`|`shorter`, omitted when unsupported).
+Response, top level:
+
+- `overall_score`, `confidence`, `status`, `condition`, `trend`.
+- `qth_cluster`: the inferred DXPulse region used for the regional baseline
+  tier (`""` when unresolvable).
+- Recommendation lists `best_bands`, `recommended_bands`, `worst_bands`,
+  `avoid_bands`.
+- The late-feed figures `feed_lag_seconds` (how far the window moved) and
+  `pskr_feed_lag_seconds` (the measured delay, 0 while on time or above 30
+  minutes). The second is larger than the first when the window could not move
+  back that far, see Late PSKReporter feed.
+- `bands[]`: one object per band with ~38 fields, listed below.
+
+Fields of each `bands[]` object:
+
+- Activity: `current_links`, `unique_links`, `repeat_ratio`,
+  `spots_per_minute`, unique station/grid counts.
+- Geometry: `avg/median/max/p90_distance_km`, `long_haul_ratio`, `dx_ratio`,
+  `dominant_direction`, `azimuth_sectors`, `region_counts`.
+- Signal: `avg_snr`, `median_snr`, `peak_snr`, `p90_snr`.
+- Baseline comparison: `baseline_activity`, `cluster_baseline_used`,
+  `baseline_activity_by_slot`, `baseline_slot_used_by_cluster`.
+- Trend: trend + `sparkline`, `activity_by_bin`.
+- Mode: `mode` = `ssb`|`cw`|`digital`|`none`, with its inputs
+  `ssb_viable_share` and `cw_viable_share` (the shares of the band's reports at
+  or above 0 dB and -12 dB). `ssb` or `cw` needs a share of at least 0.55, see
+  `classifyMode`. Also `recommendation`.
+- Band vs its own normal: `activity_ratio`, `activity_level` =
+  `above`|`normal`|`below`|`low_sample`|`no_baseline`, `regional_spots`,
+  `regional_expected`, `baseline_local_scale`.
+- Reach: `baseline_p90_distance_km`, `reach_ratio`, `reach_level` =
+  `longer`|`typical`|`shorter` (omitted when unsupported).
 
 Params also: `rings` (see Conventions). The response then carries `area`, and a
 band gets `area_widened: true` when it only has a full sample (25 links)
@@ -248,17 +255,18 @@ reports, same span) converts `baseline_activity_by_slot` into
 
 Cluster-sourced baseline rates divide by `cluster_baseline_history_minutes`
 (top level): `baseline_history_minutes` × the cluster table's coverage,
-refreshed hourly — from `dx_meta` `cluster_baseline_first_observed_at` (written
-when the cluster backfill rebuilds the table) when present, else estimated as
-Σcluster / 2·Σglobal — so a rebuilt cluster table isn't normalised by the
-global table's longer span. `spots_per_minute` divides by the live span:
-min(`minutes`, live-history retention), shortened after a restart to the part
-of it the in-memory history actually covers (the gap between the newest
+refreshed hourly. The coverage comes from `dx_meta`
+`cluster_baseline_first_observed_at` (written when the cluster backfill
+rebuilds the table) when present, else it is estimated as
+Σcluster / 2·Σglobal. This way a rebuilt cluster table is not normalised by
+the global table's longer span. `spots_per_minute` divides by the live span:
+min(`minutes`, live-history retention). After a restart the span is shortened
+to the part that the in-memory history covers (the gap between the newest
 backfilled spot and ingest resuming is skipped on both sides of the ratio).
 
 Baseline tier selection is per-band and per-slot: a band/slot with
 qth-specific history uses it (`cluster_baseline_used: true`); otherwise it
-falls back to the operator.s grid-cluster baseline
+falls back to the operator's grid-cluster baseline
 (`: true`); otherwise to the global baseline (both
 false). The cluster baseline is always-on when Postgres is available and is
 backfilled from `dx_raw_spots` on first startup after the table is created.
@@ -266,18 +274,18 @@ backfilled from `dx_raw_spots` on first startup after the table is created.
 Degrades to an empty "Poor" skeleton when the Postgres baseline is
 unavailable. No caching; window data from the in-memory rolling history.
 
-### `GET /api/hot_bands` — unusual-activity band alerts
+### `GET /api/hot_bands`: unusual-activity band alerts
 
 Params: `qth` (required), `surroundings`, `minutes` (default 20,
 max 180), `cw_min_db`, `current_band` (excluded from `recommendations`).
 Opt-in (omit all three and the response is unchanged: at most 3
 recommendations, no `holding` key):
-- `bands` — comma list of band labels (e.g. `80m,40m,30m,20m,17m,15m,12m,10m,6m`);
+- `bands`: comma list of band labels (e.g. `80m,40m,30m,20m,17m,15m,12m,10m,6m`);
   recommendations are restricted to these bands *before* the result cap, so
   VHF/160m entries can't crowd them out. Unknown/out-of-scope labels are
   ignored; an empty (or all-unknown) list means no filter.
-- `max` — overrides the 3-result cap, clamped to 1..12.
-- `include` — comma list of bands to report in `holding`, whether or not they
+- `max`: overrides the 3-result cap, clamped to 1..12.
+- `include`: comma list of bands to report in `holding`, whether or not they
   still qualify as a recommendation. Independent of `bands`; `current_band`
   does not exclude from it. A listed band appears only if it is in scope and
   present in the evaluation (had live spots in the window); a listed band
@@ -298,19 +306,19 @@ carries `area` (with `widened` when `rings=auto` widened it).
 
 Every band must first have ≥ 2 trailing sparkline bins at ≥ 30 (of 100) and
 ≥ 0.5 spots/min. Classes, first match wins:
-- `surprise` (high) — cluster baseline, ≥ 1 day of history, usual rate
+- `surprise` (high): cluster baseline, ≥ 1 day of history, usual rate
   ≤ 0.1 spots/min, `activity_ratio` ≥ 5, live p90 ≥ 800 km, and either a
-  regional ratio (`activity_level` above/normal/below) or — in the fallback
-  your-squares-vs-baseline path — a live spot count with Poisson upper tail
+  regional ratio (`activity_level` above/normal/below) or (in the fallback
+  your-squares-vs-baseline path) a live spot count with Poisson upper tail
   P(X ≥ count | baseline rate × live span) < 0.01.
-- `dx_surge` (normal) — cluster baseline, ≥ 1 day of history,
+- `dx_surge` (normal): cluster baseline, ≥ 1 day of history,
   `/api/dx_conditions` `reach_level` "longer" with `reach_ratio` ≥ 1.5 and live
   p90 ≥ 5000 km. `baseline_p90_distance_km` / `distance_ratio` are that
   band's `baseline_p90_distance_km` / `reach_ratio`. `reach_ratio` compares a
   distance-tier-interpolated live p90 with the baseline's, while
   `p90_distance_km` (and the 5000 km floor) is the raw live percentile, so
   `p90_distance_km / baseline_p90_distance_km` need not equal `distance_ratio`.
-- `rising` (normal) — trend "rising" with `trend_delta` ≥ 1.5, status
+- `rising` (normal): trend "rising" with `trend_delta` ≥ 1.5, status
   green/yellow, `activity_ratio` ≥ 1.5, ≥ 3 sustained bins and ≥ 1.0 spots/min.
   `activity_ratio` needs something to compare against (a regional ratio or a
   baseline rate > 0); a band with neither has ratio 0 and never qualifies, so
@@ -320,17 +328,17 @@ Stateless: `rising` tracks the slope and drops out once an opening plateaus,
 so clients following a band over time should `include` it and read `holding`
 rather than treat absence from `recommendations` as "closed".
 
-### `GET /api/prop_intel` — propagation intelligence nowcast (v1, frozen)
+### `GET /api/prop_intel`: propagation intelligence nowcast (v1, frozen)
 
-> **Deprecated — frozen for horstapp compatibility; superseded by
-> `GET /api/prop_intel/v2` (below).** v1 stays live until the mobile app
+> **Deprecated.** Frozen for horstapp compatibility and superseded by
+> `GET /api/prop_intel/v2` (below). v1 stays live until the mobile app
 > migrates; do not extend it.
 
 Per-(band × region) WSPR nowcast of SSB/CW openness, rising slope, and
 atypical-surge detection against the WSPR climatology
 (`wspr_region_baseline_daily`). WSPR spots are the only source; cells are
-emitted only for (band × region) pairs with live spots in the window —
-clients fill the full `band_order` × `regions` canvas themselves. Reuses the
+emitted only for (band × region) pairs with live spots in the window.
+Clients fill the full `band_order` × `regions` canvas themselves. Reuses the
 dxPulse 11-region classifier for the region axis. Stateless beyond the
 `dxBaseline` singleton (FT8 cross-reference), the `wsprClimatology`
 singleton, and the `hub.history` ring; every request re-derives its cells
@@ -338,7 +346,7 @@ from a snapshotted history window. See `prop_intel.go`.
 
 Params: `qth` (required), `surroundings`, `minutes` (default 15,
 max 180), `cw_min_db` (default -15), `surge_threshold` (float, default
-2.0 — z-score above which a cell is flagged atypical; invalid or <= 0
+2.0; the z-score above which a cell is flagged atypical; invalid or <= 0
 values are silently reset to the default), `from_here` (`true` filters
 cells to those where the operator's QTH is one end of any path).
 
@@ -397,9 +405,9 @@ Response:
 - Counters are surfaced in `/api/stats` under `prop_intel.requests`,
   `prop_intel.errors`, `prop_intel.surges_detected`.
 
-### `GET /api/prop_intel/summary` — compact widget payload (v1, frozen)
+### `GET /api/prop_intel/summary`: compact widget payload (v1, frozen)
 
-> **Deprecated** together with v1 — see `/api/prop_intel/v2` below. Frozen for
+> **Deprecated** together with v1, see `/api/prop_intel/v2` below. Frozen for
 > horstapp's iOS/Android widgets.
 
 Same engine and query parameters as `/api/prop_intel`, reduced to the
@@ -425,14 +433,14 @@ Response:
 }
 ```
 
-- `headline` / `headline_kind`: the single most newsworthy cell — atypical
+- `headline` / `headline_kind`: the single most newsworthy cell. Atypical
   (highest confidence, ties on z-score) beats rising (open paths
   preferred) beats a quiet band count. `headline_kind` is `atypical`,
   `rising`, or `quiet`.
 - `top_bands`: up to 4 bands, busiest first, with rolled-up mode/rising
   flags and the live regions busiest-first.
 - `grid`: one entry per live cell; `i` is the spot count relative to the
-  busiest cell (0–1, 2 decimals — the chip-ramp input), `f` is a flag
+  busiest cell (0–1, 2 decimals; the chip-ramp input), `f` is a flag
   bitmask: ssb=1, cw=2, rising=4, atypical=8, from_here=16.
 
 **Additive optional fields.** The payload is frozen except for additive
@@ -471,10 +479,10 @@ glance from the QTH Almanac for the requesting QTH.
 }
 ```
 
-### `GET /api/prop_intel/v2` — unified multi-source propagation nowcast
+### `GET /api/prop_intel/v2`: unified multi-source propagation nowcast
 
-The consolidated successor of v1: a per-(band × region) nowcast across ALL
-four ingest sources, with per-source evidence plus a combined rollup. The web
+The consolidated successor of v1: a per-(band × region) nowcast across all
+the ingest sources, with per-source evidence plus a combined rollup. The web
 panel (wspr-matrix.js) is the primary consumer; horstapp migrates here when
 it adopts multi-source rendering. See `prop_intel_v2.go`,
 `prop_intel_sources.go` (per-source profiles), and `prop_baseline.go`
@@ -484,7 +492,7 @@ Params: v1's (`qth` required, `surroundings`, `minutes`, `surge_threshold`,
 `from_here`) plus:
 
 - `ssb_min_db` / `cw_min_db`: global Min SNR overrides (the UI's Min SNR
-  control, sent by the web panel). When present they REPLACE the per-source
+  control, sent by the web panel). When present they replace the per-source
   profile floors for the SNR-floored sources (`pskr`, `rbn` CW) with the
   given values, clamped ssb −10..30 / cw −40..20. Absent (and for `wspr`'s
   budget model) the profile floors apply.
@@ -496,7 +504,7 @@ Params: v1's (`qth` required, `surroundings`, `minutes`, `surge_threshold`,
 
 - `from_here=true` switches to the **from-here view** (`prop_intel_fromhere.go`).
   Only spots with an end in the area are counted: each such end adds one
-  count to the cell of the OTHER end's region (a spot with both ends in the
+  count to the cell of the other end's region (a spot with both ends in the
   area counts once per end, once if both share a square). This mirrors how
   `dx_region_baseline_daily` keys spots, so counts, open flags and `rising`
   describe paths from the operator's area, not the whole mesh. Without
@@ -563,14 +571,14 @@ region):
   floors applied, after any `ssb_min_db` / `cw_min_db` override; absent where
   the source cannot prove that mode).
 - Per-source open semantics are honest about the mechanism (`open_basis`):
-  - `wspr` — unchanged v1 budget model (`budget`).
-  - `pskr` — report-SNR floors: digital ≥ −24 dB, CW ≥ −18, SSB ≥ 0 (the same bar as the per-band `ssb_viable_share`). TX
+  - `wspr`: unchanged v1 budget model (`budget`).
+  - `pskr`: report-SNR floors: digital ≥ −24 dB, CW ≥ −18, SSB ≥ 0 (the same bar as the per-band `ssb_viable_share`). TX
     power is unknown, so these are estimates (`unknown_power: true`).
-  - `rbn` — CW skimmer only: CW open ≥ +8 dB; `ssb_open` is ABSENT (nil),
-    not false — a CW skimmer can never prove SSB.
+  - `rbn`: CW skimmer only, CW open ≥ +8 dB. `ssb_open` is absent (nil),
+    not false, because a CW skimmer cannot prove SSB.
   - `ssb_min_db`/`cw_min_db` override these floors when the global Min SNR
     control is set (see params).
-- `atypical` per source z-scores the live rate against THAT source's
+- `atypical` per source z-scores the live rate against that source's
   climatology (≥ 3 sample days, nonzero stddev, same cold-start confidence
   discount as v1). The rollup cell carries the highest-confidence atypical;
   `atypical_agreement` is the fraction of active sources that surged
@@ -584,10 +592,10 @@ region):
   reference days never saw.
 - `silent`, `normal_day`, `trend` (from-here view, on request): see the
   from-here detail params above.
-- `open_agreement` is vacuously 1.0 with a single active source — render
+- `open_agreement` is vacuously 1.0 with a single active source, so render
   the `active_sources` count, not the fraction.
 
-### `GET /api/almanac` — QTH propagation Almanac (30-day "opened N of M days")
+### `GET /api/almanac`: QTH propagation Almanac (30-day "opened N of M days")
 
 For the operator's area: per band, far-end region and 30-min UTC slot, on how
 many of the last 30 complete UTC days the slot was open (`n`) out of the days
@@ -610,8 +618,8 @@ Status: `400` missing or invalid qth, or `min_snr` not an integer in
 `503` no Postgres, read over the 4 s budget, or a failed read in the last
 30 s (negative cache; `Retry-After: 30`).
 
-Caching (keyed by the centre grid4 plus the applied SNR tier — not the raw
-`min_snr` — LRU of 256): the typical part (lanes, radius) is kept 6 h, or
+Caching (keyed by the centre grid4 plus the applied SNR tier, not the raw
+`min_snr`; LRU of 256): the typical part (lanes, radius) is kept 6 h, or
 until the fold watermark changes or the UTC day rolls; the today overlay
 (`open_today`) is re-read after 120 s. Served with
 `Cache-Control: max-age=60`.
@@ -652,7 +660,7 @@ Response:
 - `n[s]`: of those days, how many had ≥ `k` spots on the band to the region in
   slot `s`, summed across the area's squares. Days without spots count as
   closed (never skipped).
-- A cell with `m[s] < m_min` is "not enough data" — distinct from closed.
+- A cell with `m[s] < m_min` is "not enough data", which is distinct from closed.
 - `area.radius`: rings around the centre square the area was widened to
   (0–2): the smallest radius at which more than half of the in-scope bands
   (160–10 m) have at least 8 known slots (4 h), a slot being known when it has
@@ -694,13 +702,13 @@ Response:
 - The widget summary (`/api/prop_intel/summary` `almanac`) always uses any
   SNR.
 
-### `GET /api/almanac/season` — Almanac seasonal drill-down (month × hour)
+### `GET /api/almanac/season`: Almanac seasonal drill-down (month × hour)
 
 For one band and far-end region of the operator's area: one row per calendar
 month (Jan–Dec) with 48 half-hour UTC slots of `n` (open days) and `m`
 (observed days), taken from the seasonal record. Each month shows the most
-recent year with at least `m_min` (8) active days — the PSKReporter/cluster
-layer (`pskr`) first, else the backfilled WSPR layer (`wspr`) — labelled
+recent year with at least `m_min` (8) active days: the PSKReporter/cluster
+layer (`pskr`) first, else the backfilled WSPR layer (`wspr`). It is labelled
 with its year and layer; months with neither read `not_collected`.
 The WSPR layer is read only when every square at the chosen radius lies
 within the r=2 ring of some `-almanac-wspr-backfill-areas` centre (the
@@ -770,17 +778,17 @@ Response:
   but the floor hides it, and the UI shows a note.
   The top-level `m_min` stays 8.
 
-### `GET /api/square_details` — one grid square's reports
+### `GET /api/square_details`: one grid square's reports
 
 Params: `locator` (required, valid Maidenhead or 400), plus the same context
 filters as `/api/stream` (`qth`, `surroundings`, `minutes` default 15 max 60,
 SNR modes/floors, `selected_band`, `enabled_bands`).
 
 Response: `{locator, count, min_snr, max_snr, avg_snr, best_band,
-band_counts{band:n}, top_reports[{sender, receiver, band, snr}]}` — top 10
+band_counts{band:n}, top_reports[{sender, receiver, band, snr}]}`. `top_reports` holds the top 10
 by SNR, deduped per sender|receiver|band.
 
-### `GET /api/area_heard` — stations heard by receivers in an area
+### `GET /api/area_heard`: stations heard by receivers in an area
 
 Read-only, public (CORS `*`). Lists the stations that PSKReporter receivers in
 the area heard in the window. The 75auto band survey polls it every 5 minutes
@@ -817,7 +825,7 @@ Response:
   an older server and must keep the row.
 - Rows are sorted by band (as a string), then call, then mode.
 
-### `POST /mcp` — Model Context Protocol endpoint (opt-in)
+### `POST /mcp`: Model Context Protocol endpoint (opt-in)
 
 A read-only MCP server over streamable HTTP, in stateless mode with JSON responses. The endpoint exists only when the server runs with `-mcp-enable`. LLM clients (Claude Code, Claude Desktop) use it to ask about conditions in plain terms. The code is in `mcp.go` and `mcp_tools_*.go`.
 
@@ -850,7 +858,7 @@ To register the endpoint in Claude Code, run:
 claude mcp add --transport http horstreporter http://localhost:8080/mcp
 ```
 
-### `GET /api/stats` — server counters
+### `GET /api/stats`: server counters
 
 No params. Active connections, hub history size/minutes/KB, session totals
 and byte accounting, running stream wire counters (`stream_bytes_wire_total`
@@ -861,9 +869,8 @@ counts overlapping-poll rows dropped at ingest), DX baseline event counts, RBN /
 counters, the PSKReporter feed delay (`pskr_feed_lag_seconds`, the raw
 estimate before any cap; `pskr_feed_lag_measured` false when fewer than 50
 reports arrived in the last two minutes and the figure is the time since the
-last data), plus a `prop_intel` block (`requests`, `errors`, `surges_detected`)
-The
-de-facto health endpoint.
+last data), plus a `prop_intel` block (`requests`, `errors`, `surges_detected`).
+This is the de-facto health endpoint.
 
 `rbn_live_forwarded` counts RBN spots sent to the live stream, and
 `rbn_dropped_no_locator` counts the RBN spots that were persisted but not
@@ -922,15 +929,15 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
   the day's end + 1 h, no pending delta for it) into the permanent seasonal
   record (`almanac_season_counts`, `almanac_area_activity`,
   `almanac_ingest_slots`), one day per transaction, on its own 15-minute
-  ticker — independent of `-dx-region-baseline-retention-days` (the fold also
-  runs with retention 0). While enabled, the `dx_region_baseline_daily` prune
+  ticker. The fold does not depend on `-dx-region-baseline-retention-days` (it
+  also runs with retention 0). While enabled, the `dx_region_baseline_daily` prune
   deletes only `day_index < min(cutoff, watermark + 1)`; unfolded days may
   outlive the cutoff by a 7-day grace period, after which a forced prune
   advances the watermark, records the days in `almanac_lost_days` and logs at
   ERROR. `false`: no fold and the prune is ungated. The `wspr_` and
   `prop_region_baseline_daily` prunes are never gated.
 - `-almanac-disk-path` (default empty): filesystem path whose usage is probed
-  (statfs) before the prune — on prod, the Postgres data directory. Above 80%
+  (statfs) before the prune. On prod this is the Postgres data directory. Above 80%
   used the grace period is skipped. Fail-safe: an unset, missing or
   unreadable path counts as over 80%, i.e. no grace.
 - `-almanac-wspr-backfill-areas` (default empty = off): comma-separated grid4
@@ -964,7 +971,7 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
 #### Almanac SNR data (no flag)
 
 - `dx_region_baseline_daily` carries six SNR counters next to `spot_count`
-  (INTEGER NOT NULL DEFAULT 0): `snr_spots` (spots with a real SNR —
+  (INTEGER NOT NULL DEFAULT 0): `snr_spots` (spots with a real SNR, i.e.
   PSKReporter; rows from the removed DX-cluster ingest are counted in
   `spot_count` only) and the
   cumulative `snr_ge_m20`, `snr_ge_m15`, `snr_ge_m10`, `snr_ge_m5`,
@@ -1046,8 +1053,8 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
 
 ## Explicitly NOT here
 
-- **No opmode proxy/control** — direct by design; browser → local agent.
+- **No opmode proxy/control.** The browser talks to the local agent directly.
   (`/api/opmode/status` existed briefly but nothing consumed it; removed.)
 - **No per-spot/path link scoring** (the horstprop service was removed).
-- **No `/api/proplab/*`** and **no `/api/dxpulse/*`** — both features were
+- **No `/api/proplab/*`** and **no `/api/dxpulse/*`**. Both features were
   removed (see "Removed features").
