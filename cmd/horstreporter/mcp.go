@@ -1,0 +1,177 @@
+package main
+
+// mcp.go — the /mcp endpoint (-mcp-enable): a Model Context Protocol server
+// over streamable HTTP, stateless, read-only. The tools return compact,
+// already-compared answers about band conditions relative to their normal,
+// to other areas, to other bands and to earlier today, plus live reports and
+// feed health. The tools themselves live in mcp_tools_*.go and call the
+// existing HTTP handlers in-process (mcp_call.go).
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	// mcpMaxConcurrent bounds the tool calls running at once (compare_areas
+	// fans out further inside one call).
+	mcpMaxConcurrent = 8
+	// mcpToolTimeout bounds one tool call. The Almanac and the from-here
+	// normal have their own, shorter, budgets; this is the outer guard.
+	mcpToolTimeout = 30 * time.Second
+	mcpVersion     = "1.0.0"
+)
+
+var (
+	// mcpDefaultQTH is the -mcp-default-qth fallback for tools called
+	// without a qth.
+	mcpDefaultQTH string
+	mcpSem        = make(chan struct{}, mcpMaxConcurrent)
+)
+
+const mcpInstructions = `HorstReporter: live HF/VHF propagation from PSKReporter (FT8/FT4), RBN (CW/RTTY) and WSPR reports, with each band compared against its own normal for the same time of day.
+
+The "qth" is the operator's own station (a Maidenhead locator such as JO32, or a callsign); every analysis is from that point of view. Ratios: vs_normal 1.0 = usual for this hour, 2.0 = twice the usual activity, 0.5 = half. Levels: above (>= 1.5x), normal, below (<= 0.67x), low_sample (too few reports to judge), no_baseline (no history to compare against).
+
+Start with whats_unusual or rank_bands for "should I get on the air", band_conditions for an overview, path_conditions for band x region detail, today_vs_typical and band_timeline for "is today like a normal day", seasonal_pattern for the month x hour record, compare_areas for other places, who_heard for one callsign. Check feed_lag_seconds: a late PSKReporter feed makes everything read low.`
+
+// newMCPHandler builds the /mcp handler. defaultQTH may be empty.
+func newMCPHandler(defaultQTH string) http.Handler {
+	mcpDefaultQTH = strings.ToUpper(strings.TrimSpace(defaultQTH))
+	server := newMCPServer()
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+}
+
+func newMCPServer() *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{
+		Name:    "horstreporter",
+		Title:   "HorstReporter propagation",
+		Version: mcpVersion,
+	}, &mcp.ServerOptions{Instructions: mcpInstructions})
+	registerMCPNormalTools(s)
+	registerMCPCompareTools(s)
+	registerMCPLiveTools(s)
+	registerMCPResources(s)
+	registerMCPPrompts(s)
+	return s
+}
+
+// mcpAddTool registers a read-only tool behind the concurrency bound and the
+// per-call timeout. Out carries a "summary" line plus the compact data; the
+// SDK sends it as structured content and as JSON text.
+func mcpAddTool[In, Out any](s *mcp.Server, name, title, desc string, h func(context.Context, In) (Out, error)) {
+	t := &mcp.Tool{
+		Name:        name,
+		Title:       title,
+		Description: desc,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptrBool(false)},
+	}
+	mcp.AddTool(s, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		var zero Out
+		select {
+		case mcpSem <- struct{}{}:
+			defer func() { <-mcpSem }()
+		case <-ctx.Done():
+			return nil, zero, ctx.Err()
+		}
+		ctx, cancel := context.WithTimeout(ctx, mcpToolTimeout)
+		defer cancel()
+		out, err := h(ctx, in)
+		if err != nil {
+			return nil, zero, err
+		}
+		return nil, out, nil
+	})
+}
+
+func ptrBool(b bool) *bool { return &b }
+
+// mcpQTH resolves a tool's qth argument against -mcp-default-qth.
+func mcpQTH(in string) (string, error) {
+	q := strings.ToUpper(strings.TrimSpace(in))
+	if q == "" {
+		q = mcpDefaultQTH
+	}
+	if q == "" {
+		return "", fmt.Errorf("qth is required: pass the operator's Maidenhead locator (for example JO32) or callsign")
+	}
+	return q, nil
+}
+
+// ---------------------------------------------------------------------------
+// Resources and prompts
+// ---------------------------------------------------------------------------
+
+const mcpGlossary = `# HorstReporter glossary
+
+- qth: the operator's own station, the point of view of every analysis. A locator is matched at its 4-character square.
+- rings / area: the block of grid squares around the qth. rings=auto widens a sparse square ring by ring (up to 7x7 squares); "widened" says it happened.
+- vs_normal (activity_ratio): live reports with an end in the operator's 6x6-square cluster, divided by the cluster baseline for the same UTC half-hours. 1.0 = usual.
+- level: above (>= 1.5x), normal, below (<= 0.67x), low_sample (observed and expected both under 20), no_baseline (no comparable history).
+- reach_vs_normal / reach_level: live 90th-percentile path distance against the baseline's: longer (>= 1.3x), typical, shorter.
+- path cell: one band x far-end region, counted from the operator's area (from-here view). expected = mean PSKReporter count for this clock window over the last 28 days; z = how many standard deviations above that mean.
+- silent: a path that usually has at least 5 reports at this hour and has none now.
+- open / ssb / cw (paths): see "Mode rules" below; evidence lists per source the best SNR and the floors applied.
+- mode / ssb_share / cw_share (bands): see "Mode rules" below.
+- almanac n of m: of the last 30 days on which the slot could be observed (m), on how many the path was open (n). "Usually open" = n/m >= 0.5.
+- feed_lag_seconds: how far the window moved back because the PSKReporter feed runs late. While it is late, the newest minutes are missing.
+- regions: EU Europe, NA North America, SA South America, AF Africa, AS Asia, JA Japan, OC Oceania, VK Australia, KH6 Hawaii, CAR Caribbean, AN Antarctica.
+`
+
+func registerMCPResources(s *mcp.Server) {
+	addJSON := func(uri, name, desc string, v any) {
+		body, _ := json.Marshal(v)
+		s.AddResource(&mcp.Resource{URI: uri, Name: name, Description: desc, MIMEType: "application/json"},
+			func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "application/json", Text: string(body)}}}, nil
+			})
+	}
+	addJSON("horstreporter://reference/bands", "bands", "The canonical band list, HF to VHF.", propIntelBandOrder)
+	addJSON("horstreporter://reference/regions", "regions", "The 11 far-end region codes and their names.", regionDisplayNames())
+	glossary := mcpGlossary + "\n## Mode rules (SSB / CW possible)\n\nThese are heuristics from report SNR, not measurements of a QSO. FT8/FT4 SNR is on a 2.5 kHz reference, so a -5 dB FT8 decode is not a -5 dB voice signal; the floors leave that margin.\n\n- " +
+		mcpBandModeRule() + ".\n- " + mcpPathModeRule() + ".\n"
+	s.AddResource(&mcp.Resource{URI: "horstreporter://reference/glossary", Name: "glossary",
+		Description: "What the ratios, levels and flags in the tool answers mean.", MIMEType: "text/markdown"},
+		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: "horstreporter://reference/glossary", MIMEType: "text/markdown", Text: glossary}}}, nil
+		})
+}
+
+func registerMCPPrompts(s *mcp.Server) {
+	s.AddPrompt(&mcp.Prompt{
+		Name:        "should_i_get_on_the_air",
+		Title:       "Should I get on the air?",
+		Description: "Checks what is unusual now, what usually opens now, and how each band compares with its normal.",
+		Arguments: []*mcp.PromptArgument{
+			{Name: "qth", Description: "Maidenhead locator or callsign (optional when the server has a default)"},
+			{Name: "mode", Description: "ssb, cw or ft8 (default ft8)"},
+		},
+	}, func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		qth, mode := req.Params.Arguments["qth"], req.Params.Arguments["mode"]
+		if mode == "" {
+			mode = "ft8"
+		}
+		where := "my station"
+		if qth != "" {
+			where = qth
+		}
+		text := fmt.Sprintf(`I operate %s from %s. Should I get on the air now, and on which band?
+
+1. Call whats_unusual for %[2]s.
+2. Call today_vs_typical for %[2]s.
+3. Call rank_bands for %[2]s with mode %[1]s.
+
+Answer with the best one or two bands and the regions they reach, say whether that is better or worse than a normal day at this hour, and name the next usual opening. Mention a late feed (feed_lag_seconds > 0) if there is one.`, mode, where)
+		return &mcp.GetPromptResult{
+			Description: "Band choice for right now",
+			Messages:    []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: text}}},
+		}, nil
+	})
+}

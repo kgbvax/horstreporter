@@ -212,7 +212,11 @@ per band with ~38 fields — activity (`current_links`, `unique_links`,
 (`baseline_activity`, `cluster_baseline_used`, ``,
 `baseline_activity_by_slot`, `baseline_slot_used_by_cluster`,
 ``), `dominant_direction`, `azimuth_sectors`,
-`region_counts`, trend + `sparkline`, `activity_by_bin`; band vs its own
+`region_counts`, trend + `sparkline`, `activity_by_bin`; the band's mode
+(`mode` = `ssb`|`cw`|`digital`|`none`, with its inputs `ssb_viable_share` and
+`cw_viable_share`: the shares of the band's reports at or above 0 dB and
+-12 dB; `ssb` or `cw` needs a share of at least 0.55, see `classifyMode`) and
+`recommendation`; band vs its own
 normal (`activity_ratio`, `activity_level` =
 `above`|`normal`|`below`|`low_sample`|`no_baseline`, `regional_spots`,
 `regional_expected`, `baseline_local_scale`), the late-feed figures
@@ -553,6 +557,11 @@ region):
 }
 ```
 
+- Each source entry also carries `best_snr_db` (the value the floors were
+  tested against: the strongest report SNR for `snr_floor`, the strongest
+  100 W budget SNR for `budget`) and `ssb_floor_db` / `cw_floor_db` (the
+  floors applied, after any `ssb_min_db` / `cw_min_db` override; absent where
+  the source cannot prove that mode).
 - Per-source open semantics are honest about the mechanism (`open_basis`):
   - `wspr` — unchanged v1 budget model (`budget`).
   - `pskr` — report-SNR floors: digital ≥ −24 dB, CW ≥ −18, SSB ≥ −5. TX
@@ -807,6 +816,39 @@ Response:
   receiver count once. A client that reads a row without `receivers` talks to
   an older server and must keep the row.
 - Rows are sorted by band (as a string), then call, then mode.
+
+### `POST /mcp` — Model Context Protocol endpoint (opt-in)
+
+A read-only MCP server over streamable HTTP, in stateless mode with JSON responses. The endpoint exists only when the server runs with `-mcp-enable`. LLM clients (Claude Code, Claude Desktop) use it to ask about conditions in plain terms. The code is in `mcp.go` and `mcp_tools_*.go`.
+
+Each tool calls the handlers on this page in-process, so the same QTH resolution, `rings=auto`, late-feed shift, caches and timeouts apply. The one exception is `who_heard`, which reads a zero-copy view of the live history. Every answer carries a one-line `summary` and compact data. Conditions answers also carry `feed_lag_seconds` and `area`.
+
+Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign that tools use when a call has no `qth`). At most 8 tool calls run at once, each with a 30 s limit.
+
+| Tool | Compares | Built on |
+|---|---|---|
+| `band_conditions` | each band vs its own normal (activity, reach, trend) | `dx_conditions` |
+| `path_conditions` | band x far-end region vs normal, open flags, silent paths | `prop_intel/v2` from-here, `silent=1` |
+| `whats_unusual` | one ranked list: surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet | `hot_bands`, `prop_intel/v2`, `dx_conditions` |
+| `today_vs_typical` | usual openings now and in the next hours vs live | `almanac`, `prop_intel/v2` |
+| `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
+| `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |
+| `compare_areas` | 2 to 5 areas side by side, each vs its own normal | `dx_conditions` |
+| `rank_bands` | bands for one mode: open regions + log2(vs_normal); with `mode=ssb`, 30m is left out (`excluded`) and 60m carries a licence note (`notes`) | `dx_conditions`, `prop_intel/v2` |
+| `who_heard` | receivers of one callsign, with distance and region | live history |
+| `area_heard` | stations heard by receivers in an area | `area_heard` |
+| `square_details` | one grid square's reports | `square_details` |
+| `feed_status` | feed lag, history size, Postgres flush health | `stats` |
+
+SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions` and `rank_bands` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`.
+
+Resources: `horstreporter://reference/bands`, `horstreporter://reference/regions`, `horstreporter://reference/glossary`. Prompt: `should_i_get_on_the_air` (arguments `qth`, `mode`). Without Postgres, `today_vs_typical` and `seasonal_pattern` return a tool error, and the other tools answer with live data only.
+
+To register the endpoint in Claude Code, run:
+
+```bash
+claude mcp add --transport http horstreporter http://localhost:8080/mcp
+```
 
 ### `GET /api/stats` — server counters
 

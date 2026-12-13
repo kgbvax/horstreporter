@@ -164,12 +164,16 @@ type dxBandCondition struct {
 	Band string `json:"band"`
 	// AreaWidened: this band only has a full sample because the live area was
 	// widened (its base block held fewer than liveAreaFullSampleLinks links).
-	AreaWidened               bool           `json:"area_widened,omitempty"`
-	Score                     float64        `json:"score"`
-	Confidence                float64        `json:"confidence"`
-	Status                    string         `json:"status"`
-	Condition                 string         `json:"condition"`
-	Mode                      string         `json:"mode"`
+	AreaWidened bool    `json:"area_widened,omitempty"`
+	Score       float64 `json:"score"`
+	Confidence  float64 `json:"confidence"`
+	Status      string  `json:"status"`
+	Condition   string  `json:"condition"`
+	Mode        string  `json:"mode"`
+	// SSBViableShare / CWViableShare: share of the band's reports at or above
+	// dxSSBViableMinDb / dxCWViableMinDb, the inputs of Mode.
+	SSBViableShare            float64        `json:"ssb_viable_share"`
+	CWViableShare             float64        `json:"cw_viable_share"`
 	Recommendation            string         `json:"recommendation"`
 	CurrentLinks              int            `json:"current_links"`
 	UniqueLinks               int            `json:"unique_links"`
@@ -1211,10 +1215,10 @@ func (e *DxBaselineEngine) evaluateAreaWindow(qth string, surroundings bool, min
 		if ev.snr > acc.peakSnr {
 			acc.peakSnr = ev.snr
 		}
-		if ev.snr >= 0 {
+		if ev.snr >= dxSSBViableMinDb {
 			acc.ssbCount++
 		}
-		if ev.snr >= -12 {
+		if ev.snr >= dxCWViableMinDb {
 			acc.cwCount++
 		}
 		if lite {
@@ -1424,6 +1428,8 @@ func (e *DxBaselineEngine) evaluateAreaWindow(qth string, surroundings bool, min
 			Status:                    status,
 			Condition:                 condition,
 			Mode:                      mode,
+			SSBViableShare:            bandShareOf(acc.ssbCount, acc.total),
+			CWViableShare:             bandShareOf(acc.cwCount, acc.total),
 			Recommendation:            recommendation,
 			CurrentLinks:              acc.total,
 			UniqueLinks:               uniqueCount,
@@ -1610,22 +1616,40 @@ func isNonConditionsMode(md string) bool {
 	return true
 }
 
+// Per-band mode rule (classifyMode): a report counts toward SSB at or above
+// dxSSBViableMinDb and toward CW at or above dxCWViableMinDb (FT8/FT4 SNR,
+// 2.5 kHz reference); a band reads "ssb" / "cw" when at least dxModeShare
+// of its reports count. Exposed as ssb_viable_share / cw_viable_share.
+const (
+	dxSSBViableMinDb = 0
+	dxCWViableMinDb  = -12
+	dxModeShare      = 0.55
+)
+
 func classifyMode(ssbCount, cwCount, total int) string {
 	if total <= 0 {
 		return "none"
 	}
 	ssbRatio := float64(ssbCount) / float64(total)
 	cwRatio := float64(cwCount) / float64(total)
-	if ssbRatio >= 0.55 {
+	if ssbRatio >= dxModeShare {
 		return "ssb"
 	}
-	if cwRatio >= 0.55 {
+	if cwRatio >= dxModeShare {
 		return "cw"
 	}
 	if total >= 3 {
 		return "digital"
 	}
 	return "none"
+}
+
+// bandShareOf is n/total rounded to 2 decimals, 0 for an empty band.
+func bandShareOf(n, total int) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return round2(float64(n) / float64(total))
 }
 
 func classifyRecommendation(status, mode string, dxRatio, spotsPerMin, confidence float64) string {

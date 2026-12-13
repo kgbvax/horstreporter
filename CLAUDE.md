@@ -90,6 +90,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
   - `call_locators.go` — callsign → locator cache, filled from PSKReporter / WSPR history by a background walker (never on the ingest hot path)
   - `qrz_worker.go` + `internal/qrzlookup/` — rate-limited QRZ.com lookups for calls the feeds never showed (`QRZ_USERNAME` / `QRZ_PASSWORD`), persisted in `callsign_locators`
 - `wspr.go` — optional WSPR ingest (wspr.live ClickHouse HTTP poller); `source_type='wspr'`, reference-only (kept out of the FT8-SNR baseline, like RBN)
+- `mcp.go` + `mcp_tools_*.go` + `mcp_call.go` — opt-in read-only MCP endpoint at `/mcp` (`-mcp-enable`, `-mcp-default-qth`); tools call the API handlers in-process and return compact "vs normal" answers, see `docs/api.md`
 - `opmode.go` — operator mode endpoint wiring (browser calls local agent directly; backend never proxies)
 - `internal/httpx/` — gzip middleware for JSON/static responses + precompressed embedded assets
 - `internal/maidenhead/` — Maidenhead locator arithmetic (validation, square XY, rings/clusters, lat/lng)
