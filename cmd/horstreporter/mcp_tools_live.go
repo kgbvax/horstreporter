@@ -378,7 +378,7 @@ func mcpFeedStatus(ctx context.Context, _ mcpFeedStatusIn) (mcpFeedStatusOut, er
 
 func registerMCPLiveTools(s *mcp.Server) {
 	mcpAddTool(s, "who_heard", "Who heard a callsign",
-		"Which stations reported one transmitting callsign in the last minutes (PSKReporter, RBN, WSPR): per receiver the band, best SNR, distance and region, plus a per-band roll-up. 'Who hears me right now?' Only digital (FT8/FT4, WSPR) and CW/RTTY signals are ever reported: a station on SSB or other phone never shows up here, so an empty answer does not mean it is off the air. For whether a phone (or CW) contact with a station is likely, use path_conditions with the band and the station's region.",
+		"Which stations reported one transmitting callsign in the last minutes (PSKReporter, RBN, WSPR): per receiver the band, best SNR, distance and region, plus a per-band roll-up. 'Who hears me right now?' Only digital (FT8/FT4, WSPR) and CW/RTTY signals are ever reported: a station on SSB or other phone never shows up here, so an empty answer does not mean it is off the air. For whether a phone (or CW) contact is likely, use chase_check for one or more callsigns, or path_conditions with the band and the station's region.",
 		mcpWhoHeard)
 	mcpAddTool(s, "area_heard", "Stations heard in an area",
 		"Stations that PSKReporter receivers in the area (the qth square, by default the 3x3 block) heard in the last minutes, with how many receivers heard each.",
