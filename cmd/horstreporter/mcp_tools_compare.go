@@ -174,21 +174,21 @@ type mcpRankRow struct {
 }
 
 type mcpRankOut struct {
-	Summary  string       `json:"summary"`
-	Context  mcpContext   `json:"context"`
-	Mode     string       `json:"mode"`
-	Basis    string       `json:"basis"`
-	ModeRule string       `json:"mode_rule"`
-	Bands    []mcpRankRow `json:"bands"`
-	Excluded []string     `json:"excluded,omitempty"`
-	Notes    []string     `json:"notes,omitempty"`
-	Warnings []string     `json:"warnings,omitempty"`
+	Summary  string        `json:"summary"`
+	Context  answerContext `json:"context"`
+	Mode     string        `json:"mode"`
+	Basis    string        `json:"basis"`
+	ModeRule string        `json:"mode_rule"`
+	Bands    []mcpRankRow  `json:"bands"`
+	Excluded []string      `json:"excluded,omitempty"`
+	Notes    []string      `json:"notes,omitempty"`
+	Warnings []string      `json:"warnings,omitempty"`
 }
 
-// mcpModeExcludedBands lists the bands on which a mode is not used at all,
+// modeExcludedBands lists the bands on which a mode is not used at all,
 // so rank_bands leaves them out. 30m carries no phone in any IARU region's
 // band plan (CW and narrow digital modes only).
-var mcpModeExcludedBands = map[string]map[string]string{
+var modeExcludedBands = map[string]map[string]string{
 	"ssb": {"30m": "30m: no SSB (IARU band plans allow only CW and narrow digital modes)"},
 }
 
@@ -234,7 +234,7 @@ func mcpRankBands(ctx context.Context, in mcpRankIn) (mcpRankOut, error) {
 	if e1 != nil && e2 != nil {
 		return mcpRankOut{}, fmt.Errorf("%v; %v", e1, e2)
 	}
-	out := mcpRankOut{Mode: mode, Basis: mcpRankBasis, ModeRule: mcpPathModeRule(), Context: mcpContext{QTH: qth}}
+	out := mcpRankOut{Mode: mode, Basis: mcpRankBasis, ModeRule: pathModeRule(), Context: answerContext{QTH: qth}}
 	rows := map[string]*mcpRankRow{}
 	get := func(b string) *mcpRankRow {
 		r := rows[b]
@@ -299,7 +299,7 @@ func mcpRankBands(ctx context.Context, in mcpRankIn) (mcpRankOut, error) {
 		}
 	}
 	for b, r := range rows {
-		if why, ok := mcpModeExcludedBands[mode][b]; ok {
+		if why, ok := modeExcludedBands[mode][b]; ok {
 			out.Excluded = append(out.Excluded, why)
 			continue
 		}
@@ -369,6 +369,6 @@ func registerMCPCompareTools(s *mcp.Server) {
 		"Compares 2 to 5 grid squares (or callsigns) side by side: per band, each area's activity vs its own normal, spots per minute and reach, and which area is furthest above its normal.",
 		mcpCompareAreas)
 	mcpAddTool(s, "rank_bands", "Rank bands for a mode",
-		"Ranks the bands for one mode (ssb, cw, ft8) from the operator's area: how many far-end regions are open for that mode now, weighted by the band's activity vs its normal.",
+		"Ranks the bands for one mode (ssb, cw, ft8) from the operator's area: how many far-end regions are open for that mode now, weighted by the band's activity vs its normal. With mode=ssb this is the SSB/phone estimate: no feed reports phone, so a region counts as SSB-open when the strongest FT8/FT4 report on the path reaches 0 dB SNR (WSPR: 10 dB at 100 W). Use it for 'which band for phone now?'.",
 		mcpRankBands)
 }

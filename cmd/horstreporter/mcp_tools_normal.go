@@ -23,8 +23,8 @@ import (
 // Shared fetchers
 // ---------------------------------------------------------------------------
 
-// mcpContext is the envelope every conditions answer carries.
-type mcpContext struct {
+// answerContext is the envelope every conditions answer carries.
+type answerContext struct {
 	QTH            string    `json:"qth"`
 	GeneratedAt    int64     `json:"generated_at"`
 	WindowMinutes  int       `json:"window_minutes,omitempty"`
@@ -159,7 +159,7 @@ func mcpBandModeRule() string {
 // mcpPathModeRule explains prop_intel/v2's per-path open flags, with the
 // profile floors (an ssb_min_db / cw_min_db override replaces the pskr/rbn
 // floors and is echoed per source in evidence).
-func mcpPathModeRule() string {
+func pathModeRule() string {
 	parts := make([]string, 0, len(propIntelSourceProfiles))
 	f := func(p *float64) string {
 		if p == nil {
@@ -215,11 +215,11 @@ type mcpBandRow struct {
 }
 
 type mcpBandConditionsOut struct {
-	Summary  string       `json:"summary"`
-	Context  mcpContext   `json:"context"`
-	Overall  string       `json:"overall"`
-	ModeRule string       `json:"mode_rule"`
-	Bands    []mcpBandRow `json:"bands"`
+	Summary  string        `json:"summary"`
+	Context  answerContext `json:"context"`
+	Overall  string        `json:"overall"`
+	ModeRule string        `json:"mode_rule"`
+	Bands    []mcpBandRow  `json:"bands"`
 }
 
 func bandRowsFrom(resp *dxConditionsResponse) []mcpBandRow {
@@ -300,7 +300,7 @@ func mcpBandConditions(ctx context.Context, in mcpBandConditionsIn) (mcpBandCond
 	rows := bandRowsFrom(resp)
 	return mcpBandConditionsOut{
 		Summary: bandConditionsSummary(resp.QTH, resp.WindowMinutes, rows, resp.FeedLagSeconds),
-		Context: mcpContext{QTH: resp.QTH, GeneratedAt: resp.GeneratedAt, WindowMinutes: resp.WindowMinutes,
+		Context: answerContext{QTH: resp.QTH, GeneratedAt: resp.GeneratedAt, WindowMinutes: resp.WindowMinutes,
 			FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
 		Overall:  strings.TrimSpace(resp.Condition + " " + resp.Trend),
 		ModeRule: mcpBandModeRule(),
@@ -323,7 +323,7 @@ type mcpPathConditionsIn struct {
 }
 
 // mcpEvidence is one source's numbers behind a path's open flags.
-type mcpEvidence struct {
+type pathEvidence struct {
 	Source       string   `json:"source"`
 	Reports      int      `json:"reports"`
 	Basis        string   `json:"basis"`
@@ -335,31 +335,31 @@ type mcpEvidence struct {
 	UnknownPower bool     `json:"unknown_power,omitempty"`
 }
 
-type mcpPathRow struct {
-	Band     string        `json:"band"`
-	Region   string        `json:"region"`
-	Live     int           `json:"live"`
-	Expected *float64      `json:"expected,omitempty"`
-	VsNormal *float64      `json:"vs_normal,omitempty"`
-	Z        *float64      `json:"z,omitempty"`
-	Open     bool          `json:"open"`
-	SSB      bool          `json:"ssb"`
-	CW       bool          `json:"cw"`
-	Rising   bool          `json:"rising,omitempty"`
-	Silent   bool          `json:"silent,omitempty"`
-	Sources  []string      `json:"sources,omitempty"`
-	Evidence []mcpEvidence `json:"evidence,omitempty"`
+type pathRow struct {
+	Band     string         `json:"band"`
+	Region   string         `json:"region"`
+	Live     int            `json:"live"`
+	Expected *float64       `json:"expected,omitempty"`
+	VsNormal *float64       `json:"vs_normal,omitempty"`
+	Z        *float64       `json:"z,omitempty"`
+	Open     bool           `json:"open"`
+	SSB      bool           `json:"ssb"`
+	CW       bool           `json:"cw"`
+	Rising   bool           `json:"rising,omitempty"`
+	Silent   bool           `json:"silent,omitempty"`
+	Sources  []string       `json:"sources,omitempty"`
+	Evidence []pathEvidence `json:"evidence,omitempty"`
 }
 
 type mcpPathConditionsOut struct {
-	Summary  string       `json:"summary"`
-	Context  mcpContext   `json:"context"`
-	ModeRule string       `json:"mode_rule"`
-	Paths    []mcpPathRow `json:"paths"`
+	Summary  string        `json:"summary"`
+	Context  answerContext `json:"context"`
+	ModeRule string        `json:"mode_rule"`
+	Paths    []pathRow     `json:"paths"`
 }
 
-func pathRowFrom(c *propIntelV2Cell) mcpPathRow {
-	row := mcpPathRow{
+func pathRowFrom(c *propIntelV2Cell) pathRow {
+	row := pathRow{
 		Band: c.Band, Region: c.Region, Live: cellLive(c), VsNormal: cellVsNormal(c),
 		Open: c.Open, SSB: c.SSBOpen, CW: c.CWOpen, Rising: c.Rising, Silent: c.Silent,
 		Sources: c.ActiveSources,
@@ -371,7 +371,7 @@ func pathRowFrom(c *propIntelV2Cell) mcpPathRow {
 		row.Z = ptrF(r1(c.Atypical.ZScore))
 	}
 	for _, sc := range c.PerSource {
-		row.Evidence = append(row.Evidence, mcpEvidence{
+		row.Evidence = append(row.Evidence, pathEvidence{
 			Source: sc.Source, Reports: sc.SpotCount, Basis: sc.OpenBasis, BestSNRDb: sc.BestSNRDb,
 			SSBFloorDb: sc.SSBFloorDb, CWFloorDb: sc.CWFloorDb, SSB: sc.SSBOpen, CW: sc.CWOpen, UnknownPower: sc.UnknownPower,
 		})
@@ -379,9 +379,9 @@ func pathRowFrom(c *propIntelV2Cell) mcpPathRow {
 	return row
 }
 
-func filterPathRows(resp *propIntelV2Response, band, region string) []mcpPathRow {
+func filterPathRows(resp *propIntelV2Response, band, region string) []pathRow {
 	band, region = normBandArg(band), normRegionArg(region)
-	rows := make([]mcpPathRow, 0, len(resp.Cells))
+	rows := make([]pathRow, 0, len(resp.Cells))
 	for i := range resp.Cells {
 		c := &resp.Cells[i]
 		if band != "" && c.Band != band {
@@ -401,7 +401,7 @@ func filterPathRows(resp *propIntelV2Response, band, region string) []mcpPathRow
 	return rows
 }
 
-func pathSummary(qth string, rows []mcpPathRow, lag int64) string {
+func pathSummary(qth string, rows []pathRow, lag int64) string {
 	open, silent, ssb, cw := 0, 0, 0, 0
 	type top struct {
 		label string
@@ -454,9 +454,9 @@ func mcpPathConditions(ctx context.Context, in mcpPathConditionsIn) (mcpPathCond
 	rows := filterPathRows(resp, in.Band, in.Region)
 	return mcpPathConditionsOut{
 		Summary: pathSummary(resp.QTH, rows, resp.FeedLagSeconds),
-		Context: mcpContext{QTH: resp.QTH, GeneratedAt: resp.Now, WindowMinutes: resp.Minutes,
+		Context: answerContext{QTH: resp.QTH, GeneratedAt: resp.Now, WindowMinutes: resp.Minutes,
 			FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
-		ModeRule: mcpPathModeRule(),
+		ModeRule: pathModeRule(),
 		Paths:    rows,
 	}, nil
 }
@@ -484,7 +484,7 @@ type mcpUnusualItem struct {
 
 type mcpUnusualOut struct {
 	Summary  string           `json:"summary"`
-	Context  mcpContext       `json:"context"`
+	Context  answerContext    `json:"context"`
 	Items    []mcpUnusualItem `json:"items"`
 	Warnings []string         `json:"warnings,omitempty"`
 }
@@ -529,7 +529,7 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 	}()
 	wg.Wait()
 
-	out := mcpUnusualOut{Context: mcpContext{QTH: qth}}
+	out := mcpUnusualOut{Context: answerContext{QTH: qth}}
 	for _, e := range []error{e1, e2, e3} {
 		if e != nil {
 			out.Warnings = append(out.Warnings, e.Error())
@@ -665,7 +665,7 @@ type mcpExtraPath struct {
 
 type mcpTodayOut struct {
 	Summary  string         `json:"summary"`
-	Context  mcpContext     `json:"context"`
+	Context  answerContext  `json:"context"`
 	Almanac  string         `json:"almanac_area"`
 	Openings []mcpTodayRow  `json:"openings"`
 	Unusual  []mcpExtraPath `json:"open_now_not_usual"`
@@ -705,7 +705,7 @@ func mcpTodayVsTypical(ctx context.Context, in mcpTodayIn) (mcpTodayOut, error) 
 	if e1 != nil {
 		return mcpTodayOut{}, e1
 	}
-	out := mcpTodayOut{Context: mcpContext{QTH: qth, GeneratedAt: alm.GeneratedAt}, Openings: []mcpTodayRow{}, Unusual: []mcpExtraPath{}}
+	out := mcpTodayOut{Context: answerContext{QTH: qth, GeneratedAt: alm.GeneratedAt}, Openings: []mcpTodayRow{}, Unusual: []mcpExtraPath{}}
 	out.Almanac = fmt.Sprintf("%s radius %d (%d squares), %s..%s", alm.Area.Grid4, alm.Area.Radius, len(alm.Area.Squares), alm.Window.StartDay, alm.Window.EndDay)
 	cells := map[string]*propIntelV2Cell{}
 	if e2 != nil {
@@ -807,22 +807,22 @@ type mcpTimelineIn struct {
 }
 
 type mcpTimelineOut struct {
-	Summary         string     `json:"summary"`
-	Context         mcpContext `json:"context"`
-	Band            string     `json:"band"`
-	Region          string     `json:"region,omitempty"`
-	TrendBinMinutes int        `json:"trend_bin_minutes"`
-	Trend           []int      `json:"trend"`
-	Last30Live      int        `json:"last30_live"`
-	SlotMinutes     int        `json:"slot_minutes"`
-	NowSlot         int        `json:"now_slot"`
-	NormalDay       []float64  `json:"normal_day,omitempty"`
-	NormalNow       *float64   `json:"normal_now,omitempty"`
-	VsNormalLast30  *float64   `json:"vs_normal_last30,omitempty"`
-	PeakUTC         string     `json:"normal_peak_utc,omitempty"`
-	HoursToPeak     *float64   `json:"hours_to_peak,omitempty"`
-	Direction       string     `json:"direction"`
-	NormalPending   bool       `json:"normal_day_pending,omitempty"`
+	Summary         string        `json:"summary"`
+	Context         answerContext `json:"context"`
+	Band            string        `json:"band"`
+	Region          string        `json:"region,omitempty"`
+	TrendBinMinutes int           `json:"trend_bin_minutes"`
+	Trend           []int         `json:"trend"`
+	Last30Live      int           `json:"last30_live"`
+	SlotMinutes     int           `json:"slot_minutes"`
+	NowSlot         int           `json:"now_slot"`
+	NormalDay       []float64     `json:"normal_day,omitempty"`
+	NormalNow       *float64      `json:"normal_now,omitempty"`
+	VsNormalLast30  *float64      `json:"vs_normal_last30,omitempty"`
+	PeakUTC         string        `json:"normal_peak_utc,omitempty"`
+	HoursToPeak     *float64      `json:"hours_to_peak,omitempty"`
+	Direction       string        `json:"direction"`
+	NormalPending   bool          `json:"normal_day_pending,omitempty"`
 }
 
 func mcpBandTimeline(ctx context.Context, in mcpTimelineIn) (mcpTimelineOut, error) {
@@ -839,7 +839,7 @@ func mcpBandTimeline(ctx context.Context, in mcpTimelineIn) (mcpTimelineOut, err
 		return mcpTimelineOut{}, err
 	}
 	out := mcpTimelineOut{
-		Context: mcpContext{QTH: resp.QTH, GeneratedAt: resp.Now, WindowMinutes: resp.Minutes, FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
+		Context: answerContext{QTH: resp.QTH, GeneratedAt: resp.Now, WindowMinutes: resp.Minutes, FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
 		Band:    band, Region: region, TrendBinMinutes: resp.TrendBinMinutes, SlotMinutes: 30,
 	}
 	if out.TrendBinMinutes == 0 {
@@ -1080,7 +1080,7 @@ func registerMCPNormalTools(s *mcp.Server) {
 		"Every band from the operator's area, compared with its own normal for this time of day: vs_normal ratio and level, reach vs normal, trend, spots per minute, 90th-percentile distance. Use for an overview of the bands now.",
 		mcpBandConditions)
 	mcpAddTool(s, "path_conditions", "Paths (band x region) vs normal",
-		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode, and silent paths (usually open, nothing now). Filter by band and/or region.",
+		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode (ssb, cw), and silent paths (usually open, nothing now). Filter by band and/or region. The ssb flag is the only SSB/phone estimate (no feed reports phone): the strongest FT8/FT4 report on the path reaches 0 dB SNR. Use it to answer 'can I work a station in region X on band Y in SSB or CW?', for example for a DX spot or a chase list.",
 		mcpPathConditions)
 	mcpAddTool(s, "whats_unusual", "What is unusual right now",
 		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. Start here for 'anything worth getting on the air for?'.",

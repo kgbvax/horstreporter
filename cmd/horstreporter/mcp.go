@@ -39,7 +39,7 @@ const mcpInstructions = `HorstReporter: live HF/VHF propagation from PSKReporter
 
 The "qth" is the operator's own station (a Maidenhead locator such as JO32, or a callsign); every analysis is from that point of view. Ratios: vs_normal 1.0 = usual for this hour, 2.0 = twice the usual activity, 0.5 = half. Levels: above (>= 1.5x), normal, below (<= 0.67x), low_sample (too few reports to judge), no_baseline (no history to compare against).
 
-Start with whats_unusual or rank_bands for "should I get on the air", band_conditions for an overview, path_conditions for band x region detail, today_vs_typical and band_timeline for "is today like a normal day", seasonal_pattern for the month x hour record, compare_areas for other places, who_heard for one callsign. Check feed_lag_seconds: a late PSKReporter feed makes everything read low.`
+Start with whats_unusual or rank_bands for "should I get on the air", band_conditions for an overview, path_conditions for band x region detail, today_vs_typical and band_timeline for "is today like a normal day", seasonal_pattern for the month x hour record, compare_areas for other places, who_heard for one callsign (digital and CW reports only: SSB/phone stations never appear; for "can I work these stations on SSB/CW" use chase_check with the list of calls, path_conditions for one band and region, or rank_bands with mode=ssb). Check feed_lag_seconds: a late PSKReporter feed makes everything read low.`
 
 // newMCPHandler builds the /mcp handler. defaultQTH may be empty.
 func newMCPHandler(defaultQTH string) http.Handler {
@@ -58,6 +58,7 @@ func newMCPServer() *mcp.Server {
 	registerMCPNormalTools(s)
 	registerMCPCompareTools(s)
 	registerMCPLiveTools(s)
+	registerMCPChaseTools(s)
 	registerMCPResources(s)
 	registerMCPPrompts(s)
 	return s
@@ -136,7 +137,7 @@ func registerMCPResources(s *mcp.Server) {
 	addJSON("horstreporter://reference/bands", "bands", "The canonical band list, HF to VHF.", propIntelBandOrder)
 	addJSON("horstreporter://reference/regions", "regions", "The 11 far-end region codes and their names.", regionDisplayNames())
 	glossary := mcpGlossary + "\n## Mode rules (SSB / CW possible)\n\nThese are heuristics from report SNR, not measurements of a QSO. FT8/FT4 SNR is on a 2.5 kHz reference, so a 0 dB FT8 decode is not a 0 dB voice signal; the floors leave that margin. SSB uses the same 0 dB bar per band and per path.\n\n- " +
-		mcpBandModeRule() + ".\n- " + mcpPathModeRule() + ".\n"
+		mcpBandModeRule() + ".\n- " + pathModeRule() + ".\n"
 	s.AddResource(&mcp.Resource{URI: "horstreporter://reference/glossary", Name: "glossary",
 		Description: "What the ratios, levels and flags in the tool answers mean.", MIMEType: "text/markdown"},
 		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
