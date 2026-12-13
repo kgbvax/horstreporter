@@ -318,3 +318,39 @@ func TestFilterPathRowsAndRatio(t *testing.T) {
 		t.Errorf("summary: %s", s)
 	}
 }
+
+// rank_bands must not offer SSB on 30m, and must flag 60m SSB as restricted.
+func TestMCPRankBandsSSBExcludesNonPhoneBands(t *testing.T) {
+	now := time.Now().Unix()
+	var h []MQTTMessage
+	for i := 0; i < 30; i++ {
+		for _, b := range []string{"30m", "60m", "20m"} {
+			h = append(h, MQTTMessage{T: now - int64(i*10), SC: "DL9ET", SL: "JO32WE", RC: "K1ABC", RL: "FN42AA", B: b, MD: "FT8", RP: 10})
+		}
+	}
+	withHubHistory(t, h)
+	mcpDefaultQTH = "JO32"
+	t.Cleanup(func() { mcpDefaultQTH = "" })
+	for _, mode := range []string{"ssb", "ft8"} {
+		out, err := mcpRankBands(context.Background(), mcpRankIn{Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		has30 := false
+		for _, r := range out.Bands {
+			if r.Band == "30m" {
+				has30 = true
+			}
+		}
+		if mode == "ssb" {
+			if has30 || len(out.Excluded) != 1 || !strings.Contains(out.Summary, "Left out: 30m") {
+				t.Errorf("ssb: 30m listed=%v excluded=%v summary=%q", has30, out.Excluded, out.Summary)
+			}
+			if len(out.Notes) != 1 || !strings.HasPrefix(out.Notes[0], "60m") {
+				t.Errorf("ssb: want the 60m note, got %v", out.Notes)
+			}
+		} else if !has30 || len(out.Excluded) != 0 || len(out.Notes) != 0 {
+			t.Errorf("ft8: 30m listed=%v excluded=%v notes=%v", has30, out.Excluded, out.Notes)
+		}
+	}
+}

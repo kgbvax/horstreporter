@@ -825,7 +825,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
 | `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |
 | `compare_areas` | 2 to 5 areas side by side, each vs its own normal | `dx_conditions` |
-| `rank_bands` | bands for one mode: open regions + log2(vs_normal) | `dx_conditions`, `prop_intel/v2` |
+| `rank_bands` | bands for one mode: open regions + log2(vs_normal); with `mode=ssb`, 30m is left out (`excluded`) and 60m carries a licence note (`notes`) | `dx_conditions`, `prop_intel/v2` |
 | `who_heard` | receivers of one callsign, with distance and region | live history |
 | `area_heard` | stations heard by receivers in an area | `area_heard` |
 | `square_details` | one grid square's reports | `square_details` |

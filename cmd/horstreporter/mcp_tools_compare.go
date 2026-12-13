@@ -175,7 +175,22 @@ type mcpRankOut struct {
 	Mode     string       `json:"mode"`
 	Basis    string       `json:"basis"`
 	Bands    []mcpRankRow `json:"bands"`
+	Excluded []string     `json:"excluded,omitempty"`
+	Notes    []string     `json:"notes,omitempty"`
 	Warnings []string     `json:"warnings,omitempty"`
+}
+
+// mcpModeExcludedBands lists the bands on which a mode is not used at all,
+// so rank_bands leaves them out. 30m carries no phone in any IARU region's
+// band plan (CW and narrow digital modes only).
+var mcpModeExcludedBands = map[string]map[string]string{
+	"ssb": {"30m": "30m: no SSB (IARU band plans allow only CW and narrow digital modes)"},
+}
+
+// mcpModeBandNotes are caveats for bands where a mode is allowed but
+// restricted.
+var mcpModeBandNotes = map[string]map[string]string{
+	"ssb": {"60m": "60m: SSB is limited to channels or a narrow segment and low power in many countries; check your licence"},
 }
 
 const mcpRankBasis = "score = number of far-end regions open for the mode from here + log2(vs_normal) clamped to -2..2 (0 when the band has no usable normal); ties by live reports"
@@ -256,7 +271,11 @@ func mcpRankBands(ctx context.Context, in mcpRankIn) (mcpRankOut, error) {
 			r.VsNormal, r.Level, r.SpotsPerMin = r2(b.ActivityRatio), b.ActivityLevel, r2(b.SpotsPerMinute)
 		}
 	}
-	for _, r := range rows {
+	for b, r := range rows {
+		if why, ok := mcpModeExcludedBands[mode][b]; ok {
+			out.Excluded = append(out.Excluded, why)
+			continue
+		}
 		bonus := 0.0
 		if comparableLevel(r.Level) && r.VsNormal > 0 {
 			bonus = math.Max(-2, math.Min(2, math.Log2(r.VsNormal)))
@@ -277,11 +296,21 @@ func mcpRankBands(ctx context.Context, in mcpRankIn) (mcpRankOut, error) {
 	})
 	for i := range out.Bands {
 		out.Bands[i].Rank = i + 1
+		if note, ok := mcpModeBandNotes[mode][out.Bands[i].Band]; ok && i < 5 {
+			out.Notes = append(out.Notes, note)
+		}
 	}
+	sort.Strings(out.Excluded)
 	if out.Bands == nil {
 		out.Bands = []mcpRankRow{}
 	}
 	out.Summary = rankSummary(qth, mode, out.Bands, out.Context.FeedLagSeconds)
+	if len(out.Excluded) > 0 {
+		out.Summary += " Left out: " + strings.Join(out.Excluded, "; ") + "."
+	}
+	if len(out.Notes) > 0 {
+		out.Summary += " Note: " + strings.Join(out.Notes, "; ") + "."
+	}
 	return out, nil
 }
 
