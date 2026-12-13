@@ -58,6 +58,7 @@ func newMCPServer() *mcp.Server {
 	registerMCPNormalTools(s)
 	registerMCPCompareTools(s)
 	registerMCPLiveTools(s)
+	registerMCPChaseTools(s)
 	registerMCPResources(s)
 	registerMCPPrompts(s)
 	return s

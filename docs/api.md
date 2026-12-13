@@ -829,7 +829,7 @@ Response:
 
 A read-only MCP server over streamable HTTP, in stateless mode with JSON responses. The endpoint exists only when the server runs with `-mcp-enable`. LLM clients (Claude Code, Claude Desktop) use it to ask about conditions in plain terms. The code is in `mcp.go` and `mcp_tools_*.go`.
 
-Each tool calls the handlers on this page in-process, so the same QTH resolution, `rings=auto`, late-feed shift, caches and timeouts apply. The one exception is `who_heard`, which reads a zero-copy view of the live history. Every answer carries a one-line `summary` and compact data. Conditions answers also carry `feed_lag_seconds` and `area`.
+Each tool calls the handlers on this page in-process, so the same QTH resolution, `rings=auto`, late-feed shift, caches and timeouts apply. The exceptions are `who_heard` and `chase_check`, which read a zero-copy view of the live history. Every answer carries a one-line `summary` and compact data. Conditions answers also carry `feed_lag_seconds` and `area`.
 
 Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign that tools use when a call has no `qth`). At most 8 tool calls run at once, each with a 30 s limit.
 
@@ -847,8 +847,9 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `area_heard` | stations heard by receivers in an area | `area_heard` |
 | `square_details` | one grid square's reports | `square_details` |
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
+| `chase_check` | up to 50 callsigns in one call: per station the live activity (bands, modes, freshest report, receivers, best SNR from receivers within one square of the operator's area), the DXCC entity and far-end region, the `path_conditions` rows for that region with `ssb` / `cw` flags and `evidence`, and a verdict. Phone stations never appear in the feeds, so a station that is not heard on an SSB-open path gets `status: tune_for_it`. | live history (one scan for all calls), `prop_intel/v2` from-here (one call), `cty.dat` |
 
-SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions` and `rank_bands` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`.
+SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`.
 
 Resources: `horstreporter://reference/bands`, `horstreporter://reference/regions`, `horstreporter://reference/glossary`. Prompt: `should_i_get_on_the_air` (arguments `qth`, `mode`). Without Postgres, `today_vs_typical` and `seasonal_pattern` return a tool error, and the other tools answer with live data only.
 

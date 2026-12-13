@@ -78,7 +78,7 @@ func TestMCPListsToolsResourcesPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"band_conditions", "path_conditions", "whats_unusual", "today_vs_typical", "band_timeline",
-		"seasonal_pattern", "compare_areas", "rank_bands", "who_heard", "area_heard", "square_details", "feed_status"}
+		"seasonal_pattern", "compare_areas", "rank_bands", "who_heard", "area_heard", "square_details", "feed_status", "chase_check"}
 	got := map[string]*mcp.Tool{}
 	for _, tl := range tools.Tools {
 		got[tl.Name] = tl
@@ -146,6 +146,7 @@ func TestMCPToolsAnswerWithoutPostgres(t *testing.T) {
 		{"area_heard", map[string]any{}},
 		{"square_details", map[string]any{"locator": "FN42"}},
 		{"feed_status", map[string]any{}},
+		{"chase_check", map[string]any{"calls": []map[string]any{{"call": "DL9ET"}, {"call": "K1ABC", "band": "20m"}}}},
 	}
 	for _, c := range ok {
 		res, out := mcpCall(t, cs, c.name, c.args)
