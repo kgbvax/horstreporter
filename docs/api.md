@@ -850,7 +850,7 @@ Response (shortened):
 
 - `stations` has one entry per request entry, in request order.
 - `dx.from` says how the DX was placed: `request`, `feed` or `qrz` (the callsign cache, `call_locators.go`) or `dxcc` (the cty.dat entity centre). When no source knows the call, `dx`, `confidence_pct`, `snr_db` and `evidence` are `null`.
-- A path is a pair of stations with one end in the home area and the other end within 2500 km of the DX, on the band, in the window. `evidence.paths` counts pairs and `reports` their reports. `dx_to_us` / `us_to_dx` split the reports by direction (the sender is near the DX, or in the home area). Both directions count for confidence and SNR.
+- A path is a pair of grid squares: a home square with one end in the home area, and a far-end square within 2500 km of the DX, on the band, in the window. Many stations in the same two squares are one path, because they sample the same propagation. `evidence.paths` counts these square pairs and `reports` counts all their reports. `dx_to_us` / `us_to_dx` split the reports by direction (the sender is near the DX, or in the home area). Both directions count for confidence and SNR.
 - `nearest_km` and `median_km` are the distances of the far ends from the DX. `newest_age_s` is the age of the newest report. They are `null` without paths.
 - `snr_db` is the median and the best of the best SNR of each path. It is `null` without paths.
 - `evidence.stations_near_dx` counts the stations within 2500 km of the DX that appear in any report on the band in the window, to any place. `0` means no data from that region. A high number with `paths` 0 means the region is active, but not with the home area.
@@ -858,7 +858,7 @@ Response (shortened):
 
 Confidence rule:
 
-1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km. `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report.
+1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km. `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report (for the age) and its best SNR.
 2. With `E` the sum of the path weights, the evidence strength is `1 - exp(-E / 2)`: one near path gives 39 %, three give 78 %, six give 95 %.
 3. The mode share is the weighted share of paths whose best SNR is at or above the floor of the mode. For `ft8` the share is 1, because a decode is the proof.
 4. `confidence = round(100 * strength * share)`.

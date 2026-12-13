@@ -32,7 +32,7 @@ func chaseHistory(now int64) []MQTTMessage {
 	h = append(h,
 		MQTTMessage{T: now - 100, SC: "W2XX", SL: "FN20AA", RC: "DL9ET", RL: "JO32WE", B: "20m", MD: "FT8", RP: -10},
 		MQTTMessage{T: now - 90, SC: "W2XX", SL: "FN20AA", RC: "DL9ET", RL: "JO32WE", B: "20m", MD: "FT8", RP: -12},
-		MQTTMessage{T: now - 85, SC: "W3YY", SL: "FN20AA", RC: "DL9ET", RL: "JO32WE", B: "20m", MD: "FT8", RP: -25},
+		MQTTMessage{T: now - 85, SC: "W3YY", SL: "FN30AA", RC: "DL9ET", RL: "JO32WE", B: "20m", MD: "FT8", RP: -25},
 		MQTTMessage{T: now - 80, SC: "W2XX", SL: "FN20AA", RC: "VE3ABC", RL: "FN03AA", B: "20m", MD: "FT8", RP: 5},
 		MQTTMessage{T: now - 70, SC: "DK0TE", SL: "JO31AA", RC: "W1AW", RL: "FN31PR", B: "20m", MD: "CW", RP: 15, Source: "rbn"},
 		MQTTMessage{T: now - 60, SC: "DL9ET", SL: "JO32WE", RC: "K1ABC", RL: "FN42AA", B: "40m", MD: "FT8", RP: 3},
@@ -88,7 +88,7 @@ func TestChaseCheckHandler(t *testing.T) {
 	if ev.NearestKm == nil || ev.MedianKm == nil || ev.NewestAgeSec == nil || *ev.NearestKm < 100 || *ev.NearestKm > 600 || *ev.NewestAgeSec < 25 || *ev.NewestAgeSec > 120 {
 		t.Errorf("W1AW evidence ranges: %+v", ev)
 	}
-	// Best SNR per path: 0 dB (DL9ET -> K1ABC), -10 dB (W2XX -> DL9ET), -25 dB (W3YY -> DL9ET).
+	// Best SNR per path: 0 dB (DL9ET -> K1ABC), -10 dB (W2XX -> DL9ET), -25 dB (W3YY -> DL9ET, another far square).
 	if w.SNRDb == nil || w.SNRDb.Best != 0 || w.SNRDb.Median != -10 {
 		t.Errorf("W1AW snr: %+v", w.SNRDb)
 	}
@@ -258,5 +258,26 @@ func TestChaseScanOnePass(t *testing.T) {
 	}
 	if len(aFar.paths) != 0 || len(aFar.near) != 0 {
 		t.Errorf("far: %+v", aFar)
+	}
+}
+
+// Many stations in the same two squares are one sample: one path, all reports
+// counted, the best SNR kept.
+func TestChaseScanCollapsesSquarePairs(t *testing.T) {
+	now := time.Now().Unix()
+	var h []MQTTMessage
+	for i, snd := range []string{"W2AA", "W2BB", "W2CC"} {
+		for _, rcv := range []string{"DL1AA", "DL2BB"} {
+			h = append(h, MQTTMessage{T: now - int64(10+i), SC: snd, SL: "FN20AA", RC: rcv, RL: "JO32WE", B: "20m", MD: "FT8", RP: -20 + i*5})
+		}
+	}
+	a := newChaseAcc(chasePlace{lat: 42.5, lon: -71, locator: "FN31"})
+	chaseScan(h, []*chaseAcc{a}, []string{"20m"}, explicitLiveArea("JO32", 1), now-1800, now)
+	if len(a.paths) != 1 || a.dxToUs != 6 {
+		t.Fatalf("paths %d dx_to_us %d, want 1 and 6", len(a.paths), a.dxToUs)
+	}
+	conf, snr, ev := chaseResult(a, now, 1800, -18, 0)
+	if ev.Paths != 1 || ev.Reports != 6 || snr.Best != -10 || conf.FT8 > 40 {
+		t.Errorf("result: %+v %+v %+v", conf, snr, ev)
 	}
 }

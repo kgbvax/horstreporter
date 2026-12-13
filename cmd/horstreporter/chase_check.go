@@ -251,7 +251,10 @@ func chaseResolveDX(r chaseReq, ctyRes *cty.Resolver, now int64) (chasePlace, bo
 // One scan of the live history for every entry
 // ---------------------------------------------------------------------------
 
-type chasePairKey struct{ snd, rcv string }
+// chaseCellKey is one propagation sample: a pair of grid squares, the home
+// end and the far end (square index x*180+y). Many stations in the same two
+// squares are one sample, not many.
+type chaseCellKey struct{ home, far int }
 
 type chasePathAcc struct {
 	km      float64
@@ -267,7 +270,7 @@ type chaseAcc struct {
 	// dist caches the distance from the DX to a square centre by square
 	// index (x*180+y).
 	dist   map[int]float64
-	paths  map[chasePairKey]*chasePathAcc
+	paths  map[chaseCellKey]*chasePathAcc
 	near   map[string]struct{}
 	dxToUs int
 	usToDX int
@@ -275,7 +278,7 @@ type chaseAcc struct {
 
 func newChaseAcc(p chasePlace) *chaseAcc {
 	return &chaseAcc{dxLat: p.lat, dxLon: p.lon, dxY: int(p.lat + 90),
-		dist: map[int]float64{}, paths: map[chasePairKey]*chasePathAcc{}, near: map[string]struct{}{}}
+		dist: map[int]float64{}, paths: map[chaseCellKey]*chasePathAcc{}, near: map[string]struct{}{}}
 }
 
 // reach is the distance from the DX to the centre of square (x, y) and
@@ -296,7 +299,7 @@ func (a *chaseAcc) reach(x, y int) (float64, bool) {
 // chaseScan walks hist once and adds every PSKReporter report on a wanted
 // band to the entries of that band. home is the operator's area. Reports
 // older than cutoff or newer than end are skipped. The per-message work
-// allocates only when a path or a station is new.
+// allocates only when a path (square pair) or a station is new.
 func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveArea, cutoff, end int64) {
 	byBand := map[string][]int{}
 	for i, a := range accs {
@@ -337,17 +340,17 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 				a.near[m.RC] = struct{}{}
 			}
 			var km float64
+			var k chaseCellKey
 			switch {
 			case homeS && nearR:
-				km = kmR
+				km, k = kmR, chaseCellKey{sx*180 + sy, rx*180 + ry}
 				a.usToDX++
 			case homeR && nearS:
-				km = kmS
+				km, k = kmS, chaseCellKey{rx*180 + ry, sx*180 + sy}
 				a.dxToUs++
 			default:
 				continue
 			}
-			k := chasePairKey{m.SC, m.RC}
 			p := a.paths[k]
 			if p == nil {
 				p = &chasePathAcc{km: km, bestSNR: m.RP}
