@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -36,6 +37,14 @@ type propIntelV2SourceCell struct {
 	// OpenBasis documents which model produced the open flags:
 	// "budget" (WSPR SNR+power) or "snr_floor" (pskr/rbn report floors).
 	OpenBasis string `json:"open_basis"`
+	// BestSNRDb is the value the floors were tested against: the strongest
+	// report SNR (snr_floor) or the strongest 100 W budget SNR (budget).
+	// SSBFloorDb / CWFloorDb are the floors applied (profile or the
+	// ssb_min_db / cw_min_db override); nil where the source cannot prove
+	// that mode.
+	BestSNRDb  *float64 `json:"best_snr_db,omitempty"`
+	SSBFloorDb *float64 `json:"ssb_floor_db,omitempty"`
+	CWFloorDb  *float64 `json:"cw_floor_db,omitempty"`
 	// UnknownPower: the path budget could not account for TX power (pskr) —
 	// the ssb/cw flags are estimates, not measurements.
 	UnknownPower bool `json:"unknown_power,omitempty"`
@@ -670,6 +679,16 @@ func (e *propIntelV2Engine) evaluateV2(qth string, surroundings bool, minutes in
 		if cwOverride != nil && cwFloor != nil {
 			v := float64(*cwOverride)
 			cwFloor = &v
+		}
+
+		sc.SSBFloorDb, sc.CWFloorDb = ssbFloor, cwFloor
+		switch {
+		case prof.HasTXPower && acc.hasPower:
+			v := math.Round(acc.bestBudgetSNR*10) / 10
+			sc.BestSNRDb = &v
+		case !prof.HasTXPower && acc.hasReport:
+			v := float64(acc.bestReportSNR)
+			sc.BestSNRDb = &v
 		}
 
 		// Open flags per profile basis (see prop_intel_sources.go).

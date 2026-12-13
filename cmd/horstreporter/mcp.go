@@ -118,7 +118,8 @@ const mcpGlossary = `# HorstReporter glossary
 - reach_vs_normal / reach_level: live 90th-percentile path distance against the baseline's: longer (>= 1.3x), typical, shorter.
 - path cell: one band x far-end region, counted from the operator's area (from-here view). expected = mean PSKReporter count for this clock window over the last 28 days; z = how many standard deviations above that mean.
 - silent: a path that usually has at least 5 reports at this hour and has none now.
-- open / ssb / cw: the best path in the cell clears the mode's SNR floor (PSKReporter: digital -24 dB, CW -18 dB, SSB -5 dB; WSPR: power budget for 100 W).
+- open / ssb / cw (paths): see "Mode rules" below; evidence lists per source the best SNR and the floors applied.
+- mode / ssb_share / cw_share (bands): see "Mode rules" below.
 - almanac n of m: of the last 30 days on which the slot could be observed (m), on how many the path was open (n). "Usually open" = n/m >= 0.5.
 - feed_lag_seconds: how far the window moved back because the PSKReporter feed runs late. While it is late, the newest minutes are missing.
 - regions: EU Europe, NA North America, SA South America, AF Africa, AS Asia, JA Japan, OC Oceania, VK Australia, KH6 Hawaii, CAR Caribbean, AN Antarctica.
@@ -134,10 +135,12 @@ func registerMCPResources(s *mcp.Server) {
 	}
 	addJSON("horstreporter://reference/bands", "bands", "The canonical band list, HF to VHF.", propIntelBandOrder)
 	addJSON("horstreporter://reference/regions", "regions", "The 11 far-end region codes and their names.", regionDisplayNames())
+	glossary := mcpGlossary + "\n## Mode rules (SSB / CW possible)\n\nThese are heuristics from report SNR, not measurements of a QSO. FT8/FT4 SNR is on a 2.5 kHz reference, so a -5 dB FT8 decode is not a -5 dB voice signal; the floors leave that margin.\n\n- " +
+		mcpBandModeRule() + ".\n- " + mcpPathModeRule() + ".\n"
 	s.AddResource(&mcp.Resource{URI: "horstreporter://reference/glossary", Name: "glossary",
 		Description: "What the ratios, levels and flags in the tool answers mean.", MIMEType: "text/markdown"},
 		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: "horstreporter://reference/glossary", MIMEType: "text/markdown", Text: mcpGlossary}}}, nil
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: "horstreporter://reference/glossary", MIMEType: "text/markdown", Text: glossary}}}, nil
 		})
 }
 

@@ -154,8 +154,10 @@ func mcpCompareAreas(ctx context.Context, in mcpCompareIn) (mcpCompareOut, error
 // ---------------------------------------------------------------------------
 
 type mcpRankIn struct {
-	QTH  string `json:"qth,omitempty" jsonschema:"operator's Maidenhead locator or callsign; defaults to the server default"`
-	Mode string `json:"mode,omitempty" jsonschema:"ssb, cw or ft8 (default ft8): which open flag counts"`
+	QTH      string `json:"qth,omitempty" jsonschema:"operator's Maidenhead locator or callsign; defaults to the server default"`
+	Mode     string `json:"mode,omitempty" jsonschema:"ssb, cw or ft8 (default ft8): which open flag counts"`
+	SSBMinDb *int   `json:"ssb_min_db,omitempty" jsonschema:"own SSB floor in dB (-10..30) replacing the pskr default -5"`
+	CWMinDb  *int   `json:"cw_min_db,omitempty" jsonschema:"own CW floor in dB (-40..20) replacing the pskr -18 / rbn +8 defaults"`
 }
 
 type mcpRankRow struct {
@@ -167,6 +169,8 @@ type mcpRankRow struct {
 	VsNormal    float64  `json:"vs_normal"`
 	Level       string   `json:"level"`
 	SpotsPerMin float64  `json:"spots_per_min"`
+	BestSNRDb   *float64 `json:"best_snr_db,omitempty"`
+	FloorDb     *float64 `json:"floor_db,omitempty"`
 }
 
 type mcpRankOut struct {
@@ -174,6 +178,7 @@ type mcpRankOut struct {
 	Context  mcpContext   `json:"context"`
 	Mode     string       `json:"mode"`
 	Basis    string       `json:"basis"`
+	ModeRule string       `json:"mode_rule"`
 	Bands    []mcpRankRow `json:"bands"`
 	Excluded []string     `json:"excluded,omitempty"`
 	Notes    []string     `json:"notes,omitempty"`
@@ -221,12 +226,15 @@ func mcpRankBands(ctx context.Context, in mcpRankIn) (mcpRankOut, error) {
 	)
 	wg.Add(2)
 	go func() { defer wg.Done(); conds, e1 = fetchDXConditions(ctx, qth, 0, "auto", nil) }()
-	go func() { defer wg.Done(); paths, e2 = fetchPropFromHere(ctx, qth, propV2Opts{sources: sources}) }()
+	go func() {
+		defer wg.Done()
+		paths, e2 = fetchPropFromHere(ctx, qth, propV2Opts{sources: sources, ssbMinDb: in.SSBMinDb, cwMinDb: in.CWMinDb})
+	}()
 	wg.Wait()
 	if e1 != nil && e2 != nil {
 		return mcpRankOut{}, fmt.Errorf("%v; %v", e1, e2)
 	}
-	out := mcpRankOut{Mode: mode, Basis: mcpRankBasis, Context: mcpContext{QTH: qth}}
+	out := mcpRankOut{Mode: mode, Basis: mcpRankBasis, ModeRule: mcpPathModeRule(), Context: mcpContext{QTH: qth}}
 	rows := map[string]*mcpRankRow{}
 	get := func(b string) *mcpRankRow {
 		r := rows[b]
@@ -256,6 +264,25 @@ func mcpRankBands(ctx context.Context, in mcpRankIn) (mcpRankOut, error) {
 			}
 			if open {
 				r.OpenRegions = append(r.OpenRegions, c.Region)
+			}
+			// Strongest pskr evidence and the floor it was held against,
+			// so the answer shows how close the band is to the mode floor.
+			for _, sc := range c.PerSource {
+				if sc.Source != "pskr" || sc.BestSNRDb == nil {
+					continue
+				}
+				if r.BestSNRDb == nil || *sc.BestSNRDb > *r.BestSNRDb {
+					v := *sc.BestSNRDb
+					r.BestSNRDb = &v
+				}
+				switch mode {
+				case "ssb":
+					r.FloorDb = sc.SSBFloorDb
+				case "cw":
+					r.FloorDb = sc.CWFloorDb
+				default:
+					r.FloorDb = propIntelProfilesByName["pskr"].DigitalFloorDb
+				}
 			}
 		}
 	}

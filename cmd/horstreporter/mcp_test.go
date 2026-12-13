@@ -354,3 +354,88 @@ func TestMCPRankBandsSSBExcludesNonPhoneBands(t *testing.T) {
 		}
 	}
 }
+
+// The SSB/CW verdicts carry the numbers they were derived from.
+func TestMCPModeVerdictsAreTransparent(t *testing.T) {
+	now := time.Now().Unix()
+	var h []MQTTMessage
+	for i := 0; i < 6; i++ {
+		// JO32 heard in NA at 0 dB: above the pskr SSB floor (-5 dB).
+		h = append(h, MQTTMessage{T: now - int64(30+i*20), SC: "DL9ET", SL: "JO32WE", RC: "K1ABC", RL: "FN42AA", B: "20m", MD: "FT8", RP: 0})
+	}
+	withHubHistory(t, h)
+	cs := mcpTestSession(t, "JO32")
+
+	path := func(args map[string]any) map[string]any {
+		t.Helper()
+		res, out := mcpCall(t, cs, "path_conditions", args)
+		if res.IsError {
+			t.Fatalf("path_conditions: %s", mcpErrText(res))
+		}
+		if rule, _ := out["mode_rule"].(string); !strings.Contains(rule, "SSB -5 dB / CW -18 dB / digital -24 dB") {
+			t.Errorf("mode_rule lacks the pskr floors: %q", rule)
+		}
+		for _, p := range out["paths"].([]any) {
+			row := p.(map[string]any)
+			if row["band"] == "20m" && row["region"] == "NA" {
+				return row
+			}
+		}
+		t.Fatalf("no 20m NA path in %v", out["paths"])
+		return nil
+	}
+	ev := func(row map[string]any) map[string]any {
+		t.Helper()
+		e := row["evidence"].([]any)
+		if len(e) != 1 {
+			t.Fatalf("evidence %v", e)
+		}
+		return e[0].(map[string]any)
+	}
+
+	row := path(map[string]any{"band": "20m"})
+	e := ev(row)
+	if row["ssb"] != true || e["best_snr_db"] != 0.0 || e["ssb_floor_db"] != -5.0 || e["cw_floor_db"] != -18.0 || e["basis"] != "snr_floor" || e["unknown_power"] != true {
+		t.Errorf("default floors: row %v evidence %v", row, e)
+	}
+	// An own SSB floor above the best report closes the path for SSB and is echoed.
+	row = path(map[string]any{"band": "20m", "ssb_min_db": 5})
+	e = ev(row)
+	if row["ssb"] != false || row["cw"] != true || e["ssb_floor_db"] != 5.0 {
+		t.Errorf("override: row %v evidence %v", row, e)
+	}
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "horstreporter://reference/glossary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := rr.Contents[0].Text
+	for _, want := range []string{"SSB-viable at >= 0 dB", "CW-viable at >= -12 dB", ">= 55%", "rbn: best report SNR >= SSB n/a / CW 8 dB", "scaled to 100 W"} {
+		if !strings.Contains(g, want) {
+			t.Errorf("glossary lacks %q", want)
+		}
+	}
+}
+
+func TestBandModeFieldsInRows(t *testing.T) {
+	resp := &dxConditionsResponse{Bands: []dxBandCondition{
+		{Band: "20m", ActivityLevel: activityLevelNormal, Mode: "ssb", SSBViableShare: 0.61, CWViableShare: 0.9, Recommendation: "Try DX on SSB"},
+		{Band: "40m", ActivityLevel: activityLevelNormal, Mode: "cw", SSBViableShare: 0.2, CWViableShare: 0.7},
+	}}
+	rows := bandRowsFrom(resp)
+	if rows[1].Mode != "ssb" || rows[1].SSBShare != 0.61 || rows[1].Advice != "Try DX on SSB" {
+		t.Errorf("20m row %+v", rows[1])
+	}
+	s := bandConditionsSummary("JO32", 20, rows, 0)
+	for _, want := range []string{"Strong enough for SSB: 20m (61% of reports >= 0 dB)", "Strong enough for CW: 40m (70% >= -12 dB)"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary %q lacks %q", s, want)
+		}
+	}
+	if bandShareOf(3, 4) != 0.75 || bandShareOf(1, 0) != 0 {
+		t.Error("bandShareOf")
+	}
+	if classifyMode(55, 0, 100) != "ssb" || classifyMode(54, 55, 100) != "cw" || classifyMode(0, 0, 3) != "digital" {
+		t.Error("classifyMode thresholds changed")
+	}
+}

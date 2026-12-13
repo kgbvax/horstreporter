@@ -212,7 +212,11 @@ per band with ~38 fields — activity (`current_links`, `unique_links`,
 (`baseline_activity`, `cluster_baseline_used`, ``,
 `baseline_activity_by_slot`, `baseline_slot_used_by_cluster`,
 ``), `dominant_direction`, `azimuth_sectors`,
-`region_counts`, trend + `sparkline`, `activity_by_bin`; band vs its own
+`region_counts`, trend + `sparkline`, `activity_by_bin`; the band's mode
+(`mode` = `ssb`|`cw`|`digital`|`none`, with its inputs `ssb_viable_share` and
+`cw_viable_share`: the shares of the band's reports at or above 0 dB and
+-12 dB; `ssb` or `cw` needs a share of at least 0.55, see `classifyMode`) and
+`recommendation`; band vs its own
 normal (`activity_ratio`, `activity_level` =
 `above`|`normal`|`below`|`low_sample`|`no_baseline`, `regional_spots`,
 `regional_expected`, `baseline_local_scale`), the late-feed figures
@@ -553,6 +557,11 @@ region):
 }
 ```
 
+- Each source entry also carries `best_snr_db` (the value the floors were
+  tested against: the strongest report SNR for `snr_floor`, the strongest
+  100 W budget SNR for `budget`) and `ssb_floor_db` / `cw_floor_db` (the
+  floors applied, after any `ssb_min_db` / `cw_min_db` override; absent where
+  the source cannot prove that mode).
 - Per-source open semantics are honest about the mechanism (`open_basis`):
   - `wspr` — unchanged v1 budget model (`budget`).
   - `pskr` — report-SNR floors: digital ≥ −24 dB, CW ≥ −18, SSB ≥ −5. TX
@@ -830,6 +839,8 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `area_heard` | stations heard by receivers in an area | `area_heard` |
 | `square_details` | one grid square's reports | `square_details` |
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
+
+SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions` and `rank_bands` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`.
 
 Resources: `horstreporter://reference/bands`, `horstreporter://reference/regions`, `horstreporter://reference/glossary`. Prompt: `should_i_get_on_the_air` (arguments `qth`, `mode`). Without Postgres, `today_vs_typical` and `seasonal_pattern` return a tool error, and the other tools answer with live data only.
 

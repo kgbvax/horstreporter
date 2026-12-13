@@ -149,6 +149,40 @@ func feedNote(lag int64) string {
 	return fmt.Sprintf(" PSKReporter feed is %d min late; the window was moved back.", (lag+30)/60)
 }
 
+// mcpBandModeRule explains dx_conditions' per-band mode (classifyMode).
+func mcpBandModeRule() string {
+	return fmt.Sprintf("band mode: a PSKReporter FT8/FT4 report counts as SSB-viable at >= %d dB and CW-viable at >= %d dB (2.5 kHz reference); "+
+		"mode is ssb (or cw) when >= %.0f%% of the band's reports in the window are SSB- (or CW-) viable, digital otherwise (>= 3 reports); "+
+		"ssb_share / cw_share are those shares", dxSSBViableMinDb, dxCWViableMinDb, dxModeShare*100)
+}
+
+// mcpPathModeRule explains prop_intel/v2's per-path open flags, with the
+// profile floors (an ssb_min_db / cw_min_db override replaces the pskr/rbn
+// floors and is echoed per source in evidence).
+func mcpPathModeRule() string {
+	parts := make([]string, 0, len(propIntelSourceProfiles))
+	f := func(p *float64) string {
+		if p == nil {
+			return "n/a"
+		}
+		return strconv.FormatFloat(*p, 'f', -1, 64) + " dB"
+	}
+	for _, p := range propIntelSourceProfiles {
+		if p.HasTXPower {
+			parts = append(parts, fmt.Sprintf("%s: best budget SNR (report SNR + 50 dBm - beacon power, i.e. scaled to 100 W) >= SSB %s / CW %s",
+				p.PublicName, f(p.SSBFloorDb), f(p.CWFloorDb)))
+			continue
+		}
+		s := fmt.Sprintf("%s: best report SNR >= SSB %s / CW %s", p.PublicName, f(p.SSBFloorDb), f(p.CWFloorDb))
+		if p.DigitalFloorDb != nil {
+			s += " / digital " + f(p.DigitalFloorDb)
+		}
+		parts = append(parts, s+" (sender power unknown, so an estimate)")
+	}
+	return "path open per mode: the strongest report in the window must reach the floor; " + strings.Join(parts, "; ") +
+		". A path is ssb/cw-open when any active source says so"
+}
+
 // ---------------------------------------------------------------------------
 // band_conditions
 // ---------------------------------------------------------------------------
@@ -173,14 +207,19 @@ type mcpBandRow struct {
 	Regional    int     `json:"regional_spots"`
 	Expected    float64 `json:"regional_expected"`
 	Status      string  `json:"status"`
+	Mode        string  `json:"mode"`
+	SSBShare    float64 `json:"ssb_share"`
+	CWShare     float64 `json:"cw_share"`
+	Advice      string  `json:"advice,omitempty"`
 	Widened     bool    `json:"area_widened,omitempty"`
 }
 
 type mcpBandConditionsOut struct {
-	Summary string       `json:"summary"`
-	Context mcpContext   `json:"context"`
-	Overall string       `json:"overall"`
-	Bands   []mcpBandRow `json:"bands"`
+	Summary  string       `json:"summary"`
+	Context  mcpContext   `json:"context"`
+	Overall  string       `json:"overall"`
+	ModeRule string       `json:"mode_rule"`
+	Bands    []mcpBandRow `json:"bands"`
 }
 
 func bandRowsFrom(resp *dxConditionsResponse) []mcpBandRow {
@@ -193,7 +232,8 @@ func bandRowsFrom(resp *dxConditionsResponse) []mcpBandRow {
 			Trend: b.Trend, SpotsPerMin: r2(b.SpotsPerMinute), P90Km: int(math.Round(b.P90DistanceKm)),
 			MedianSNR: r1(b.MedianSnr), Direction: b.DominantDirection,
 			Regional: b.RegionalSpots, Expected: r1(b.RegionalExpected),
-			Status: b.Status, Widened: b.AreaWidened,
+			Status: b.Status, Mode: b.Mode, SSBShare: b.SSBViableShare, CWShare: b.CWViableShare,
+			Advice: b.Recommendation, Widened: b.AreaWidened,
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return bandRank(rows[i].Band) < bandRank(rows[j].Band) })
@@ -226,7 +266,26 @@ func bandConditionsSummary(qth string, minutes int, rows []mcpBandRow, lag int64
 	if len(above)+len(below)+len(normal) == 0 {
 		sb.WriteString(" no band has enough reports to compare;")
 	}
-	return strings.TrimSuffix(sb.String(), ";") + "." + feedNote(lag)
+	var ssb, cw []string
+	for _, r := range rows {
+		switch r.Mode {
+		case "ssb":
+			ssb = append(ssb, fmt.Sprintf("%s (%.0f%% of reports >= %d dB)", r.Band, r.SSBShare*100, dxSSBViableMinDb))
+		case "cw":
+			cw = append(cw, fmt.Sprintf("%s (%.0f%% >= %d dB)", r.Band, r.CWShare*100, dxCWViableMinDb))
+		}
+	}
+	out := strings.TrimSuffix(sb.String(), ";") + "."
+	if len(ssb) > 0 {
+		out += " Strong enough for SSB: " + strings.Join(ssb, ", ") + "."
+	}
+	if len(cw) > 0 {
+		out += " Strong enough for CW: " + strings.Join(cw, ", ") + "."
+	}
+	if len(ssb)+len(cw) == 0 && len(rows) > 0 {
+		out += " No band is strong enough for SSB or CW by the band mode rule (digital only)."
+	}
+	return out + feedNote(lag)
 }
 
 func mcpBandConditions(ctx context.Context, in mcpBandConditionsIn) (mcpBandConditionsOut, error) {
@@ -243,8 +302,9 @@ func mcpBandConditions(ctx context.Context, in mcpBandConditionsIn) (mcpBandCond
 		Summary: bandConditionsSummary(resp.QTH, resp.WindowMinutes, rows, resp.FeedLagSeconds),
 		Context: mcpContext{QTH: resp.QTH, GeneratedAt: resp.GeneratedAt, WindowMinutes: resp.WindowMinutes,
 			FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
-		Overall: strings.TrimSpace(resp.Condition + " " + resp.Trend),
-		Bands:   rows,
+		Overall:  strings.TrimSpace(resp.Condition + " " + resp.Trend),
+		ModeRule: mcpBandModeRule(),
+		Bands:    rows,
 	}, nil
 }
 
@@ -253,32 +313,49 @@ func mcpBandConditions(ctx context.Context, in mcpBandConditionsIn) (mcpBandCond
 // ---------------------------------------------------------------------------
 
 type mcpPathConditionsIn struct {
-	QTH     string `json:"qth,omitempty" jsonschema:"operator's Maidenhead locator or callsign; defaults to the server default"`
-	Band    string `json:"band,omitempty" jsonschema:"only this band, e.g. 20m"`
-	Region  string `json:"region,omitempty" jsonschema:"only this far-end region code: EU NA SA AF AS JA OC VK KH6 CAR AN"`
-	Sources string `json:"sources,omitempty" jsonschema:"comma list of pskr, rbn, wspr; default pskr (the only source with a from-here normal)"`
-	Minutes int    `json:"minutes,omitempty" jsonschema:"window in minutes, default 15, max 180"`
+	QTH      string `json:"qth,omitempty" jsonschema:"operator's Maidenhead locator or callsign; defaults to the server default"`
+	Band     string `json:"band,omitempty" jsonschema:"only this band, e.g. 20m"`
+	Region   string `json:"region,omitempty" jsonschema:"only this far-end region code: EU NA SA AF AS JA OC VK KH6 CAR AN"`
+	Sources  string `json:"sources,omitempty" jsonschema:"comma list of pskr, rbn, wspr; default pskr (the only source with a from-here normal)"`
+	Minutes  int    `json:"minutes,omitempty" jsonschema:"window in minutes, default 15, max 180"`
+	SSBMinDb *int   `json:"ssb_min_db,omitempty" jsonschema:"own SSB floor in dB (-10..30) replacing the pskr default -5; like the web app's Min SNR"`
+	CWMinDb  *int   `json:"cw_min_db,omitempty" jsonschema:"own CW floor in dB (-40..20) replacing the pskr -18 / rbn +8 defaults"`
+}
+
+// mcpEvidence is one source's numbers behind a path's open flags.
+type mcpEvidence struct {
+	Source       string   `json:"source"`
+	Reports      int      `json:"reports"`
+	Basis        string   `json:"basis"`
+	BestSNRDb    *float64 `json:"best_snr_db,omitempty"`
+	SSBFloorDb   *float64 `json:"ssb_floor_db,omitempty"`
+	CWFloorDb    *float64 `json:"cw_floor_db,omitempty"`
+	SSB          *bool    `json:"ssb,omitempty"`
+	CW           *bool    `json:"cw,omitempty"`
+	UnknownPower bool     `json:"unknown_power,omitempty"`
 }
 
 type mcpPathRow struct {
-	Band     string   `json:"band"`
-	Region   string   `json:"region"`
-	Live     int      `json:"live"`
-	Expected *float64 `json:"expected,omitempty"`
-	VsNormal *float64 `json:"vs_normal,omitempty"`
-	Z        *float64 `json:"z,omitempty"`
-	Open     bool     `json:"open"`
-	SSB      bool     `json:"ssb"`
-	CW       bool     `json:"cw"`
-	Rising   bool     `json:"rising,omitempty"`
-	Silent   bool     `json:"silent,omitempty"`
-	Sources  []string `json:"sources,omitempty"`
+	Band     string        `json:"band"`
+	Region   string        `json:"region"`
+	Live     int           `json:"live"`
+	Expected *float64      `json:"expected,omitempty"`
+	VsNormal *float64      `json:"vs_normal,omitempty"`
+	Z        *float64      `json:"z,omitempty"`
+	Open     bool          `json:"open"`
+	SSB      bool          `json:"ssb"`
+	CW       bool          `json:"cw"`
+	Rising   bool          `json:"rising,omitempty"`
+	Silent   bool          `json:"silent,omitempty"`
+	Sources  []string      `json:"sources,omitempty"`
+	Evidence []mcpEvidence `json:"evidence,omitempty"`
 }
 
 type mcpPathConditionsOut struct {
-	Summary string       `json:"summary"`
-	Context mcpContext   `json:"context"`
-	Paths   []mcpPathRow `json:"paths"`
+	Summary  string       `json:"summary"`
+	Context  mcpContext   `json:"context"`
+	ModeRule string       `json:"mode_rule"`
+	Paths    []mcpPathRow `json:"paths"`
 }
 
 func pathRowFrom(c *propIntelV2Cell) mcpPathRow {
@@ -292,6 +369,12 @@ func pathRowFrom(c *propIntelV2Cell) mcpPathRow {
 	}
 	if c.Atypical != nil {
 		row.Z = ptrF(r1(c.Atypical.ZScore))
+	}
+	for _, sc := range c.PerSource {
+		row.Evidence = append(row.Evidence, mcpEvidence{
+			Source: sc.Source, Reports: sc.SpotCount, Basis: sc.OpenBasis, BestSNRDb: sc.BestSNRDb,
+			SSBFloorDb: sc.SSBFloorDb, CWFloorDb: sc.CWFloorDb, SSB: sc.SSBOpen, CW: sc.CWOpen, UnknownPower: sc.UnknownPower,
+		})
 	}
 	return row
 }
@@ -319,7 +402,7 @@ func filterPathRows(resp *propIntelV2Response, band, region string) []mcpPathRow
 }
 
 func pathSummary(qth string, rows []mcpPathRow, lag int64) string {
-	open, silent := 0, 0
+	open, silent, ssb, cw := 0, 0, 0, 0
 	type top struct {
 		label string
 		v     float64
@@ -328,6 +411,12 @@ func pathSummary(qth string, rows []mcpPathRow, lag int64) string {
 	for _, r := range rows {
 		if r.Open {
 			open++
+		}
+		if r.SSB {
+			ssb++
+		}
+		if r.CW {
+			cw++
 		}
 		if r.Silent {
 			silent++
@@ -338,7 +427,7 @@ func pathSummary(qth string, rows []mcpPathRow, lag int64) string {
 	}
 	sort.Slice(tops, func(i, j int) bool { return tops[i].v > tops[j].v })
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s from here: %d paths with reports, %d open", qth, len(rows)-silent, open)
+	fmt.Fprintf(&sb, "%s from here: %d paths with reports, %d open (%d strong enough for SSB, %d for CW; see mode_rule)", qth, len(rows)-silent, open, ssb, cw)
 	if silent > 0 {
 		fmt.Fprintf(&sb, ", %d usually open but silent now", silent)
 	}
@@ -358,7 +447,7 @@ func mcpPathConditions(ctx context.Context, in mcpPathConditionsIn) (mcpPathCond
 	if err != nil {
 		return mcpPathConditionsOut{}, err
 	}
-	resp, err := fetchPropFromHere(ctx, qth, propV2Opts{minutes: in.Minutes, sources: in.Sources, silent: true})
+	resp, err := fetchPropFromHere(ctx, qth, propV2Opts{minutes: in.Minutes, sources: in.Sources, silent: true, ssbMinDb: in.SSBMinDb, cwMinDb: in.CWMinDb})
 	if err != nil {
 		return mcpPathConditionsOut{}, err
 	}
@@ -367,7 +456,8 @@ func mcpPathConditions(ctx context.Context, in mcpPathConditionsIn) (mcpPathCond
 		Summary: pathSummary(resp.QTH, rows, resp.FeedLagSeconds),
 		Context: mcpContext{QTH: resp.QTH, GeneratedAt: resp.Now, WindowMinutes: resp.Minutes,
 			FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
-		Paths: rows,
+		ModeRule: mcpPathModeRule(),
+		Paths:    rows,
 	}, nil
 }
 
