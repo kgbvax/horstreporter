@@ -190,7 +190,6 @@ func TestEffectiveConfig_OverlaysEnvAndFlagsPending(t *testing.T) {
 		"PST_HOST":            "10.0.0.5",
 		"PST_PORT":            "12001",
 		"RIG_TRANSPORT":       "waveloggate",
-		"RIG_LOG4OM_ADDR":     "127.0.0.1:2236",
 		"RIG_WAVELOGGATE_URL": "http://127.0.0.1:54321",
 	}
 	s := newDiagServer(t, env, 12000)
@@ -203,8 +202,8 @@ func TestEffectiveConfig_OverlaysEnvAndFlagsPending(t *testing.T) {
 	if cfg.PSTHost != "10.0.0.5" || cfg.PSTPort != 12001 {
 		t.Errorf("pst = %s:%d, want 10.0.0.5:12001", cfg.PSTHost, cfg.PSTPort)
 	}
-	if cfg.RigTransport != "waveloggate" || cfg.RigLog4OM != "127.0.0.1:2236" {
-		t.Errorf("rig config not overlaid: %q / %q", cfg.RigTransport, cfg.RigLog4OM)
+	if cfg.RigTransport != "waveloggate" || cfg.RigWaveLogGate != "http://127.0.0.1:54321" {
+		t.Errorf("rig config not overlaid: %q / %q", cfg.RigTransport, cfg.RigWaveLogGate)
 	}
 	for _, k := range []string{"backend", "pstrotator", "rig"} {
 		if !pending[k] {
@@ -324,17 +323,6 @@ func TestCheckRig(t *testing.T) {
 		c := (&server{}).checkRig(context.Background(), serviceConfig{RigTransport: "waveloggate", RigWaveLogGate: "http://127.0.0.1:1"}, nil)
 		if c.OK || !strings.HasPrefix(c.Detail, "WaveLogGate: ") {
 			t.Errorf("got %+v", c)
-		}
-	})
-	// Slow path: binds the Log4OM reply port and waits out its 1.2s read window.
-	t.Run("log4om no readback", func(t *testing.T) {
-		port := unusedUDPPort(t)
-		c := (&server{}).checkRig(context.Background(), serviceConfig{RigTransport: "log4om", RigLog4OM: "127.0.0.1:" + strconv.Itoa(port)}, nil)
-		if c.OK || !c.Configured {
-			t.Errorf("got %+v, want Configured && !OK", c)
-		}
-		if !strings.Contains(c.Detail, "no readback") {
-			t.Errorf("detail %q, want no-readback note", c.Detail)
 		}
 	})
 	t.Run("unknown transport", func(t *testing.T) {

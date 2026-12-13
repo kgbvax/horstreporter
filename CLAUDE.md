@@ -19,8 +19,8 @@ go run ./cmd/horstreporter -dev -port 8080
 
 # Run local operator agent
 go run ./cmd/horstoperator-agent -listen 127.0.0.1:9955 -station-locator JO62qm
-# Rig control (operator-local): add
-#   -rig-transport waveloggate   (tune via WaveLogGate)
+# Rig readback (operator-local): add
+#   -rig-transport waveloggate   (live rig readback from WaveLogGate)
 # Secrets convention for both binaries (env vars / systemd EnvironmentFile): see docs/deployment-secrets.md
 
 # Backend tests

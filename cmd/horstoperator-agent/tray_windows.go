@@ -204,7 +204,7 @@ func statusLabel(ok bool, detail string) string {
 // openURL is what the tray's "Open opmode UI" opens. It is ALWAYS the agent's own
 // local address, never the backend URL directly: the agent reverse-proxies the
 // backend's operator UI at this same origin, so the page's /v1/* calls (rotor
-// control, enrich) reach the LOCAL agent. Opening the backend origin directly
+// control, live rig readback) reach the LOCAL agent. Opening the backend origin directly
 // would load the UI but leave those operator calls unable to find the agent.
 func openURL(cfg serviceConfig) string {
 	return localBase(cfg) + "/"

@@ -258,9 +258,7 @@ func TestValidateConfigFields(t *testing.T) {
 		{"control bool invalid", map[string]string{"CONTROL_PERMITTED": "maybe"}, "true/false"},
 		{"debug logging invalid", map[string]string{"DEBUG_LOGGING": "on"}, "true/false"},
 		{"valid transport", map[string]string{"RIG_TRANSPORT": "WaveLogGate"}, ""},
-		{"invalid transport", map[string]string{"RIG_TRANSPORT": "rigctld"}, "none, waveloggate, or log4om"},
-		{"valid log4om addr", map[string]string{"RIG_LOG4OM_ADDR": "192.168.1.10:2236"}, ""},
-		{"log4om addr without port", map[string]string{"RIG_LOG4OM_ADDR": "192.168.1.10"}, "host:port"},
+		{"invalid transport", map[string]string{"RIG_TRANSPORT": "rigctld"}, "none or waveloggate"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

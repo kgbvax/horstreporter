@@ -92,12 +92,6 @@ func (s *server) effectiveConfig() (serviceConfig, map[string]bool) {
 		}
 		cfg.RigTransport = v
 	}
-	if v, ok := get("RIG_LOG4OM_ADDR"); ok {
-		if v != cfg.RigLog4OM {
-			pending["rig"] = true
-		}
-		cfg.RigLog4OM = v
-	}
 	if v, ok := get("RIG_WAVELOGGATE_URL"); ok {
 		if v != cfg.RigWaveLogGate {
 			pending["rig"] = true
@@ -198,7 +192,7 @@ func (s *server) checkBackend(ctx context.Context, cfg serviceConfig, pending ma
 
 func (s *server) checkRig(ctx context.Context, cfg serviceConfig, pending map[string]bool) diagCheck {
 	transport := strings.ToLower(strings.TrimSpace(cfg.RigTransport))
-	c := diagCheck{Name: "rig", Label: "Rig control"}
+	c := diagCheck{Name: "rig", Label: "Rig readback"}
 	switch transport {
 	case "", "none":
 		c.Detail = withPending("disabled (RIG_TRANSPORT=none)", pending["rig"])
@@ -208,7 +202,7 @@ func (s *server) checkRig(ctx context.Context, cfg serviceConfig, pending map[st
 		start := time.Now()
 		cctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
-		// Any HTTP response means the local callback server is up; a 404 is fine.
+		// Any HTTP response means the local WaveLogGate server is up; a 404 is fine.
 		req, _ := http.NewRequestWithContext(cctx, http.MethodGet, cfg.RigWaveLogGate, nil)
 		resp, err := http.DefaultClient.Do(req)
 		c.LatencyMs = timedDetail(start)
@@ -225,31 +219,6 @@ func (s *server) checkRig(ctx context.Context, cfg serviceConfig, pending map[st
 			statusText = fmt.Sprintf("WaveLogGate reachable \u2014 HTTP %d", resp.StatusCode)
 		}
 		c.Detail = withPending(statusText, pending["rig"])
-		return c
-	case "log4om":
-		c.Configured = true
-		addr := strings.TrimSpace(cfg.RigLog4OM)
-		if addr == "" {
-			addr = log4omDefaultAddr
-		}
-		// Reuse the live backend when it is already this Log4OM (so its mutex
-		// serialises the reply-port bind against a concurrent tune); otherwise
-		// (transport changed but not yet restarted) probe a throwaway one.
-		be, _ := s.rig.(*log4omBackend)
-		if be == nil || pending["rig"] || be.addr != addr {
-			be = newLog4OMBackend(addr)
-		}
-		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		start := time.Now()
-		err := be.ping(cctx)
-		c.LatencyMs = timedDetail(start)
-		if err != nil {
-			c.Detail = withPending(fmt.Sprintf("Log4OM %s \u2014 no readback on port %d (%v)", be.addr, be.replyPort, err), pending["rig"])
-			return c
-		}
-		c.OK = true
-		c.Detail = withPending(fmt.Sprintf("Log4OM %s \u2014 alive, replies on port %d", be.addr, be.replyPort), pending["rig"])
 		return c
 	default:
 		c.Configured = true

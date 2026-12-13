@@ -19,12 +19,8 @@ const opModeState = {
     commandInFlight: false,
     pendingTargetBearingDeg: null,
     pendingTargetLabel: '',
-    rigCapabilities: null,
     ultrabeamCapabilities: null,
     reverseSince: null,
-    // Last frequency/mode the operator commanded from the browser (tune / operate).
-    // Fallback for the status line when no live rig readback is available.
-    lastTuned: null, // { freqHz, mode }
     // Live rig state from WaveLogGate's WebSocket broadcast (via the agent's
     // /v1/antenna/state `rig` block): actual frequency/mode + split RX.
     liveRig: null // { freqHz, mode, freqRxHz, modeRx, split, online }
@@ -186,7 +182,7 @@ function extractAntenna(payload) {
 }
 
 // extractRig reads the live rig block (WaveLogGate WebSocket readback) from an
-// /v1/antenna/state payload. Returns null for tune-only backends that omit it.
+// /v1/antenna/state payload. Returns null when the agent sends no rig block.
 function extractRig(payload) {
     const src = payload?.rig;
     if (!src || typeof src !== 'object') return null;
@@ -483,15 +479,6 @@ async function refreshOpModeStatus() {
     opModeState.controlPermittedByServer = Boolean(directControl);
     opModeState.controlPermittedByAgent = Boolean(directControl);
 
-    const rigCaps = status?.capabilities?.rig;
-    opModeState.rigCapabilities = (rigCaps && typeof rigCaps === 'object')
-        ? {
-            tune: rigCaps.tune === true,
-            preview: rigCaps.preview === true,
-            split: rigCaps.split === true
-        }
-        : null;
-
     const ubCaps = status?.capabilities?.ultrabeam;
     opModeState.ultrabeamCapabilities = (ubCaps && typeof ubCaps === 'object')
         ? { control: ubCaps.control === true, online: ubCaps.online === true }
@@ -565,9 +552,9 @@ function formatQrg(freqHz) {
 }
 
 // updateOpModeStatusLine renders the on-map "Band | Mode | QRG | Antenna" line.
-// Shown only in opmode. Band/Mode/QRG prefer WaveLogGate's live WebSocket
-// readback (incl. split RX), falling back to the last browser-issued tune when no
-// live rig source is available. Antenna direction is always live.
+// Shown only in opmode. Band/Mode/QRG come from WaveLogGate's live WebSocket
+// readback (incl. split RX). The line stays hidden when there is no live rig
+// readback. Antenna direction is always live.
 export function updateOpModeStatusLine() {
     const line = document.getElementById('opmode-status-line');
     if (!line) return;
@@ -579,19 +566,15 @@ export function updateOpModeStatusLine() {
         return;
     }
 
-    // Prefer live rig readback; fall back to the last commanded tune.
+    // The line shows the live rig readback only. Without it, hide the line
+    // entirely rather than showing an all-empty row.
     const live = opModeState.liveRig;
     const useLive = live && live.online && live.freqHz > 0;
-    const src = useLive
-        ? { freqHz: live.freqHz, mode: live.mode }
-        : (opModeState.lastTuned || null);
-
-    // No frequency source at all (no live rig, no last tune) → hide the line
-    // entirely rather than showing an all-empty row.
-    if (!src) {
+    if (!useLive) {
         hide();
         return;
     }
+    const src = { freqHz: live.freqHz, mode: live.mode };
 
     const band = freqHzToBand(src.freqHz);
     const mode = src.mode ? String(src.mode).toUpperCase() : '';
@@ -739,16 +722,6 @@ export function __setOpModeStateForTest(patch) {
     Object.assign(opModeState, patch);
 }
 
-// getOpModeStation returns the operator station {lat,lng} when operator mode is
-// active and a station is known, else null. Used as the origin for the Chase
-// Queue path line so it matches the antenna-beam origin.
-export function getOpModeStation() {
-    if (!opModeState.enabled || !opModeState.station) return null;
-    const { lat, lng } = opModeState.station;
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    return { lat, lng };
-}
-
 // getRigBand returns the band the live rig is sitting on ('20m', …) while the
 // agent reports it online, else ''. Horst-Kevin counts a dare as answered when
 // the rig is on that band, even if the map focus is elsewhere.
@@ -756,67 +729,6 @@ export function getRigBand() {
     const rig = opModeState.liveRig;
     if (!rig?.online) return '';
     return freqHzToBand(rig.freqHz);
-}
-
-// rigTune QSYs the rig to freqHz (Hz) with the given mode. Mode mapping
-// (CW/FT8/SSB → cw/data/usb/lsb) happens agent-side.
-export async function rigTune(freqHz, mode) {
-    const [allowed, reason] = canSendControl();
-    if (!allowed) throw new Error(reason);
-    if (opModeState.rigCapabilities?.tune !== true) throw new Error('rig tune not available');
-
-    const hz = Math.round(Number(freqHz));
-    if (!Number.isFinite(hz) || hz <= 0) throw new Error('invalid frequency');
-
-    await runControlAction('Tuning rig', async () => {
-        await fetchJson(opModeEndpoint('rig/tune'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                permit_control: true,
-                freq_hz: hz,
-                mode: String(mode || '').trim()
-            })
-        });
-    });
-    opModeState.lastTuned = { freqHz: hz, mode: String(mode || '').trim() };
-    updateOpModeStatusLine();
-}
-
-// operate is the composite "Tune + Turn": QSY the rig AND rotate the beam to
-// azimuthDeg. The agent returns per-leg status so a partial failure (tuned,
-// rotor failed) is still reported.
-export async function operate(freqHz, mode, azimuthDeg, label = '') {
-    const [allowed, reason] = canSendControl();
-    if (!allowed) throw new Error(reason);
-
-    const hz = Math.round(Number(freqHz));
-    if (!Number.isFinite(hz) || hz <= 0) throw new Error('invalid frequency');
-
-    const az = toNumber(azimuthDeg);
-    const body = {
-        permit_control: true,
-        freq_hz: hz,
-        mode: String(mode || '').trim(),
-        station_lat: opModeState.station?.lat ?? null,
-        station_lng: opModeState.station?.lng ?? null
-    };
-    if (az !== null) {
-        body.azimuth_deg = normalizeAzimuthDeg(az);
-        setPendingTargetPreview(az, label);
-        syncAntennaOverlay();
-    }
-
-    await runControlAction('Tuning and turning', async () => {
-        await fetchJson(opModeEndpoint('operate'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        });
-        await refreshAntennaState();
-    }, { preserveTargetPreview: az !== null });
-    opModeState.lastTuned = { freqHz: hz, mode: String(mode || '').trim() };
-    updateOpModeStatusLine();
 }
 
 export async function setBeamTargetFromMapClick({ lat, lng, label = '' } = {}) {
