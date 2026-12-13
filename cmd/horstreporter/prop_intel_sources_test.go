@@ -49,6 +49,9 @@ func TestSourceProfilesSanity(t *testing.T) {
 	}
 
 	pskr := propIntelProfilesByName["pskr"]
+	if pskr.SSBFloorDb == nil || *pskr.SSBFloorDb != 0 {
+		t.Fatalf("pskr SSB floor must be 0 dB, the per-band SSB bar: %+v", pskr.SSBFloorDb)
+	}
 	if pskr.ReceiverSide != "rc" {
 		t.Fatalf("pskr receiver is the reporter (RC/RL): %+v", pskr)
 	}

@@ -118,7 +118,7 @@ func TestV2GlobalMinSnOverrides(t *testing.T) {
 		return s.Open, s.CWOpen != nil && *s.CWOpen, s.SSBOpen != nil && *s.SSBOpen
 	}
 
-	// Profile defaults (prop_intel_sources.go): ssb floor -5, cw floor -18.
+	// Profile defaults (prop_intel_sources.go): ssb floor 0, cw floor -18.
 	// snr=-7 sits between: cw open, ssb not.
 	open, cw, ssb := seen(nil, nil, -7)
 	if !open || !cw || ssb {

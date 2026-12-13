@@ -564,7 +564,7 @@ region):
   the source cannot prove that mode).
 - Per-source open semantics are honest about the mechanism (`open_basis`):
   - `wspr` — unchanged v1 budget model (`budget`).
-  - `pskr` — report-SNR floors: digital ≥ −24 dB, CW ≥ −18, SSB ≥ −5. TX
+  - `pskr` — report-SNR floors: digital ≥ −24 dB, CW ≥ −18, SSB ≥ 0 (the same bar as the per-band `ssb_viable_share`). TX
     power is unknown, so these are estimates (`unknown_power: true`).
   - `rbn` — CW skimmer only: CW open ≥ +8 dB; `ssb_open` is ABSENT (nil),
     not false — a CW skimmer can never prove SSB.

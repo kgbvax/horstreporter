@@ -318,7 +318,7 @@ type mcpPathConditionsIn struct {
 	Region   string `json:"region,omitempty" jsonschema:"only this far-end region code: EU NA SA AF AS JA OC VK KH6 CAR AN"`
 	Sources  string `json:"sources,omitempty" jsonschema:"comma list of pskr, rbn, wspr; default pskr (the only source with a from-here normal)"`
 	Minutes  int    `json:"minutes,omitempty" jsonschema:"window in minutes, default 15, max 180"`
-	SSBMinDb *int   `json:"ssb_min_db,omitempty" jsonschema:"own SSB floor in dB (-10..30) replacing the pskr default -5; like the web app's Min SNR"`
+	SSBMinDb *int   `json:"ssb_min_db,omitempty" jsonschema:"own SSB floor in dB (-10..30) replacing the pskr default 0; like the web app's Min SNR"`
 	CWMinDb  *int   `json:"cw_min_db,omitempty" jsonschema:"own CW floor in dB (-40..20) replacing the pskr -18 / rbn +8 defaults"`
 }
 

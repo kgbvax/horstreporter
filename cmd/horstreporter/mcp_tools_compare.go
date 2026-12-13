@@ -156,7 +156,7 @@ func mcpCompareAreas(ctx context.Context, in mcpCompareIn) (mcpCompareOut, error
 type mcpRankIn struct {
 	QTH      string `json:"qth,omitempty" jsonschema:"operator's Maidenhead locator or callsign; defaults to the server default"`
 	Mode     string `json:"mode,omitempty" jsonschema:"ssb, cw or ft8 (default ft8): which open flag counts"`
-	SSBMinDb *int   `json:"ssb_min_db,omitempty" jsonschema:"own SSB floor in dB (-10..30) replacing the pskr default -5"`
+	SSBMinDb *int   `json:"ssb_min_db,omitempty" jsonschema:"own SSB floor in dB (-10..30) replacing the pskr default 0"`
 	CWMinDb  *int   `json:"cw_min_db,omitempty" jsonschema:"own CW floor in dB (-40..20) replacing the pskr -18 / rbn +8 defaults"`
 }
 
