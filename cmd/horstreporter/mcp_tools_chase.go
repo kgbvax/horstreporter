@@ -76,6 +76,7 @@ func registerMCPChaseTools(s *mcp.Server) {
 			"weighted by their distance from the DX and their age (paths = distinct pairs of grid squares, reports, direction, nearest_km, newest_age_s). "+
 			"A remote DX has few stations near it: stations_near_dx tells whether the region is silent (0, no data) or active but not reaching you (confidence 0 with stations_near_dx above 0). "+
 			"The DX station's own reports play no role, and phone stations never appear in any feed, so the SSB figure is an estimate from FT8/FT4 SNR against the SSB floor, not a QSO. "+
-			"Pass locator when the spot carries one.",
+			"Pass locator when the spot carries one. "+
+			"Note: this tool is currently undergoing calibration, so treat the confidence figures as provisional.",
 		mcpChaseCheck)
 }
