@@ -825,11 +825,43 @@ Response:
   an older server and must keep the row.
 - Rows are sorted by band (as a string), then call, then mode.
 
+### `GET /api/chase_check`: can I work these stations now?
+
+Read-only, public (CORS `*`). For a list of DX callsigns, the endpoint returns per station the live activity, the DXCC entity and far-end region, and the path from the operator's area to that region with its SSB and CW verdict. The MCP tool `chase_check` wraps this endpoint.
+
+Params:
+
+- `qth` (required): the operator's Maidenhead locator or callsign.
+- `calls` (required): comma-separated entries `CALL` or `CALL:band`, for example `ZD7BG,SX5P:10m`. The parameter can repeat. Empty entries are skipped and duplicates dropped. More than 50 entries, an entry without a call, or an unknown band → `400`.
+- `minutes`: window, default 30, max 60.
+- `ssb_min_db` / `cw_min_db`: own SSB and CW floors, as in `/api/prop_intel/v2`. A value that is not a whole number → `400`.
+
+The endpoint scans one zero-copy view of the live history once for all calls. It reads `/api/prop_intel/v2` in the from-here view once per request (`sources=pskr`, `rings=auto`), so the same late-feed shift, caches and mode floors apply.
+
+Response (shortened):
+
+```json
+{"summary":"2 stations from JO32, last 30 min; heard: W1AW 20m; not heard but path SSB/CW-open (tune for it): SX5P.",
+ "context":{"qth":"JO32","generated_at":1797159716,"window_minutes":30,"feed_lag_seconds":0,"area":{"centre":"JO32","radius":0}},
+ "near_area":"JO32 +1 squares","note":"Phone (SSB) stations never appear in these feeds ...","mode_rule":"path open per mode: ...",
+ "stations":[{"call":"W1AW","status":"heard","verdict":"Heard on 20m CW, last report 60 s ago, ...",
+   "entity":"United States","prefix":"K","continent":"NA","region":"NA","region_from":"locator","locator":"FN31PR",
+   "heard":{"reports":3,"receivers":2,"near_receivers":1,"best_near_snr":15,"best_near_mode":"CW","last_age_s":60,
+            "bands":[{"band":"20m","modes":["CW"],"reports":3,"receivers":2,"near_receivers":1,"best_snr":25,"last_age_s":60}]},
+   "paths":[{"band":"20m","region":"NA","live":6,"open":true,"ssb":true,"cw":true,"evidence":[...]}]}]}
+```
+
+- `status` is one of `heard`, `tune_for_it` (not heard, but the path is SSB- or CW-open), `digital_only` (path open for FT8/FT4 only), `no_path` or `unknown` (no cty.dat entity and no locator).
+- `region_from` says how the station was placed: `locator` (its latest reported locator) or `dxcc` (the cty.dat entity centroid).
+- `near_area` is the block whose receivers count as near the operator: the live area of the path answer, at least the 3x3 block around its centre square.
+- `paths` are `path_conditions` rows: the requested band, else the bands the station was heard on, else every band where the path is open in some mode. The verdict never suggests SSB on 30m, but the row keeps its raw `ssb` flag.
+- No feed carries phone signals. So a station that is not heard on an SSB-open path is `tune_for_it`, not off the air.
+
 ### `POST /mcp`: Model Context Protocol endpoint (opt-in)
 
 A read-only MCP server over streamable HTTP, in stateless mode with JSON responses. The endpoint exists only when the server runs with `-mcp-enable`. LLM clients (Claude Code, Claude Desktop) use it to ask about conditions in plain terms. The code is in `mcp.go` and `mcp_tools_*.go`.
 
-Each tool calls the handlers on this page in-process, so the same QTH resolution, `rings=auto`, late-feed shift, caches and timeouts apply. The exceptions are `who_heard` and `chase_check`, which read a zero-copy view of the live history. Every answer carries a one-line `summary` and compact data. Conditions answers also carry `feed_lag_seconds` and `area`.
+Each tool calls the handlers on this page in-process, so the same QTH resolution, `rings=auto`, late-feed shift, caches and timeouts apply. The one exception is `who_heard`, which reads a zero-copy view of the live history. Every answer carries a one-line `summary` and compact data. Conditions answers also carry `feed_lag_seconds` and `area`.
 
 Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign that tools use when a call has no `qth`). At most 8 tool calls run at once, each with a 30 s limit.
 
@@ -847,7 +879,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `area_heard` | stations heard by receivers in an area | `area_heard` |
 | `square_details` | one grid square's reports | `square_details` |
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
-| `chase_check` | up to 50 callsigns in one call: per station the live activity (bands, modes, freshest report, receivers, best SNR from receivers within one square of the operator's area), the DXCC entity and far-end region, the `path_conditions` rows for that region with `ssb` / `cw` flags and `evidence`, and a verdict. Phone stations never appear in the feeds, so a station that is not heard on an SSB-open path gets `status: tune_for_it`. | live history (one scan for all calls), `prop_intel/v2` from-here (one call), `cty.dat` |
+| `chase_check` | up to 50 callsigns in one call: per station the live activity (bands, modes, freshest report, receivers, best SNR from receivers within one square of the operator's area), the DXCC entity and far-end region, the `path_conditions` rows for that region with `ssb` / `cw` flags and `evidence`, and a verdict. Phone stations never appear in the feeds, so a station that is not heard on an SSB-open path gets `status: tune_for_it`. | `chase_check` |
 
 SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for a list of stations.
 

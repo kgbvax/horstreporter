@@ -26,7 +26,7 @@ func mcpChaseHistory(now int64) []MQTTMessage {
 	return h
 }
 
-func chaseStationByCall(t *testing.T, out mcpChaseOut, call, band string) mcpChaseStation {
+func chaseStationByCall(t *testing.T, out chaseCheckResponse, call, band string) chaseStation {
 	t.Helper()
 	for _, s := range out.Stations {
 		if s.Call == call && s.Band == band {
@@ -34,7 +34,7 @@ func chaseStationByCall(t *testing.T, out mcpChaseOut, call, band string) mcpCha
 		}
 	}
 	t.Fatalf("no station %s %q in %+v", call, band, out.Stations)
-	return mcpChaseStation{}
+	return chaseStation{}
 }
 
 func TestMCPChaseCheck(t *testing.T) {
@@ -52,7 +52,7 @@ func TestMCPChaseCheck(t *testing.T) {
 	if len(out.Stations) != 4 {
 		t.Fatalf("duplicates must collapse: %d stations", len(out.Stations))
 	}
-	if out.Context.WindowMinutes != mcpChaseDefaultMinutes || !strings.Contains(out.Note, "tune for it") || out.ModeRule == "" {
+	if out.Context.WindowMinutes != chaseDefaultMinutes || !strings.Contains(out.Note, "tune for it") || out.ModeRule == "" {
 		t.Errorf("envelope: %+v note %q", out.Context, out.Note)
 	}
 
@@ -128,7 +128,7 @@ func TestMCPChaseCheck(t *testing.T) {
 func TestMCPChaseCheckInputLimits(t *testing.T) {
 	withHubHistory(t, nil)
 	cs := mcpTestSession(t, "JO32")
-	calls := make([]map[string]any, mcpChaseMaxCalls+1)
+	calls := make([]map[string]any, chaseMaxCalls+1)
 	for i := range calls {
 		calls[i] = map[string]any{"call": fmt.Sprintf("DL%dAA", i)}
 	}
@@ -136,8 +136,8 @@ func TestMCPChaseCheckInputLimits(t *testing.T) {
 	if !res.IsError || !strings.Contains(mcpErrText(res), "at most 50 calls") {
 		t.Errorf("cap: %+v", res)
 	}
-	res, out := mcpCall(t, cs, "chase_check", map[string]any{"calls": calls[:mcpChaseMaxCalls]})
-	if res.IsError || len(out["stations"].([]any)) != mcpChaseMaxCalls {
+	res, out := mcpCall(t, cs, "chase_check", map[string]any{"calls": calls[:chaseMaxCalls]})
+	if res.IsError || len(out["stations"].([]any)) != chaseMaxCalls {
 		t.Errorf("50 calls must pass: %s", mcpErrText(res))
 	}
 	for _, bad := range []map[string]any{

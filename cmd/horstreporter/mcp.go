@@ -137,7 +137,7 @@ func registerMCPResources(s *mcp.Server) {
 	addJSON("horstreporter://reference/bands", "bands", "The canonical band list, HF to VHF.", propIntelBandOrder)
 	addJSON("horstreporter://reference/regions", "regions", "The 11 far-end region codes and their names.", regionDisplayNames())
 	glossary := mcpGlossary + "\n## Mode rules (SSB / CW possible)\n\nThese are heuristics from report SNR, not measurements of a QSO. FT8/FT4 SNR is on a 2.5 kHz reference, so a 0 dB FT8 decode is not a 0 dB voice signal; the floors leave that margin. SSB uses the same 0 dB bar per band and per path.\n\n- " +
-		mcpBandModeRule() + ".\n- " + mcpPathModeRule() + ".\n"
+		mcpBandModeRule() + ".\n- " + pathModeRule() + ".\n"
 	s.AddResource(&mcp.Resource{URI: "horstreporter://reference/glossary", Name: "glossary",
 		Description: "What the ratios, levels and flags in the tool answers mean.", MIMEType: "text/markdown"},
 		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
