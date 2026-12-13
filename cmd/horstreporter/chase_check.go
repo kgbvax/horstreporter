@@ -5,12 +5,15 @@ package main
 // reachable from the operator's general area now, and with what SNR?
 //
 // The answer rests on live PSKReporter FT8/FT4 reports only: every report on
-// the band with one end in the operator's live area and the other end within
-// chaseReachKm of the DX. A remote DX (a DXpedition) has few stations around
-// it, so the reports are weighted by the distance of their far end from the DX
-// and by age, and the answer says how much evidence there was. Reports of the
-// DX station itself play no role. The MCP tool chase_check
-// (mcp_tools_chase.go) wraps this handler.
+// the band with one end in the operator's live area and the other end in the
+// DX area. The DX area grows by rings of grid squares around the DX square
+// (ring 0 is the DX square) until the summed path weights E reach
+// chaseEvidenceTarget, but never past a third of the distance from the home
+// area to the DX and never past chaseReachKm. When that limit stops the growth
+// first, the answer marks the evidence as thin. The reports are weighted by
+// the distance of their far end from the DX and by age. Reports of the DX
+// station itself play no role. The MCP tool chase_check (mcp_tools_chase.go)
+// wraps this handler.
 
 import (
 	"context"
@@ -34,9 +37,15 @@ const (
 	chaseDefaultMinutes = 30
 	chaseMaxMinutes     = 60
 
-	// chaseReachKm is how far from the DX a report's far end can lie and
-	// still count as evidence for the DX's area.
+	// chaseReachKm is the largest radius of the DX area, and the distance
+	// from the DX beyond which a far end weighs 0.
 	chaseReachKm = 2500.0
+	// chaseLimitShare: the DX area never grows past this share of the
+	// distance from the home area to the DX.
+	chaseLimitShare = 1.0 / 3.0
+	// chaseEvidenceTarget is the E (summed path weights) at which the DX area
+	// stops growing: a strength of 78 %.
+	chaseEvidenceTarget = 3.0
 	// chaseFullWeightKm is the distance up to which a far end weighs 1; the
 	// weight halves for each further chaseHalfKm.
 	chaseFullWeightKm = 300.0
@@ -47,9 +56,6 @@ const (
 	// chaseStrengthScale: evidence strength is 1-exp(-E/scale), with E the
 	// summed path weights (one near path 39 %, three 78 %, six 95 %).
 	chaseStrengthScale = 2.0
-	// chaseMaxDySquares is the largest latitude difference in squares
-	// (1 degree, 111 km) at which a square can lie within chaseReachKm.
-	chaseMaxDySquares = 24
 	// chaseDefaultCWFloorDb is the pskr CW floor of prop_intel/v2.
 	chaseDefaultCWFloorDb = -18
 )
@@ -86,6 +92,12 @@ type chaseEvidence struct {
 	MedianKm       *int `json:"median_km"`
 	NewestAgeSec   *int `json:"newest_age_s"`
 	StationsNearDX int  `json:"stations_near_dx"`
+	// RadiusKm is the radius of the DX area that was used: the farthest square
+	// centre of the last ring, measured from the DX square centre (0 is the
+	// DX square alone). Thin is true when the limit stopped the growth before
+	// E reached chaseEvidenceTarget.
+	RadiusKm int  `json:"radius_km"`
+	Thin     bool `json:"thin"`
 }
 
 type chaseStation struct {
@@ -257,43 +269,94 @@ func chaseResolveDX(r chaseReq, ctyRes *cty.Resolver, now int64) (chasePlace, bo
 type chaseCellKey struct{ home, far int }
 
 type chasePathAcc struct {
-	km      float64
+	km      float64 // distance of the far square centre from the DX
+	ring    int     // ring of the far square around the DX square
 	bestSNR int
 	newestT int64
 	reports int
+	dxToUs  int
+	usToDX  int
 }
 
 // chaseAcc collects the evidence of one entry.
 type chaseAcc struct {
 	dxLat, dxLon float64
-	dxY          int
+	dxX, dxY     int
+	// maxRing is the last ring the limit allows; radii[r] is the radius of
+	// ring r in km.
+	maxRing int
+	radii   []float64
 	// dist caches the distance from the DX to a square centre by square
 	// index (x*180+y).
-	dist   map[int]float64
-	paths  map[chaseCellKey]*chasePathAcc
-	near   map[string]struct{}
-	dxToUs int
-	usToDX int
+	dist  map[int]float64
+	paths map[chaseCellKey]*chasePathAcc
+	// near maps a station to the smallest ring in which it was active.
+	near map[string]int
 }
 
-func newChaseAcc(p chasePlace) *chaseAcc {
-	return &chaseAcc{dxLat: p.lat, dxLon: p.lon, dxY: int(p.lat + 90),
-		dist: map[int]float64{}, paths: map[chaseCellKey]*chasePathAcc{}, near: map[string]struct{}{}}
+// chaseLimitKm is the largest radius of the DX area for a DX at distKm from
+// the home area.
+func chaseLimitKm(distKm float64) float64 {
+	return math.Min(chaseReachKm, distKm*chaseLimitShare)
 }
 
-// reach is the distance from the DX to the centre of square (x, y) and
-// whether it lies within chaseReachKm.
-func (a *chaseAcc) reach(x, y int) (float64, bool) {
-	if d := y - a.dxY; d > chaseMaxDySquares || d < -chaseMaxDySquares {
-		return 0, false
+// chaseRingRadiusKm is the radius of ring r around square (x, y): the distance
+// from the square centre to the farthest corner square of the block.
+func chaseRingRadiusKm(x, y, r int) float64 {
+	cLat, cLon := float64(y)-90+0.5, float64(x)*2-180+1
+	var far float64
+	for _, dx := range [2]int{-r, r} {
+		for _, dy := range [2]int{-r, r} {
+			cy := min(179, max(0, y+dy))
+			cx := ((x+dx)%180 + 180) % 180
+			far = math.Max(far, haversineKm(cLat, cLon, float64(cy)-90+0.5, float64(cx)*2-180+1))
+		}
+	}
+	return far
+}
+
+// newChaseAcc starts the entry of a DX place. limitKm caps the radius of the
+// DX area (see chaseLimitKm).
+func newChaseAcc(p chasePlace, limitKm float64) *chaseAcc {
+	a := &chaseAcc{dxLat: p.lat, dxLon: p.lon,
+		dxX: min(179, max(0, int((p.lon+180)/2))), dxY: min(179, max(0, int(p.lat+90))),
+		dist: map[int]float64{}, paths: map[chaseCellKey]*chasePathAcc{}, near: map[string]int{}}
+	for r := 0; r < 90; r++ {
+		km := chaseRingRadiusKm(a.dxX, a.dxY, r)
+		if r > 0 && km > limitKm {
+			break
+		}
+		a.radii = append(a.radii, km)
+	}
+	a.maxRing = len(a.radii) - 1
+	return a
+}
+
+// reach is the distance from the DX to the centre of square (x, y), its ring
+// around the DX square, and whether the ring is within the limit.
+func (a *chaseAcc) reach(x, y int) (km float64, ring int, ok bool) {
+	dx := absInt(x - a.dxX)
+	if dx > 90 {
+		dx = 180 - dx
+	}
+	ring = max(dx, absInt(y-a.dxY))
+	if ring > a.maxRing {
+		return 0, ring, false
 	}
 	key := x*180 + y
-	km, ok := a.dist[key]
-	if !ok {
+	km, found := a.dist[key]
+	if !found {
 		km = haversineKm(a.dxLat, a.dxLon, float64(y)-90+0.5, float64(x)*2-180+1)
 		a.dist[key] = km
 	}
-	return km, km <= chaseReachKm
+	return km, ring, true
+}
+
+// noteNear records that station call was active in the given ring.
+func (a *chaseAcc) noteNear(call string, ring int) {
+	if r, ok := a.near[call]; !ok || ring < r {
+		a.near[call] = ring
+	}
 }
 
 // chaseScan walks hist once and adds every PSKReporter report on a wanted
@@ -326,35 +389,41 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 		for _, ai := range idxs {
 			a := accs[ai]
 			var kmS, kmR float64
+			var ringS, ringR int
 			var nearS, nearR bool
 			if sok {
-				kmS, nearS = a.reach(sx, sy)
+				kmS, ringS, nearS = a.reach(sx, sy)
 			}
 			if rok {
-				kmR, nearR = a.reach(rx, ry)
+				kmR, ringR, nearR = a.reach(rx, ry)
 			}
 			if nearS && m.SC != "" {
-				a.near[m.SC] = struct{}{}
+				a.noteNear(m.SC, ringS)
 			}
 			if nearR && m.RC != "" {
-				a.near[m.RC] = struct{}{}
+				a.noteNear(m.RC, ringR)
 			}
 			var km float64
+			var ring int
 			var k chaseCellKey
+			usToDX := false
 			switch {
 			case homeS && nearR:
-				km, k = kmR, chaseCellKey{sx*180 + sy, rx*180 + ry}
-				a.usToDX++
+				km, ring, k, usToDX = kmR, ringR, chaseCellKey{sx*180 + sy, rx*180 + ry}, true
 			case homeR && nearS:
-				km, k = kmS, chaseCellKey{rx*180 + ry, sx*180 + sy}
-				a.dxToUs++
+				km, ring, k = kmS, ringS, chaseCellKey{rx*180 + ry, sx*180 + sy}
 			default:
 				continue
 			}
 			p := a.paths[k]
 			if p == nil {
-				p = &chasePathAcc{km: km, bestSNR: m.RP}
+				p = &chasePathAcc{km: km, ring: ring, bestSNR: m.RP}
 				a.paths[k] = p
+			}
+			if usToDX {
+				p.usToDX++
+			} else {
+				p.dxToUs++
 			}
 			p.reports++
 			p.bestSNR = max(p.bestSNR, m.RP)
@@ -363,25 +432,57 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 	}
 }
 
-// chaseResult turns one accumulator into the station's answer blocks.
+// chaseResult turns one accumulator into the station's answer blocks. It
+// grows the DX area ring by ring and stops at the first ring where E, the sum
+// of the path weights, reaches chaseEvidenceTarget. When the limit comes first
+// the evidence is thin. Everything in the answer counts the paths and stations
+// inside the ring that was used.
 func chaseResult(a *chaseAcc, end int64, windowSec int64, cwFloor, ssbFloor int) (*chaseConfidence, *chaseSNR, *chaseEvidence) {
-	ev := &chaseEvidence{Paths: len(a.paths), DXToUs: a.dxToUs, UsToDX: a.usToDX, StationsNearDX: len(a.near)}
-	if len(a.paths) == 0 {
-		return &chaseConfidence{}, nil, ev
+	type weighted struct {
+		p *chasePathAcc
+		w float64
 	}
-	samples := make([]chaseSample, 0, len(a.paths))
-	snrs := make([]int, 0, len(a.paths))
-	kms := make([]int, 0, len(a.paths))
+	all := make([]weighted, 0, len(a.paths))
+	perRing := make([]float64, a.maxRing+1)
+	for _, p := range a.paths {
+		w := chaseDistWeight(p.km) * chaseAgeWeight(max(0, end-p.newestT), windowSec)
+		all = append(all, weighted{p, w})
+		perRing[p.ring] += w
+	}
+	used, thin, e := a.maxRing, true, 0.0
+	for r, w := range perRing {
+		if e += w; e >= chaseEvidenceTarget-1e-9 {
+			used, thin = r, false
+			break
+		}
+	}
+	ev := &chaseEvidence{RadiusKm: int(math.Round(a.radii[used])), Thin: thin}
+	for _, r := range a.near {
+		if r <= used {
+			ev.StationsNearDX++
+		}
+	}
+	samples := make([]chaseSample, 0, len(all))
+	snrs := make([]int, 0, len(all))
+	kms := make([]int, 0, len(all))
 	var newest int64
 	best := math.MinInt
-	for _, p := range a.paths {
-		age := max(0, end-p.newestT)
-		samples = append(samples, chaseSample{weight: chaseDistWeight(p.km) * chaseAgeWeight(age, windowSec), snr: p.bestSNR})
-		snrs = append(snrs, p.bestSNR)
-		kms = append(kms, int(math.Round(p.km)))
-		ev.Reports += p.reports
-		newest = max(newest, p.newestT)
-		best = max(best, p.bestSNR)
+	for _, c := range all {
+		if c.p.ring > used {
+			continue
+		}
+		samples = append(samples, chaseSample{weight: c.w, snr: c.p.bestSNR})
+		snrs = append(snrs, c.p.bestSNR)
+		kms = append(kms, int(math.Round(c.p.km)))
+		ev.Reports += c.p.reports
+		ev.DXToUs += c.p.dxToUs
+		ev.UsToDX += c.p.usToDX
+		newest = max(newest, c.p.newestT)
+		best = max(best, c.p.bestSNR)
+	}
+	ev.Paths = len(samples)
+	if ev.Paths == 0 {
+		return &chaseConfidence{}, nil, ev
 	}
 	sort.Ints(kms)
 	ev.NearestKm = ptrInt(kms[0])
@@ -572,9 +673,10 @@ func computeChaseCheck(_ context.Context, p chaseCheckParams) (*chaseCheckRespon
 			continue
 		}
 		places[i] = pl
-		accs[i] = newChaseAcc(pl)
+		distKm := haversineKm(homeLat, homeLon, pl.lat, pl.lon)
+		accs[i] = newChaseAcc(pl, chaseLimitKm(distKm))
 		out.Stations[i].DX = &chaseDX{Locator: pl.locator, From: pl.from, Entity: pl.entity,
-			DistanceKm: int(math.Round(haversineKm(homeLat, homeLon, pl.lat, pl.lon))),
+			DistanceKm: int(math.Round(distKm)),
 			BearingDeg: int(math.Round(bearingDegrees(homeLat, homeLon, pl.lat, pl.lon))) % 360}
 	}
 
@@ -603,10 +705,14 @@ func chaseSummary(r *chaseCheckResponse) string {
 		case s.DX == nil:
 			parts = append(parts, label+": unknown station, no position")
 		case s.Evidence.Paths == 0:
-			parts = append(parts, fmt.Sprintf("%s: no path evidence (%d stations near it were active)", label, s.Evidence.StationsNearDX))
+			parts = append(parts, fmt.Sprintf("%s: no path evidence within %d km (%d stations near it were active)", label, s.Evidence.RadiusKm, s.Evidence.StationsNearDX))
 		default:
-			parts = append(parts, fmt.Sprintf("%s: FT8 %d%%, CW %d%%, SSB %d%% (median %d dB, %d paths, nearest %d km)",
-				label, s.ConfidencePct.FT8, s.ConfidencePct.CW, s.ConfidencePct.SSB, s.SNRDb.Median, s.Evidence.Paths, *s.Evidence.NearestKm))
+			thin := ""
+			if s.Evidence.Thin {
+				thin = ", thin evidence"
+			}
+			parts = append(parts, fmt.Sprintf("%s: FT8 %d%%, CW %d%%, SSB %d%% (median %d dB, %d paths, nearest %d km, radius %d km%s)",
+				label, s.ConfidencePct.FT8, s.ConfidencePct.CW, s.ConfidencePct.SSB, s.SNRDb.Median, s.Evidence.Paths, *s.Evidence.NearestKm, s.Evidence.RadiusKm, thin))
 		}
 	}
 	return fmt.Sprintf("%d stations from %s, last %d min; %s.", len(r.Stations), r.QTH, r.WindowMinutes, strings.Join(parts, "; ")) + feedNote(r.FeedLagSeconds)

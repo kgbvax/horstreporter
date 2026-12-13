@@ -72,7 +72,7 @@ func mcpChaseCheck(ctx context.Context, in mcpChaseIn) (mcpChaseOut, error) {
 func registerMCPChaseTools(s *mcp.Server) {
 	mcpAddTool(s, "chase_check", "Is the DX's area reachable from here now?",
 		"For DX cluster spots (call + band, up to 50): is there evidence that the general area of the DX is reachable from the operator's area now, and with what SNR? "+
-			"Per spot: confidence_pct for FT8, CW and SSB (0-100), the SNR of the paths (median, best) and the evidence behind it: live PSKReporter FT8/FT4 reports on that band between the operator's area and stations within 2500 km of the DX, "+
+			"Per spot: confidence_pct for FT8, CW and SSB (0-100), the SNR of the paths (median, best) and the evidence behind it: live PSKReporter FT8/FT4 reports on that band between the operator's area and the DX area (squares around the DX, grown ring by ring until the evidence is enough, at most a third of the way to the DX and 2500 km; radius_km is the radius used, thin=true means the limit stopped it first), "+
 			"weighted by their distance from the DX and their age (paths = distinct pairs of grid squares, reports, direction, nearest_km, newest_age_s). "+
 			"A remote DX has few stations near it: stations_near_dx tells whether the region is silent (0, no data) or active but not reaching you (confidence 0 with stations_near_dx above 0). "+
 			"The DX station's own reports play no role, and phone stations never appear in any feed, so the SSB figure is an estimate from FT8/FT4 SNR against the SSB floor, not a QSO. "+

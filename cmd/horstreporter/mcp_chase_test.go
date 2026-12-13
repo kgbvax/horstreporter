@@ -24,7 +24,7 @@ func TestMCPChaseCheck(t *testing.T) {
 	if len(out.Stations) != 3 || out.QTH != "JO32" {
 		t.Fatalf("answer: %+v", out)
 	}
-	for _, want := range []string{"3 stations from JO32", "W1AW 20m: FT8 ", "3 paths", "ZZ1ZZ 20m: no path evidence (0 stations near it were active)", "Q1ZZZ 20m: unknown station"} {
+	for _, want := range []string{"3 stations from JO32", "W1AW 20m: FT8 ", "3 paths", "ZZ1ZZ 20m: no path evidence within", "(0 stations near it were active)", "thin evidence", "Q1ZZZ 20m: unknown station"} {
 		if !strings.Contains(out.Summary, want) {
 			t.Errorf("summary %q lacks %q", out.Summary, want)
 		}

@@ -88,6 +88,11 @@ func TestChaseCheckHandler(t *testing.T) {
 	if ev.NearestKm == nil || ev.MedianKm == nil || ev.NewestAgeSec == nil || *ev.NearestKm < 100 || *ev.NearestKm > 600 || *ev.NewestAgeSec < 25 || *ev.NewestAgeSec > 120 {
 		t.Errorf("W1AW evidence ranges: %+v", ev)
 	}
+	// Three paths weigh just under 3, so the area grows to the limit (a third of
+	// about 6000 km) and the evidence is thin.
+	if !ev.Thin || ev.RadiusKm < 1500 || ev.RadiusKm > 2000 {
+		t.Errorf("W1AW radius %d thin %v", ev.RadiusKm, ev.Thin)
+	}
 	// Best SNR per path: 0 dB (DL9ET -> K1ABC), -10 dB (W2XX -> DL9ET), -25 dB (W3YY -> DL9ET, another far square).
 	if w.SNRDb == nil || w.SNRDb.Best != 0 || w.SNRDb.Median != -10 {
 		t.Errorf("W1AW snr: %+v", w.SNRDb)
@@ -248,13 +253,15 @@ func TestChaseScanOnePass(t *testing.T) {
 	h := chaseHistory(now)
 	home := explicitLiveArea("JO32", 1)
 	fn31 := chasePlace{lat: 42.5, lon: -71, locator: "FN31"}
-	a20, a40, aFar := newChaseAcc(fn31), newChaseAcc(fn31), newChaseAcc(chasePlace{lat: 0, lon: -150, locator: "AJ00"})
+	a20, a40, aFar := newChaseAcc(fn31, 2000), newChaseAcc(fn31, 2000), newChaseAcc(chasePlace{lat: 0, lon: -150, locator: "AJ00"}, 2000)
 	chaseScan(h, []*chaseAcc{a20, a40, aFar, nil}, []string{"20m", "40m", "20m", "20m"}, home, now-1800, now)
-	if len(a20.paths) != 3 || a20.usToDX != 6 || a20.dxToUs != 3 || len(a20.near) != 4 {
-		t.Errorf("20m: paths %d us_to_dx %d dx_to_us %d near %d", len(a20.paths), a20.usToDX, a20.dxToUs, len(a20.near))
+	_, _, ev20 := chaseResult(a20, now, 1800, -18, 0)
+	if len(a20.paths) != 3 || ev20.UsToDX != 6 || ev20.DXToUs != 3 || len(a20.near) != 4 {
+		t.Errorf("20m: paths %d us_to_dx %d dx_to_us %d near %d", len(a20.paths), ev20.UsToDX, ev20.DXToUs, len(a20.near))
 	}
-	if len(a40.paths) != 1 || a40.usToDX != 1 {
-		t.Errorf("40m: paths %d us_to_dx %d", len(a40.paths), a40.usToDX)
+	_, _, ev40 := chaseResult(a40, now, 1800, -18, 0)
+	if len(a40.paths) != 1 || ev40.UsToDX != 1 {
+		t.Errorf("40m: paths %d us_to_dx %d", len(a40.paths), ev40.UsToDX)
 	}
 	if len(aFar.paths) != 0 || len(aFar.near) != 0 {
 		t.Errorf("far: %+v", aFar)
@@ -271,13 +278,93 @@ func TestChaseScanCollapsesSquarePairs(t *testing.T) {
 			h = append(h, MQTTMessage{T: now - int64(10+i), SC: snd, SL: "FN20AA", RC: rcv, RL: "JO32WE", B: "20m", MD: "FT8", RP: -20 + i*5})
 		}
 	}
-	a := newChaseAcc(chasePlace{lat: 42.5, lon: -71, locator: "FN31"})
+	a := newChaseAcc(chasePlace{lat: 42.5, lon: -71, locator: "FN31"}, 2000)
 	chaseScan(h, []*chaseAcc{a}, []string{"20m"}, explicitLiveArea("JO32", 1), now-1800, now)
-	if len(a.paths) != 1 || a.dxToUs != 6 {
-		t.Fatalf("paths %d dx_to_us %d, want 1 and 6", len(a.paths), a.dxToUs)
-	}
 	conf, snr, ev := chaseResult(a, now, 1800, -18, 0)
+	if len(a.paths) != 1 || ev.DXToUs != 6 {
+		t.Fatalf("paths %d dx_to_us %d, want 1 and 6", len(a.paths), ev.DXToUs)
+	}
 	if ev.Paths != 1 || ev.Reports != 6 || snr.Best != -10 || conf.FT8 > 40 {
 		t.Errorf("result: %+v %+v %+v", conf, snr, ev)
+	}
+}
+
+func TestChaseLimitKm(t *testing.T) {
+	for dist, want := range map[float64]float64{3000: 1000, 6000: 2000, 7500: 2500, 12000: 2500, 0: 0} {
+		if got := chaseLimitKm(dist); math.Abs(got-want) > 1e-9 {
+			t.Errorf("limit(%v km) = %v, want %v", dist, got, want)
+		}
+	}
+}
+
+func TestChaseRingRadius(t *testing.T) {
+	x, y := 70, 132 // FN31 area
+	if r := chaseRingRadiusKm(x, y, 0); r != 0 {
+		t.Errorf("ring 0 radius %v", r)
+	}
+	prev := 0.0
+	for r := 1; r <= 10; r++ {
+		km := chaseRingRadiusKm(x, y, r)
+		if km <= prev {
+			t.Errorf("ring %d radius %v not above %v", r, km, prev)
+		}
+		prev = km
+	}
+	if got := chaseRingRadiusKm(x, y, 1); got < 150 || got > 300 {
+		t.Errorf("ring 1 radius %v km", got)
+	}
+}
+
+// pathsAt adds a path of the given ring: a far square r squares east of the
+// DX square, with one fresh report.
+func chaseAccWithPaths(t *testing.T, limitKm float64, rings ...int) (*chaseAcc, int64) {
+	t.Helper()
+	now := time.Now().Unix()
+	a := newChaseAcc(chasePlace{lat: 42.5, lon: -71, locator: "FN31"}, limitKm)
+	for i, r := range rings {
+		far := (a.dxX+r)*180 + a.dxY
+		a.paths[chaseCellKey{home: 1000 + i, far: far}] = &chasePathAcc{km: 0, ring: min(r, a.maxRing), bestSNR: 0, newestT: now, reports: 1, usToDX: 1}
+	}
+	return a, now
+}
+
+func TestChaseResultGrowsUntilEnough(t *testing.T) {
+	// Three fresh paths in ring 0 and ring 2: ring 0 alone has E = 1, ring 2
+	// has E = 3, so the area stops at ring 2 and the path in ring 3 is left out.
+	a, now := chaseAccWithPaths(t, 2000, 0, 2, 2, 3)
+	a.noteNear("A", 0)
+	a.noteNear("B", 2)
+	a.noteNear("C", 3)
+	_, _, ev := chaseResult(a, now, 1800, -18, 0)
+	if ev.Thin || ev.Paths != 3 || ev.StationsNearDX != 2 {
+		t.Fatalf("evidence: %+v", ev)
+	}
+	if want := int(math.Round(a.radii[2])); ev.RadiusKm != want || ev.RadiusKm <= 0 {
+		t.Errorf("radius %d, want %d", ev.RadiusKm, want)
+	}
+}
+
+func TestChaseResultStopsAtFirstRingWithEnough(t *testing.T) {
+	a, now := chaseAccWithPaths(t, 2000, 0, 0, 0, 1, 1)
+	_, _, ev := chaseResult(a, now, 1800, -18, 0)
+	if ev.Thin || ev.Paths != 3 || ev.RadiusKm != 0 {
+		t.Errorf("evidence: %+v", ev)
+	}
+}
+
+func TestChaseResultThinWhenLimitStops(t *testing.T) {
+	a, now := chaseAccWithPaths(t, 700, 0, 1)
+	if a.maxRing < 1 || a.maxRing > 6 {
+		t.Fatalf("max ring %d", a.maxRing)
+	}
+	_, _, ev := chaseResult(a, now, 1800, -18, 0)
+	if !ev.Thin || ev.Paths != 2 || ev.RadiusKm != int(math.Round(a.radii[a.maxRing])) || float64(ev.RadiusKm) > 700 {
+		t.Errorf("evidence: %+v (max ring %d)", ev, a.maxRing)
+	}
+	// No paths at all: thin, at the limit radius.
+	b := newChaseAcc(chasePlace{lat: 42.5, lon: -71, locator: "FN31"}, 0)
+	_, _, ev = chaseResult(b, now, 1800, -18, 0)
+	if !ev.Thin || ev.RadiusKm != 0 || ev.Paths != 0 {
+		t.Errorf("empty: %+v", ev)
 	}
 }

@@ -845,20 +845,21 @@ Response (shortened):
    "dx":{"locator":"JD15","from":"dxcc","entity":"Bouvet","distance_km":12640,"bearing_deg":197},
    "confidence_pct":{"ft8":62,"cw":48,"ssb":9},
    "snr_db":{"median":-11,"best":-3},
-   "evidence":{"paths":5,"reports":14,"dx_to_us":3,"us_to_dx":11,"nearest_km":1730,"median_km":2100,"newest_age_s":240,"stations_near_dx":7}}]}
+   "evidence":{"paths":5,"reports":14,"dx_to_us":3,"us_to_dx":11,"nearest_km":1730,"median_km":2100,"newest_age_s":240,"stations_near_dx":7,"radius_km":2100,"thin":false}}]}
 ```
 
 - `stations` has one entry per request entry, in request order.
 - `dx.from` says how the DX was placed: `request`, `feed` or `qrz` (the callsign cache, `call_locators.go`) or `dxcc` (the cty.dat entity centre). When no source knows the call, `dx`, `confidence_pct`, `snr_db` and `evidence` are `null`.
-- A path is a pair of grid squares: a home square with one end in the home area, and a far-end square within 2500 km of the DX, on the band, in the window. Many stations in the same two squares are one path, because they sample the same propagation. `evidence.paths` counts these square pairs and `reports` counts all their reports. `dx_to_us` / `us_to_dx` split the reports by direction (the sender is near the DX, or in the home area). Both directions count for confidence and SNR.
+- A path is a pair of grid squares: a home square with one end in the home area, and a far-end square in the DX area, on the band, in the window. Many stations in the same two squares are one path, because they sample the same propagation. `evidence.paths` counts these square pairs and `reports` counts all their reports. `dx_to_us` / `us_to_dx` split the reports by direction (the sender is near the DX, or in the home area). Both directions count for confidence and SNR.
 - `nearest_km` and `median_km` are the distances of the far ends from the DX. `newest_age_s` is the age of the newest report. They are `null` without paths.
 - `snr_db` is the median and the best of the best SNR of each path. It is `null` without paths.
-- `evidence.stations_near_dx` counts the stations within 2500 km of the DX that appear in any report on the band in the window, to any place. `0` means no data from that region. A high number with `paths` 0 means the region is active, but not with the home area.
+- The DX area grows by rings of grid squares around the DX square, like `rings=auto` does for the home area. Ring 0 is the DX square. The endpoint adds one ring at a time and stops at the first ring where `E` (the sum of the path weights, see the confidence rule) reaches 3, a strength of 78 %. The radius never goes past one third of the distance from the home area to the DX and never past 2500 km. If that limit stops the growth before `E` reaches 3, the answer does not widen further and sets `evidence.thin` to `true`. `evidence.radius_km` is the radius that was used: the distance from the DX square centre to the farthest square centre of the last ring (`0` is the DX square alone). Paths, reports, distances and `stations_near_dx` count only what lies inside that radius.
+- `evidence.stations_near_dx` counts the stations inside the radius that was used that appear in any report on the band in the window, to any place. `0` means no data from that region. A high number with `paths` 0 means the region is active, but not with the home area.
 - `confidence_pct` gives 0 to 100 per mode. Without paths it is 0 everywhere: that means no evidence, not a closed path.
 
 Confidence rule:
 
-1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km. `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report (for the age) and its best SNR.
+1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km (the DX area never grows that far). `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report (for the age) and its best SNR.
 2. With `E` the sum of the path weights, the evidence strength is `1 - exp(-E / 2)`: one near path gives 39 %, three give 78 %, six give 95 %.
 3. The mode share is the weighted share of paths whose best SNR is at or above the floor of the mode. For `ft8` the share is 1, because a decode is the proof.
 4. `confidence = round(100 * strength * share)`.
@@ -887,7 +888,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `area_heard` | stations heard by receivers in an area | `area_heard` |
 | `square_details` | one grid square's reports | `square_details` |
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
-| `chase_check` | up to 50 DX spots (call + band): confidence per mode (FT8, CW, SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it) from live PSKReporter reports between the operator's area and the DX area; no reports of the DX station itself | `chase_check` |
+| `chase_check` | up to 50 DX spots (call + band): confidence per mode (FT8, CW, SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it, the radius used and whether the evidence is thin) from live PSKReporter reports between the operator's area and the DX area; no reports of the DX station itself | `chase_check` |
 
 SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for DX spots.
 
