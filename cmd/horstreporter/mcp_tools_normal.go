@@ -1080,7 +1080,7 @@ func registerMCPNormalTools(s *mcp.Server) {
 		"Every band from the operator's area, compared with its own normal for this time of day: vs_normal ratio and level, reach vs normal, trend, spots per minute, 90th-percentile distance. Use for an overview of the bands now.",
 		mcpBandConditions)
 	mcpAddTool(s, "path_conditions", "Paths (band x region) vs normal",
-		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode, and silent paths (usually open, nothing now). Filter by band and/or region.",
+		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode (ssb, cw), and silent paths (usually open, nothing now). Filter by band and/or region. The ssb flag is the only SSB/phone estimate (no feed reports phone): the strongest FT8/FT4 report on the path reaches 0 dB SNR. Use it to answer 'can I work a station in region X on band Y in SSB or CW?', for example for a DX spot or a chase list.",
 		mcpPathConditions)
 	mcpAddTool(s, "whats_unusual", "What is unusual right now",
 		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. Start here for 'anything worth getting on the air for?'.",

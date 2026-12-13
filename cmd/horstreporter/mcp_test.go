@@ -221,6 +221,17 @@ func TestMCPWhoHeardOutput(t *testing.T) {
 	}
 }
 
+// An empty who_heard answer must not read as "off the air": phone stations never
+// appear in the feeds, so it points to path_conditions.
+func TestMCPWhoHeardEmptyPointsToPathConditions(t *testing.T) {
+	s := whoHeardSummary(mcpWhoHeardOut{Callsign: "SX5P", WindowMinutes: 60})
+	for _, want := range []string{"Nobody reported SX5P", "SSB", "path_conditions"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary %q lacks %q", s, want)
+		}
+	}
+}
+
 // who_heard reads a zero-copy view while ingest appends (run with -race).
 func TestMCPWhoHeardConcurrentWithIngest(t *testing.T) {
 	now := time.Now().Unix()

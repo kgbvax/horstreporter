@@ -369,6 +369,6 @@ func registerMCPCompareTools(s *mcp.Server) {
 		"Compares 2 to 5 grid squares (or callsigns) side by side: per band, each area's activity vs its own normal, spots per minute and reach, and which area is furthest above its normal.",
 		mcpCompareAreas)
 	mcpAddTool(s, "rank_bands", "Rank bands for a mode",
-		"Ranks the bands for one mode (ssb, cw, ft8) from the operator's area: how many far-end regions are open for that mode now, weighted by the band's activity vs its normal.",
+		"Ranks the bands for one mode (ssb, cw, ft8) from the operator's area: how many far-end regions are open for that mode now, weighted by the band's activity vs its normal. With mode=ssb this is the SSB/phone estimate: no feed reports phone, so a region counts as SSB-open when the strongest FT8/FT4 report on the path reaches 0 dB SNR (WSPR: 10 dB at 100 W). Use it for 'which band for phone now?'.",
 		mcpRankBands)
 }

@@ -194,7 +194,7 @@ func mcpWhoHeard(_ context.Context, in mcpWhoHeardIn) (mcpWhoHeardOut, error) {
 
 func whoHeardSummary(o mcpWhoHeardOut) string {
 	if o.TotalReports == 0 {
-		return fmt.Sprintf("Nobody reported %s in the last %d min.", o.Callsign, o.WindowMinutes)
+		return fmt.Sprintf("Nobody reported %s in the last %d min. SSB/phone stations never appear in these feeds; for a phone contact use path_conditions with the station's band and region.", o.Callsign, o.WindowMinutes)
 	}
 	parts := make([]string, 0, len(o.Bands))
 	for _, b := range o.Bands {
@@ -378,7 +378,7 @@ func mcpFeedStatus(ctx context.Context, _ mcpFeedStatusIn) (mcpFeedStatusOut, er
 
 func registerMCPLiveTools(s *mcp.Server) {
 	mcpAddTool(s, "who_heard", "Who heard a callsign",
-		"Which stations reported one transmitting callsign in the last minutes (PSKReporter, RBN, WSPR): per receiver the band, best SNR, distance and region, plus a per-band roll-up. 'Who hears me right now?'",
+		"Which stations reported one transmitting callsign in the last minutes (PSKReporter, RBN, WSPR): per receiver the band, best SNR, distance and region, plus a per-band roll-up. 'Who hears me right now?' Only digital (FT8/FT4, WSPR) and CW/RTTY signals are ever reported: a station on SSB or other phone never shows up here, so an empty answer does not mean it is off the air. For whether a phone (or CW) contact with a station is likely, use path_conditions with the band and the station's region.",
 		mcpWhoHeard)
 	mcpAddTool(s, "area_heard", "Stations heard in an area",
 		"Stations that PSKReporter receivers in the area (the qth square, by default the 3x3 block) heard in the last minutes, with how many receivers heard each.",
