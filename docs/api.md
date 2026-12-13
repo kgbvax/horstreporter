@@ -825,37 +825,45 @@ Response:
   an older server and must keep the row.
 - Rows are sorted by band (as a string), then call, then mode.
 
-### `GET /api/chase_check`: can I work these stations now?
+### `GET /api/chase_check`: is the DX area reachable from here now?
 
-Read-only, public (CORS `*`). For a list of DX callsigns, the endpoint returns per station the live activity, the DXCC entity and far-end region, and the path from the operator's area to that region with its SSB and CW verdict. The MCP tool `chase_check` wraps this endpoint.
+Read-only, public (CORS `*`). For DX cluster spots (a call on one band), the endpoint answers: is there evidence that the general area of the DX is reachable from the operator's general area now, and with what SNR? The evidence is live PSKReporter FT8/FT4 reports only. Reports of the DX station itself play no role. The MCP tool `chase_check` wraps this endpoint and adds a `summary` sentence.
 
 Params:
 
-- `qth` (required): the operator's Maidenhead locator or callsign.
-- `calls` (required): comma-separated entries `CALL` or `CALL:band`, for example `ZD7BG,SX5P:10m`. The parameter can repeat. Empty entries are skipped and duplicates dropped. More than 50 entries, an entry without a call, or an unknown band → `400`.
-- `minutes`: window, default 30, max 60.
-- `ssb_min_db` / `cw_min_db`: own SSB and CW floors, as in `/api/prop_intel/v2`. A value that is not a whole number → `400`.
-
-The endpoint scans one zero-copy view of the live history once for all calls. It reads `/api/prop_intel/v2` in the from-here view once per request (`sources=pskr`, `rings=auto`), so the same late-feed shift, caches and mode floors apply.
+- `qth` (required): the operator's Maidenhead locator or callsign. The home area is the live area of `rings=auto` (`live_area.go`), at least the 3x3 block around the square.
+- `calls` (required): comma-separated entries `CALL:band` or `CALL:band:LOCATOR`, for example `3Y0K:20m,ZD7BG:15m:IH74`. The band is required. The locator is optional and wins over the lookup. The parameter can repeat. Empty entries are skipped and duplicates dropped. More than 50 entries, an entry without a call or band, an unknown band or a bad locator gives `400`.
+- `minutes`: window, default 30, max 60. A late PSKReporter feed moves the window back (`feed_lag_seconds`).
+- `ssb_min_db` / `cw_min_db`: own SSB and CW floors, as in `/api/prop_intel/v2`. Defaults are 0 dB and -18 dB. A value that is not a whole number gives `400`.
 
 Response (shortened):
 
 ```json
-{"summary":"2 stations from JO32, last 30 min; heard: W1AW 20m; not heard but path SSB/CW-open (tune for it): SX5P.",
- "context":{"qth":"JO32","generated_at":1797159716,"window_minutes":30,"feed_lag_seconds":0,"area":{"centre":"JO32","radius":0}},
- "near_area":"JO32 +1 squares","note":"Phone (SSB) stations never appear in these feeds ...","mode_rule":"path open per mode: ...",
- "stations":[{"call":"W1AW","status":"heard","verdict":"Heard on 20m CW, last report 60 s ago, ...",
-   "entity":"United States","prefix":"K","continent":"NA","region":"NA","region_from":"locator","locator":"FN31PR",
-   "heard":{"reports":3,"receivers":2,"near_receivers":1,"best_near_snr":15,"best_near_mode":"CW","last_age_s":60,
-            "bands":[{"band":"20m","modes":["CW"],"reports":3,"receivers":2,"near_receivers":1,"best_snr":25,"last_age_s":60}]},
-   "paths":[{"band":"20m","region":"NA","live":6,"open":true,"ssb":true,"cw":true,"evidence":[...]}]}]}
+{"qth":"JO32","home_area":{"centre":"JO32","base_radius":1,"radius":1,"widened":false},
+ "generated_at":1797159716,"window_minutes":30,"feed_lag_seconds":0,"floors_db":{"cw":-18,"ssb":0},
+ "stations":[{"call":"3Y0K","band":"20m",
+   "dx":{"locator":"JD15","from":"dxcc","entity":"Bouvet","distance_km":12640,"bearing_deg":197},
+   "confidence_pct":{"ft8":62,"cw":48,"ssb":9},
+   "snr_db":{"median":-11,"best":-3},
+   "evidence":{"paths":5,"reports":14,"dx_to_us":3,"us_to_dx":11,"nearest_km":1730,"median_km":2100,"newest_age_s":240,"stations_near_dx":7}}]}
 ```
 
-- `status` is one of `heard`, `tune_for_it` (not heard, but the path is SSB- or CW-open), `digital_only` (path open for FT8/FT4 only), `no_path` or `unknown` (no cty.dat entity and no locator).
-- `region_from` says how the station was placed: `locator` (its latest reported locator) or `dxcc` (the cty.dat entity centroid).
-- `near_area` is the block whose receivers count as near the operator: the live area of the path answer, at least the 3x3 block around its centre square.
-- `paths` are `path_conditions` rows: the requested band, else the bands the station was heard on, else every band where the path is open in some mode. The verdict never suggests SSB on 30m, but the row keeps its raw `ssb` flag.
-- No feed carries phone signals. So a station that is not heard on an SSB-open path is `tune_for_it`, not off the air.
+- `stations` has one entry per request entry, in request order.
+- `dx.from` says how the DX was placed: `request`, `feed` or `qrz` (the callsign cache, `call_locators.go`) or `dxcc` (the cty.dat entity centre). When no source knows the call, `dx`, `confidence_pct`, `snr_db` and `evidence` are `null`.
+- A path is a pair of stations with one end in the home area and the other end within 2500 km of the DX, on the band, in the window. `evidence.paths` counts pairs and `reports` their reports. `dx_to_us` / `us_to_dx` split the reports by direction (the sender is near the DX, or in the home area). Both directions count for confidence and SNR.
+- `nearest_km` and `median_km` are the distances of the far ends from the DX. `newest_age_s` is the age of the newest report. They are `null` without paths.
+- `snr_db` is the median and the best of the best SNR of each path. It is `null` without paths.
+- `evidence.stations_near_dx` counts the stations within 2500 km of the DX that appear in any report on the band in the window, to any place. `0` means no data from that region. A high number with `paths` 0 means the region is active, but not with the home area.
+- `confidence_pct` gives 0 to 100 per mode. Without paths it is 0 everywhere: that means no evidence, not a closed path.
+
+Confidence rule:
+
+1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km. `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report.
+2. With `E` the sum of the path weights, the evidence strength is `1 - exp(-E / 2)`: one near path gives 39 %, three give 78 %, six give 95 %.
+3. The mode share is the weighted share of paths whose best SNR is at or above the floor of the mode. For `ft8` the share is 1, because a decode is the proof.
+4. `confidence = round(100 * strength * share)`.
+
+No feed carries phone signals, so the `ssb` figure is an estimate from FT8/FT4 SNR against the SSB floor, not a QSO. The endpoint scans one zero-copy view of the live history once for all entries. It reads no Postgres data.
 
 ### `POST /mcp`: Model Context Protocol endpoint (opt-in)
 
@@ -879,9 +887,9 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `area_heard` | stations heard by receivers in an area | `area_heard` |
 | `square_details` | one grid square's reports | `square_details` |
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
-| `chase_check` | up to 50 callsigns in one call: per station the live activity (bands, modes, freshest report, receivers, best SNR from receivers within one square of the operator's area), the DXCC entity and far-end region, the `path_conditions` rows for that region with `ssb` / `cw` flags and `evidence`, and a verdict. Phone stations never appear in the feeds, so a station that is not heard on an SSB-open path gets `status: tune_for_it`. | `chase_check` |
+| `chase_check` | up to 50 DX spots (call + band): confidence per mode (FT8, CW, SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it) from live PSKReporter reports between the operator's area and the DX area; no reports of the DX station itself | `chase_check` |
 
-SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for a list of stations.
+SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the answer has `mode_rule` (the per-band rule above). `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the answer has `mode_rule` with the source floors. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for DX spots.
 
 Resources: `horstreporter://reference/bands`, `horstreporter://reference/regions`, `horstreporter://reference/glossary`. Prompt: `should_i_get_on_the_air` (arguments `qth`, `mode`). Without Postgres, `today_vs_typical` and `seasonal_pattern` return a tool error, and the other tools answer with live data only.
 

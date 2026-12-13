@@ -146,7 +146,7 @@ func TestMCPToolsAnswerWithoutPostgres(t *testing.T) {
 		{"area_heard", map[string]any{}},
 		{"square_details", map[string]any{"locator": "FN42"}},
 		{"feed_status", map[string]any{}},
-		{"chase_check", map[string]any{"calls": []map[string]any{{"call": "DL9ET"}, {"call": "K1ABC", "band": "20m"}}}},
+		{"chase_check", map[string]any{"calls": []map[string]any{{"call": "DL9ET", "band": "20m"}, {"call": "K1ABC", "band": "20m", "locator": "FN42"}}}},
 	}
 	for _, c := range ok {
 		res, out := mcpCall(t, cs, c.name, c.args)
