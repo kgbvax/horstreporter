@@ -75,7 +75,7 @@ func registerMCPChaseTools(s *mcp.Server) {
 			"Per spot: confidence_pct for FT8, CW and SSB (0-100), the SNR of the paths (median, best) and the evidence behind it: live PSKReporter FT8/FT4 reports on that band between the operator's area and the DX area (squares around the DX, grown ring by ring until the evidence is enough, at most a third of the way to the DX and 2500 km; radius_km is the radius used, thin=true means the limit stopped it first), "+
 			"weighted by their distance from the DX and their age (paths = distinct pairs of grid squares, reports, direction, nearest_km, newest_age_s). "+
 			"A remote DX has few stations near it: stations_near_dx tells whether the region is silent (0, no data) or active but not reaching you (confidence 0 with stations_near_dx above 0). "+
-			"The DX station's own reports play no role, and phone stations never appear in any feed, so the SSB figure is an estimate from FT8/FT4 SNR against the SSB floor, not a QSO. "+
+			"The DX station's own reports play no role, and phone stations never appear in any feed, so the SSB figure is derived from FT8/FT4 SNR against the SSB floor. "+
 			"Pass locator when the spot carries one. "+
 			"Note: this tool is currently undergoing calibration, so treat the confidence figures as provisional.",
 		mcpChaseCheck)

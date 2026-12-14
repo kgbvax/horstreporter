@@ -864,7 +864,7 @@ Confidence rule:
 3. The mode share is the weighted share of paths whose best SNR is at or above the floor of the mode. For `ft8` the share is 1, because a decode is the proof.
 4. `confidence = round(100 * strength * share)`.
 
-No feed carries phone signals, so the `ssb` figure is an estimate from FT8/FT4 SNR against the SSB floor, not a QSO. The endpoint scans one zero-copy view of the live history once for all entries. It reads no Postgres data.
+No feed carries phone signals, so the `ssb` figure is derived from FT8/FT4 SNR against the SSB floor. The endpoint scans one zero-copy view of the live history once for all entries. It reads no Postgres data.
 
 ### `POST /mcp`: Model Context Protocol endpoint (opt-in)
 
