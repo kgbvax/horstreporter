@@ -77,6 +77,6 @@ func registerMCPChaseTools(s *mcp.Server) {
 			"A remote DX has few stations near it: stations_near_dx tells whether the region is silent (0, no data) or active but not reaching you (confidence 0 with stations_near_dx above 0). "+
 			"The DX station's own reports play no role, and phone stations never appear in any feed, so the SSB figure is derived from FT8/FT4 SNR against the SSB floor. "+
 			"Pass locator when the spot carries one. "+
-			"Note: this tool is currently undergoing calibration, so treat the confidence figures as provisional.",
+			"The confidence figures are provisional while the tool is being calibrated.",
 		mcpChaseCheck)
 }

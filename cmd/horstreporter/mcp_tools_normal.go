@@ -215,11 +215,10 @@ type mcpBandRow struct {
 }
 
 type mcpBandConditionsOut struct {
-	Summary  string        `json:"summary"`
-	Context  answerContext `json:"context"`
-	Overall  string        `json:"overall"`
-	ModeRule string        `json:"mode_rule"`
-	Bands    []mcpBandRow  `json:"bands"`
+	Summary string        `json:"summary"`
+	Context answerContext `json:"context"`
+	Overall string        `json:"overall"`
+	Bands   []mcpBandRow  `json:"bands"`
 }
 
 func bandRowsFrom(resp *dxConditionsResponse) []mcpBandRow {
@@ -302,9 +301,8 @@ func mcpBandConditions(ctx context.Context, in mcpBandConditionsIn) (mcpBandCond
 		Summary: bandConditionsSummary(resp.QTH, resp.WindowMinutes, rows, resp.FeedLagSeconds),
 		Context: answerContext{QTH: resp.QTH, GeneratedAt: resp.GeneratedAt, WindowMinutes: resp.WindowMinutes,
 			FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
-		Overall:  strings.TrimSpace(resp.Condition + " " + resp.Trend),
-		ModeRule: mcpBandModeRule(),
-		Bands:    rows,
+		Overall: strings.TrimSpace(resp.Condition + " " + resp.Trend),
+		Bands:   rows,
 	}, nil
 }
 
@@ -352,10 +350,9 @@ type pathRow struct {
 }
 
 type mcpPathConditionsOut struct {
-	Summary  string        `json:"summary"`
-	Context  answerContext `json:"context"`
-	ModeRule string        `json:"mode_rule"`
-	Paths    []pathRow     `json:"paths"`
+	Summary string        `json:"summary"`
+	Context answerContext `json:"context"`
+	Paths   []pathRow     `json:"paths"`
 }
 
 func pathRowFrom(c *propIntelV2Cell) pathRow {
@@ -427,7 +424,7 @@ func pathSummary(qth string, rows []pathRow, lag int64) string {
 	}
 	sort.Slice(tops, func(i, j int) bool { return tops[i].v > tops[j].v })
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s from here: %d paths with reports, %d open (%d strong enough for SSB, %d for CW; see mode_rule)", qth, len(rows)-silent, open, ssb, cw)
+	fmt.Fprintf(&sb, "%s from here: %d paths with reports, %d open (%d strong enough for SSB, %d for CW)", qth, len(rows)-silent, open, ssb, cw)
 	if silent > 0 {
 		fmt.Fprintf(&sb, ", %d usually open but silent now", silent)
 	}
@@ -456,8 +453,7 @@ func mcpPathConditions(ctx context.Context, in mcpPathConditionsIn) (mcpPathCond
 		Summary: pathSummary(resp.QTH, rows, resp.FeedLagSeconds),
 		Context: answerContext{QTH: resp.QTH, GeneratedAt: resp.Now, WindowMinutes: resp.Minutes,
 			FeedLagSeconds: resp.FeedLagSeconds, Area: resp.Area},
-		ModeRule: pathModeRule(),
-		Paths:    rows,
+		Paths: rows,
 	}, nil
 }
 
@@ -1080,7 +1076,7 @@ func registerMCPNormalTools(s *mcp.Server) {
 		"Every band from the operator's area, compared with its own normal for this time of day: vs_normal ratio and level, reach vs normal, trend, spots per minute, 90th-percentile distance. Use for an overview of the bands now.",
 		mcpBandConditions)
 	mcpAddTool(s, "path_conditions", "Paths (band x region) vs normal",
-		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode (ssb, cw), and silent paths (usually open, nothing now). Filter by band and/or region. The ssb flag is the only SSB/phone estimate (no feed reports phone): the strongest FT8/FT4 report on the path reaches 0 dB SNR. Use it to answer 'can I work a station in region X on band Y in SSB or CW?', for example for a DX spot or a chase list.",
+		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode (ssb, cw), and silent paths (usually open, nothing now). Filter by band and/or region. No feed reports phone, so the ssb flag is derived from FT8/FT4 SNR: it is set when the strongest report on the path reaches 0 dB. Use it to answer 'can I work a station in region X on band Y in SSB or CW?', for example for a DX spot or a chase list.",
 		mcpPathConditions)
 	mcpAddTool(s, "whats_unusual", "What is unusual right now",
 		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. Start here for 'anything worth getting on the air for?'.",
