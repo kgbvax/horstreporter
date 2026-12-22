@@ -11,7 +11,7 @@ import path from 'node:path';
 // runs, so sub-tolerance drift is not treated as a regression.
 //
 // Accounting scope: only the packages covered by the test-coverage work
-// (cmd/horstreporter, cmd/horstoperator-agent) are recorded, and packages
+// (cmd/horstreporter) are recorded, and packages
 // reporting 0.0% ("no statements") are skipped, never recorded as 0.
 
 const TOLERANCE_PP = 0.5;

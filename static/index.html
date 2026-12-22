@@ -33,7 +33,6 @@
     <link rel="modulepreload" href="active-area.js">
     <link rel="modulepreload" href="utils.js">
     <link rel="modulepreload" href="perf.js">
-    <link rel="modulepreload" href="opmode.js">
     <link rel="modulepreload" href="timeline.js">
     <link rel="modulepreload" href="afterglow.js">
     <link rel="modulepreload" href="data-now.js">
@@ -289,12 +288,6 @@
                     Time travel
                 </button>
             </div>
-            <!-- Operator status (read-only): only shown in operator mode (opmode.js updateBranding) -->
-            <div id="opmode-status-rows" hidden>
-                <div class="small text-muted" id="opmode-status-row">Opmode status: <strong id="opmode-status">Disabled</strong></div>
-                <div class="small text-muted" id="opmode-station-row">Station: <strong id="opmode-station">n/a</strong></div>
-                <div class="small text-muted" id="opmode-heading-row">Antenna: <strong id="opmode-heading">n/a</strong></div>
-            </div>
         </div>
     </div>
     <div id="map-stack" class="flex-grow-1 h-100 position-relative">
@@ -305,26 +298,6 @@
             <button id="drill-down-clear" type="button" class="panel-toggle" title="Clear grid-square filter" style="display: none;"></button>
         </div>
         <canvas id="azimuth-canvas" class="position-absolute top-0 start-0 w-100 h-100"></canvas>
-        <!-- Operator status line: Band | Mode | QRG | Antenna (opmode only) -->
-        <div id="opmode-status-line" role="status" aria-live="polite" style="display: none;">
-            <span class="opmode-sl-item"><span class="opmode-sl-label">Band</span><span class="opmode-sl-val" id="opmode-sl-band">—</span></span>
-            <span class="opmode-sl-sep">|</span>
-            <span class="opmode-sl-item"><span class="opmode-sl-label">Mode</span><span class="opmode-sl-val" id="opmode-sl-mode">—</span></span>
-            <span class="opmode-sl-sep">|</span>
-            <span class="opmode-sl-item"><span class="opmode-sl-label">QRG</span><span class="opmode-sl-val" id="opmode-sl-qrg">—</span></span>
-            <span class="opmode-sl-sep">|</span>
-            <span class="opmode-sl-item"><span class="opmode-sl-label">Antenna</span><span class="opmode-sl-val" id="opmode-sl-antenna">—</span></span>
-        </div>
-        <!-- Collapsible beam-direction controls (UltraBeam over MQTT) -->
-        <div id="opmode-controls-group" style="display: none;">
-            <div class="opmode-beam-group d-flex gap-1" role="group" aria-label="UltraBeam beam direction">
-                <button type="button" class="btn btn-outline-secondary btn-sm opmode-beam-btn" id="opmode-beam-forward" data-mode="forward" aria-pressed="false">Forward</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm opmode-beam-btn" id="opmode-beam-180" data-mode="reverse" aria-pressed="false">180&deg;</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm opmode-beam-btn" id="opmode-beam-bidir" data-mode="bidirectional" aria-pressed="false">Bi-dir</button>
-            </div>
-            <div class="small opmode-map-status" id="opmode-beam-unavailable" style="display: none;"></div>
-            <div class="small fw-bold opmode-reverse-badge opmode-map-status" id="opmode-reverse-badge" style="display: none;" role="status" aria-live="assertive"></div>
-        </div>
         <!-- Dock closed: hot-band pills plus the button that reopens the Conditions dock. -->
         <div id="cond-collapsed" class="cond-collapsed">
             <div id="hot-band-indicator" class="hot-band-indicator is-hidden" aria-live="polite" aria-label="Recommended bands"></div>

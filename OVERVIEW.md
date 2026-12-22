@@ -109,19 +109,6 @@ DXPulse is designed for the operator who wants to scan the whole spectrum in a f
 
 ---
 
-## Operator Mode (Antenna Control)
-
-If you run the optional **HorstOperator agent** on the same computer as your station, HorstReporter can control a rotatable antenna through PSTRotator.
-
-When operator mode is active:
-- The interface shows your current antenna heading and station name.
-- You can set the antenna mode: **forward**, **backward**, or **bidirectional**.
-- Clicking a spot or region can be used to command the rotator to that bearing.
-
-The agent runs locally — it communicates directly from your browser to your shack, never through a remote server.
-
----
-
 ## Typical Use Cases
 
 **Before a contest or DXpedition**

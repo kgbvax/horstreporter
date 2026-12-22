@@ -30,7 +30,6 @@ vi.mock('../static/azimuth-runtime.js', () => ({
     isAzimuthEnabled: vi.fn(() => azimuthEnabled),
     loadAzimuthWorldGeoJson: vi.fn(async () => ({})),
     renderAzimuthScene: vi.fn(),
-    setAzimuthAntennaOverlay: vi.fn(),
     getAzimuthLatLngFromClientPoint: vi.fn(() => null),
     getAzimuthCenter: vi.fn(() => [52, 7]),
     setAzimuthCenter: vi.fn(),

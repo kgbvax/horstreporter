@@ -31,7 +31,6 @@ vi.mock('../static/azimuth-runtime.js', () => ({
     isAzimuthEnabled: vi.fn(() => false),
     loadAzimuthWorldGeoJson: vi.fn(async () => ({})),
     renderAzimuthScene: vi.fn(),
-    setAzimuthAntennaOverlay: vi.fn(),
     getAzimuthLatLngFromClientPoint: vi.fn(() => null),
     getAzimuthCenter: vi.fn(() => [52, 7]),
     setAzimuthCenter: vi.fn(),
@@ -222,12 +221,7 @@ describe('app.js stream v2 client', () => {
 
         global.EventSource = eventSourceMock;
         window.EventSource = eventSourceMock;
-        // No local operator agent: the opmode probe (/v1/status) must fail, as it does
-        // against the plain backend. A blanket ok response would turn operator mode on
-        // and exempt the stream from the hidden-tab close.
-        global.fetch = vi.fn(async (url) => (String(url).includes('/v1/status')
-            ? { ok: false, status: 404, json: async () => ({}), text: async () => '' }
-            : { ok: true, json: async () => ({ spots: [] }), text: async () => '' }));
+        global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ spots: [] }), text: async () => '' }));
         vi.spyOn(Date, 'now').mockReturnValue(NOW_MS);
         document.getElementById('qth').value = 'W1AW';
     });

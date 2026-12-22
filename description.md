@@ -1,24 +1,22 @@
 # HorstSuite
 
 *A family of small, focused tools for HF amateur radio operators — real-time
-propagation awareness, antenna control, link scoring, built
+propagation awareness and link scoring, built
 to run on your own hardware.*
 
 ---
 
 ## What it is
 
-HorstSuite is a set of cooperating programs that help you answer the questions
+HorstSuite helps you answer the questions
 that matter at the rig, right now:
 
 - **Where are my signals being heard, and which bands are open?**
 - **Is this opening unusual, or just an ordinary day?**
 - **Is this DX spot actually workable from my station?**
 - **Is it a new one — a new entity, band, mode, state, or park?**
-- **Point my antenna there.**
 
-Each capability is a separate, self-contained program. You can run just the part
-you want, or run them together for a connected workflow. There is no central
+It is one self-contained program that you run yourself. There is no central
 cloud service to sign up for, no telemetry, and no account. You point a tool at
 your callsign or grid square and it starts working.
 
@@ -34,13 +32,12 @@ A few choices shape the whole suite:
 
 - **Local-first.** The tools run on your hardware. Your station's log, your
   hunted-parks list, and your operating habits stay on your machine.
-- **Small and composable.** Each program does one thing and exposes a plain HTTP
-  interface. The core stays small; new capabilities are added as separate
-  binaries rather than by growing one monolith.
+- **Small and composable.** The server is a single binary and exposes a plain HTTP
+  interface that other tools can read.
 - **Empirical before model.** Where the suite scores or judges conditions, it
   prefers real reception reports — what is actually being heard — over
   theoretical prediction, and is honest about confidence when data is thin.
-- **No lock-in.** Plain web pages, standard protocols (MQTT, UDP, HTTP), and
+- **No lock-in.** Plain web pages, standard protocols (MQTT, HTTP), and
   open formats. It sits alongside your existing logger and rotator software
   rather than replacing them.
 
@@ -87,25 +84,6 @@ spectrum in a glance.
 *Benefit:* a fast triage view for spotting the openings that are actually out of
 the ordinary, before you dig into the map.
 
-### HorstOperator agent — local antenna control & operating aid
-
-A small program that runs **on your shack computer**, alongside your existing
-software. The browser talks to it directly on the local network; commands never
-travel through a remote server.
-
-- **Antenna control** through **PSTRotator** over UDP: read the current heading,
-  set forward/backward/bidirectional mode, and point the rotator at a clicked
-  spot or bearing.
-- **Operator conveniences on Windows:** a system-tray indicator that shows status
-  at a glance (running / attention / error), a built-in settings page so you
-  configure it in the browser instead of editing files, a one-click **readiness
-  check** that probes every connected system (rotator, backend, rig
-  control), and desktop notifications when something drops or recovers.
-
-*Benefit:* a single, visible local hub for control and operating assistance that
-keeps your station data on your own machine and cuts diagnostic time when
-something isn't connected.
-
 ## How the pieces fit together
 
 ```
@@ -117,16 +95,11 @@ something isn't connected.
    │  + DXPulse   │
    │  (map + API) │
    └──────┬───────┘
-          │ browser UI
           ▼
-   ┌──────────────────────────┐   local-only, on your shack PC
-   │  HorstOperator agent      │◄──── browser talks here directly
-   │   └─ PSTRotator (UDP)     │────► your rotator
-   └──────────────────────────┘
+     your browser
 ```
 
-Every link is optional. HorstReporter is useful entirely on its own; the other
-components attach to it (or to your existing tools) when you want them.
+HorstReporter runs on its own. DXPulse is a view inside it.
 
 ---
 
@@ -136,7 +109,6 @@ components attach to it (or to your existing tools) when you want them.
 | --- | --- | --- | --- |
 | **HorstReporter** | Live propagation map + band stats | Pi / server / PC | Nothing (a callsign or grid) |
 | **DXPulse** | Band × region opening matrix | with HorstReporter | — |
-| **HorstOperator** | Local antenna control + operating aid | shack PC | PSTRotator |
 
 ---
 
@@ -157,19 +129,16 @@ components attach to it (or to your existing tools) when you want them.
 ## What it asks of you
 
 - No account, and nothing to sign up for.
-- A modern browser. For control features, the shack computer that
-  already runs your rotator and (optionally) your logger.
-- A little willingness to run a small program — the binaries are self-contained,
-  and the operator agent has an in-browser settings page and readiness check to
-  make setup and troubleshooting straightforward.
+- A modern browser.
+- A little willingness to run a small program. The binaries are self-contained.
 
 ---
 
 ## In short
 
 HorstSuite is a connected set of small, honest tools for seeing HF propagation as
-it happens, judging whether a path is worth your time, knowing when you've found
-a new one, and turning the antenna toward it — all on hardware you control, with
+it happens, judging whether a path is worth your time, and knowing when you've
+found a new one — all on hardware you control, with
 your data staying where it belongs.
 
 *HorstSuite is open-source software. Feedback, bug reports, and contributions are

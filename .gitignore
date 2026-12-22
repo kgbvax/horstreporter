@@ -36,10 +36,6 @@ go.work.sum
 .vscode/
 
 
-# operator-agent build artifact (root-anchored; `go build ./cmd/horstoperator-agent`)
-/horstoperator-agent
-
-
 # removed proplab backtest binary (may be rebuilt by old scripts)
 /proplab-backtest-linux-x64
 
@@ -47,7 +43,7 @@ go.work.sum
 .DS_Store
 
 tmp/dx-cluster-proto/
-# Cross-compiled binaries (scripts/build-operator-agent-win64.sh)
+# Build output (static/dist from `npm run build`)
 dist/
 .compound-engineering/*.local.yaml
 

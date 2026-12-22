@@ -65,20 +65,10 @@ go run ./cmd/horstreporter -dev -port 8080 -wspr-enable
 
 ## Companion tools
 
-`cmd/horstoperator-agent` is a local agent. It connects the browser's operator mode to PSTrotator (antenna rotator software) over UDP. It uses a built-in command profile, so you do not write templates.
-
-If you set `-rig-transport waveloggate`, the agent also reads the live frequency and mode of your radio from WaveLogGate. The agent does not tune the radio.
-
-```bash
-go run ./cmd/horstoperator-agent -listen 127.0.0.1:9955 -station-locator JO62qm
-```
-
-To see the flags of the agent, enter `go run ./cmd/horstoperator-agent -h`. For its environment variables, read [docs/deployment-secrets.md](docs/deployment-secrets.md). The interface that the browser uses is in [docs/dxcluster-agent-api.md](docs/dxcluster-agent-api.md).
-
 `../horstapp` is a sibling Flutter mobile app for iOS and Android. It reads data from this backend and does not write to it. Its home-screen widgets get data from `/api/prop_intel/summary`.
 
 ## More documentation
 
 - [docs/api.md](docs/api.md): each HTTP endpoint, with response shapes, caches, and exclusions
-- [docs/deployment-secrets.md](docs/deployment-secrets.md): how to pass secrets to the server and the agent
+- [docs/deployment-secrets.md](docs/deployment-secrets.md): how to pass secrets to the server
 - `CLAUDE.md`: architecture map, commands, and development constraints

@@ -108,7 +108,7 @@ describe('reduce: episode lifecycle', () => {
         expect(c.state.episodes['20m']).toBeUndefined();
     });
 
-    it('counts the rig band as answered', () => {
+    it('counts any answered band as answered', () => {
         const a = run([warm, ...rep(3, { bands: ['20m'] })]);
         const b = run([{ bands: ['20m'], ctx: { answeredBands: ['all', '20m'] } }], { state: a.state, start: a.t });
         expect(b.state.episodes['20m'].answered).toBe(true);
@@ -588,7 +588,6 @@ describe('initHorstKevin', () => {
             getQth: () => 'JO32',
             getSurroundings: () => false,
             getCurrentBand: () => '20m',
-            getRigBand: () => '',
             getEnabledBands: () => new Set(['20m']),
             onBandSwitch: () => true,
         });
@@ -618,10 +617,10 @@ describe('initHorstKevin', () => {
         kevin.stop();
     });
 
-    it('tracks a band via include=, and counts the rig band as answered', async () => {
+    it('tracks a band via include=, and counts the focused band as answered', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);
-        let rig = '';
+        let focused = '';
         fetchMock.mockImplementation(async (url) => {
             if (String(url).startsWith('/api/almanac')) return { ok: false, status: 503, json: async () => ({}) };
             return { ok: true, status: 200, json: async () => ({ recommendations: [rec('20m')], holding: [], area: {} }) };
@@ -629,8 +628,7 @@ describe('initHorstKevin', () => {
         const kevin = initHorstKevin({
             getQth: () => 'JO32',
             getSurroundings: () => false,
-            getCurrentBand: () => '',
-            getRigBand: () => rig,
+            getCurrentBand: () => focused,
             getEnabledBands: () => new Set(['20m', '15m']),
             onBandSwitch: () => true,
         });
@@ -643,10 +641,10 @@ describe('initHorstKevin', () => {
         await vi.advanceTimersByTimeAsync(P);
         expect(hotQueries()[1].get('include')).toBe('20m');
 
-        // Third poll confirms 20m and speaks the rung-0 dare; then the rig tunes to 20m.
+        // Third poll confirms 20m and speaks the rung-0 dare; then the map switches to 20m.
         await vi.advanceTimersByTimeAsync(P);
         expect(document.querySelector('.hk-bubble').hidden).toBe(false);
-        rig = '20m';
+        focused = '20m';
         await vi.advanceTimersByTimeAsync(P);
         const calls = JSON.parse(storage.getItem('hk:calls'));
         expect(calls).toHaveLength(1);
@@ -673,7 +671,6 @@ describe('initHorstKevin', () => {
         const kevin = initHorstKevin({
             getQth: () => 'JO32',
             getCurrentBand: () => '',
-            getRigBand: () => '',
             getEnabledBands: () => new Set(['15m']),
             onBandSwitch: () => true,
         });
