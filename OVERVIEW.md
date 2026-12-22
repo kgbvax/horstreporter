@@ -73,9 +73,9 @@ At the top of the panel a single verdict summarises conditions, next to the scor
 
 | Verdict | Meaning |
 |---------|---------|
-| **Good: worth turning the radio on** | Good to excellent propagation, with at least one recommended band among your enabled bands |
+| **Good: probably worth turning the radio on** | Good to excellent propagation, with at least one recommended band among your enabled bands |
 | **Fair: worth monitoring** | Usable but not exceptional |
-| **Poor: low payoff now** | Limited openings |
+| **Poor: not much to expect right now** | Limited openings |
 | **Not enough data yet** | Confidence below 40%, too little data to judge |
 
 A confidence percentage tells you how much historical data backs up the assessment. Low confidence means the system hasn't seen enough activity yet to be sure.

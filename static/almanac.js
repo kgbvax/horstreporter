@@ -395,12 +395,12 @@ function slotLabel(where, start, len, n, m, mMin, slotMinutes, share = null, tie
     return `${at}: opened ${n} of ${m} days${snr}`;
 }
 
-// Header line for the SNR floor: "FT8/FT4 openings — any SNR" or
-// "— spots ≥ −10 dB (slider −12 → −10 dB tier)", plus the SNR start.
+// Header line for the SNR floor: "FT8/FT4 openings, any SNR" or
+// ", spots ≥ −10 dB (slider −12 → −10 dB tier)", plus the SNR start.
 function snrHeaderText(data) {
     const tier = data?.snr_tier;
-    if (tier === null || tier === undefined) return 'FT8/FT4 openings \u2014 any SNR';
-    let text = `FT8/FT4 openings \u2014 spots \u2265 ${dbLabel(tier)}`;
+    if (tier === null || tier === undefined) return 'FT8/FT4 openings, any SNR';
+    let text = `FT8/FT4 openings, spots \u2265 ${dbLabel(tier)}`;
     const req = data.min_snr;
     if (req !== null && req !== undefined && Number(req) !== Number(tier)) {
         text += ` (slider ${dbLabel(req).replace(' dB', '')} \u2192 ${dbLabel(tier)} tier)`;

@@ -967,16 +967,16 @@ describe('almanac SNR floor (KTD13)', () => {
         mockFetchOnce(snrPayload());
         await openPanel();
         const header = body().querySelector('.almanac-snr').textContent;
-        expect(header).toBe('FT8/FT4 openings — spots ≥ −10 dB (slider −12 → −10 dB tier); SNR data since 2026-09-29');
+        expect(header).toBe('FT8/FT4 openings, spots ≥ −10 dB (slider −12 → −10 dB tier); SNR data since 2026-09-29');
         const run = body().querySelector('.almanac-lane[data-band="20m"][data-region="NA"] [data-slot="30"]');
         expect(run.getAttribute('title')).toBe('20m to NA - North America, 15:00 local: opened 18 of 26 days · 64% of spots ≥ −10 dB');
         expect(body().querySelector('.cond-sched-row').title).toContain('opened 18 of 26 days, 64% of spots ≥ −10 dB');
     });
 
     it('any SNR: plain header and slot titles; no SNR data yet is said so', () => {
-        expect(__test.snrHeaderText(makePayload())).toBe('FT8/FT4 openings — any SNR');
+        expect(__test.snrHeaderText(makePayload())).toBe('FT8/FT4 openings, any SNR');
         expect(__test.snrHeaderText({ min_snr: -10, snr_tier: -10, snr_available: false, snr_since: null }))
-            .toBe('FT8/FT4 openings — spots ≥ −10 dB; no SNR data collected yet');
+            .toBe('FT8/FT4 openings, spots ≥ −10 dB; no SNR data collected yet');
         expect(__test.slotLabel('20m to NA', 30, 1, 18, 26, 10, 30)).toBe('20m to NA, 15:00 local: opened 18 of 26 days');
     });
 

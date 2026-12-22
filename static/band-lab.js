@@ -834,9 +834,9 @@ function confidence01(raw) {
 }
 
 const VERDICT_NO_DATA = { label: 'Not enough data yet', className: 'is-wait' };
-const VERDICT_GOOD = { label: 'Good: worth turning the radio on', className: 'is-go' };
+const VERDICT_GOOD = { label: 'Good: probably worth turning the radio on', className: 'is-go' };
 const VERDICT_FAIR = { label: 'Fair: worth monitoring', className: 'is-watch' };
-const VERDICT_POOR = { label: 'Poor: low payoff now', className: 'is-wait' };
+const VERDICT_POOR = { label: 'Poor: not much to expect right now', className: 'is-wait' };
 
 // buildGlobalDecision is the panel's single verdict. It follows the backend's
 // overall status (dx_conditions.go classifyOverallStatus: green >= 65,

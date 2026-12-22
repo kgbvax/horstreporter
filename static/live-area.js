@@ -47,7 +47,7 @@ export function areaLabel(area) {
 // asked for: a row says something only when there is something to say.
 export function areaSummary(area) {
     if (!area || !area.widened) return '';
-    return `Area: ${areaLabel(area)}, widened for a fuller sample.`;
+    return `Area: ${areaLabel(area)}, widened because your square has few reports.`;
 }
 
 // Per-band note for a dx_conditions band entry.

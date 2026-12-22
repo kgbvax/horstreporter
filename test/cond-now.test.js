@@ -155,7 +155,7 @@ describe('row extras', () => {
         getLiveArea.mockReturnValue(parseAreaPayload({ centre: 'FN76', base_radius: 0, radius: 2, widened: true }));
         initCondNow();
         expect(line.hidden).toBe(false);
-        expect(line.textContent).toBe('Area: 5×5 squares around FN76, widened for a fuller sample.');
+        expect(line.textContent).toBe('Area: 5×5 squares around FN76, widened because your square has few reports.');
 
         // A dense area: nothing to say, so the line goes away on the next update.
         getLiveArea.mockReturnValue(parseAreaPayload({ centre: 'JO32', base_radius: 0, radius: 0, widened: false }));

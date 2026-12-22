@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { buildGlobalDecision, enabledOverall, initBandLab, setBandLabVisible, updateBandLab } from '../static/band-lab.js';
 import { state } from '../static/state.js';
 
-const GOOD = { label: 'Good: worth turning the radio on', className: 'is-go' };
+const GOOD = { label: 'Good: probably worth turning the radio on', className: 'is-go' };
 const FAIR = { label: 'Fair: worth monitoring', className: 'is-watch' };
-const POOR = { label: 'Poor: low payoff now', className: 'is-wait' };
+const POOR = { label: 'Poor: not much to expect right now', className: 'is-wait' };
 const NO_DATA = { label: 'Not enough data yet', className: 'is-wait' };
 
 describe('buildGlobalDecision (Band stats verdict)', () => {

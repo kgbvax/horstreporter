@@ -51,7 +51,7 @@ describe('area wording', () => {
     });
 
     it('summarises only a widened area', () => {
-        expect(areaSummary(area)).toBe('Area: 5×5 squares around FN76, widened for a fuller sample.');
+        expect(areaSummary(area)).toBe('Area: 5×5 squares around FN76, widened because your square has few reports.');
         expect(areaSummary(parseAreaPayload({ centre: 'JO32', radius: 0, widened: false }))).toBe('');
         expect(areaSummary(null)).toBe('');
     });
