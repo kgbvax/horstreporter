@@ -47,7 +47,7 @@ const TIME_TRAVEL_ENABLED = new URLSearchParams(location.search).has('timetravel
 // (live = brand teal, waiting = amber, error = danger fill); the tab bar is
 // outside the page theme, so these are fixed mid-tones that read on light and
 // dark browser chrome.
-const FAVICON = { idle: '#6c757d', waiting: '#e0a000', live: '#1f9e8f', error: '#c62828' };
+const FAVICON = { idle: '#6c757d', waiting: '#e0a000', live: '#3a5c93', error: '#c62828' };
 
 // --- Band selector (pills) ---------------------------------------------------
 // Band order matches the panel layout. Focus = solo band ('all' = no solo),

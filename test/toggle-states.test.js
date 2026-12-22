@@ -2,10 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 // One "on" look for toggles (style.css "Unified control system"): selected =
-// --accent-tint-strong fill + --accent-strong text. Solid accent fills are
-// kept only for the Go button (.btn-primary) and the operator beam buttons.
-// The accent text must hold WCAG AA (>= 4.5:1) on both tints in both themes,
-// and text on the solid fills must too.
+// --selected-bg fill + --selected-text. --accent-fill is kept for the Go
+// button (.btn-primary) and the operator beam buttons. Text must hold WCAG AA
+// (>= 4.5:1) on every surface and fill it is used on, in both themes.
 
 const css = readFileSync('static/style.css', 'utf8'); // vitest runs from the repo root
 
@@ -63,11 +62,21 @@ const dark = { ...light, ...tokens(darkBlock) };
 
 describe('accent contrast (style.css tokens)', () => {
     for (const [name, scope] of [['light', light], ['dark', dark]]) {
-        it(`${name}: accent text holds AA on the page and on both tints`, () => {
-            const text = resolve('var(--accent-strong)', scope);
-            for (const surface of ['--bg-color', '--accent-tint', '--accent-tint-strong']) {
-                const r = ratio(text, resolve(`var(${surface})`, scope));
-                expect(r, `${name} --accent-strong on ${surface}: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+        it(`${name}: body, muted, status and hover text hold AA on every surface`, () => {
+            for (const ink of ['--text-color', '--status-color', '--accent-strong', '--status-ok', '--status-warn', '--status-danger']) {
+                for (const surface of ['--bg-color', '--control-bg', '--field-bg', '--title-bg', '--accent-tint']) {
+                    const r = ratio(resolve(`var(${ink})`, scope), resolve(`var(${surface})`, scope));
+                    expect(r, `${name} ${ink} on ${surface}: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+                }
+            }
+        });
+
+        it(`${name}: text on the selected fill holds AA, control borders hold 3:1`, () => {
+            const r = ratio(resolve('var(--selected-text)', scope), resolve('var(--selected-bg)', scope));
+            expect(r, `${name} --selected-text: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+            for (const surface of ['--bg-color', '--control-bg', '--field-bg']) {
+                const b = ratio(resolve('var(--control-border)', scope), resolve(`var(${surface})`, scope));
+                expect(b, `${name} --control-border on ${surface}: ${b.toFixed(2)}`).toBeGreaterThanOrEqual(3);
             }
         });
 
@@ -82,26 +91,26 @@ describe('accent contrast (style.css tokens)', () => {
 });
 
 describe('one "on" look for toggles', () => {
-    const tinted = (rule) => {
-        expect(rule).toContain('var(--accent-tint-strong)');
-        expect(rule).toContain('var(--accent-strong)');
+    const selected = (rule) => {
+        expect(rule).toContain('var(--selected-bg)');
+        expect(rule).toContain('var(--selected-text)');
         expect(rule).not.toMatch(/background[\w-]*:\s*var\(--accent\)/);
     };
 
-    it('map panel toggles use the tint look', () => {
-        tinted(block(css, '.panel-toggle.is-active,\n.panel-toggle.is-active:hover {'));
+    it('map panel toggles use the selected look', () => {
+        selected(block(css, '.panel-toggle.is-active,\n.panel-toggle.is-active:hover {'));
     });
 
-    it('Propagation source and color scale chips use the tint look', () => {
-        tinted(block(css, '.wspr-src-chip.is-on,\n.wspr-src-chip.is-on:hover {'));
+    it('Propagation source and color scale chips use the selected look', () => {
+        selected(block(css, '.wspr-src-chip.is-on,\n.wspr-src-chip.is-on:hover {'));
         expect(css).not.toContain('#17a2b8;\n    color: #fff');
     });
 
-    it('timeline speed buttons have no solid override (Bootstrap .active = tint)', () => {
+    it('timeline speed buttons have no solid override (Bootstrap .active = selected)', () => {
         expect(css).not.toMatch(/\.timeline-speed \.btn\.active/);
     });
 
-    it('solid fills remain only on Go and the beam buttons, via --accent-fill', () => {
+    it('--accent-fill is used by Go and the beam buttons', () => {
         expect(block(css, '.btn-primary {')).toContain('--bs-btn-bg: var(--accent-fill)');
         expect(block(css, '.opmode-beam-btn {')).toContain('--bs-btn-active-bg: var(--accent-fill)');
         // No selected state paints white-on-accent (3.3:1) any more.

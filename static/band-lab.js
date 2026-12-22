@@ -18,8 +18,10 @@ const BAND_LAB_TIME_RANGE_MINUTES = [15, 30, 60];
 // Svelte store. These are the slider defaults when neither is available.
 const DEFAULT_SSB_MIN_DB = 0;
 const DEFAULT_CW_MIN_DB = -15;
-const SSB_GUIDE_COLOR = '#f97316';
-const CW_GUIDE_COLOR = '#22c55e';
+// The SNR guides are drawn in ink, not in a hue that is also a band color
+// (15m orange, 20m green). The dash tells them apart: SSB long, CW dotted.
+const SSB_GUIDE_DASH = [4, 3];
+const CW_GUIDE_DASH = [1, 3];
 
 // Summary verdict: below this confidence (0-1) the panel says there is not
 // enough data instead of passing on the backend's overall status.
@@ -28,9 +30,9 @@ const VERDICT_MIN_CONFIDENCE = 0.4;
 // Canvas charts live on the Band stats panel, whose background follows the
 // theme. Axis text / gridlines that were tuned for a light surface vanish on
 // the dark surface, so pick them per theme. Data-driven colors (band colors,
-// SSB/CW guide lines, baseline markers) are readable on both and stay fixed.
-const CHART_PALETTE_LIGHT = { axisText: '#334155', grid: '#64748b', frame: '#64748b' };
-const CHART_PALETTE_DARK = { axisText: '#cbd5e1', grid: '#94a3b8', frame: '#64748b' };
+// baseline markers) are readable on both and stay fixed.
+const CHART_PALETTE_LIGHT = { axisText: '#2c3d63', grid: '#7385ad', frame: '#7385ad', guide: '#14213a' };
+const CHART_PALETTE_DARK = { axisText: '#a9b8d3', grid: '#7e90b4', frame: '#7e90b4', guide: '#e6ebf4' };
 function chartPalette() {
     return document.body.getAttribute('data-theme') === 'dark'
         ? CHART_PALETTE_DARK
@@ -511,9 +513,9 @@ export function drawBandMiniPlot(canvas, band) {
     };
     for (const guide of snrGuideSpecs(snap?.thresholds || getSnrThresholdsDb())) {
         if (guide.snr < axis.lo || guide.snr > axis.hi) continue;
-        ctx.strokeStyle = hexToRgba(guide.color, 0.85);
+        ctx.strokeStyle = hexToRgba(pal.guide, 0.85);
         const y = yOf(guide.snr);
-        dashedLine(ctx, pad.l, y, pad.l + pw, y, [3, 3], 1);
+        dashedLine(ctx, pad.l, y, pad.l + pw, y, guide.dash, 1);
     }
     if (!data) return;
     const dot = hexToRgba(bandColors[band] || '#4f46e5', 0.55);
@@ -585,8 +587,8 @@ export function snrGuideSpecs(thresholds = {}) {
     const ssb = Number.isFinite(thresholds.ssbMinDb) ? thresholds.ssbMinDb : DEFAULT_SSB_MIN_DB;
     const cw = Number.isFinite(thresholds.cwMinDb) ? thresholds.cwMinDb : DEFAULT_CW_MIN_DB;
     return [
-        { snr: ssb, color: SSB_GUIDE_COLOR, label: `SSB ${ssb} dB` },
-        { snr: cw, color: CW_GUIDE_COLOR, label: `CW ${cw} dB` },
+        { snr: ssb, dash: SSB_GUIDE_DASH, label: `SSB ${ssb} dB` },
+        { snr: cw, dash: CW_GUIDE_DASH, label: `CW ${cw} dB` },
     ];
 }
 
