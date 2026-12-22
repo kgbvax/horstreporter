@@ -2693,13 +2693,15 @@ func utcDayIndex(ts int64) int64 {
 // baseline buckets no longer carry source4 since v6.
 const unknownSource4 = "----"
 
-// normalizeSource4 returns the first 4 characters of an upper-cased
-// Maidenhead-like locator, or unknownSource4 for malformed/short inputs.
+// normalizeSource4 returns the 4-character square of a locator, upper-cased,
+// or unknownSource4 when it is not a Maidenhead locator. The check also keeps
+// l[:4] from cutting a multibyte character: Postgres rejects the broken UTF-8
+// and with it the whole flush batch.
 // Used by raw-spot ingest and the region baseline; NOT used by the
 // baseline_global/target aggregates anymore.
 func normalizeSource4(locator string) string {
 	l := strings.ToUpper(strings.TrimSpace(locator))
-	if len(l) < 4 {
+	if !maidenhead.IsLocator(l) {
 		return unknownSource4
 	}
 	return l[:4]

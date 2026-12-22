@@ -50,10 +50,19 @@ EnvironmentFile=-/etc/default/horstreporter
 ExecStart=/opt/horstreporter/horstreporter-linux-x64 $ARGS
 ```
 
-`deploy.sh` ships the binary only; it does **not** touch the unit or the env
-file. Edit those on the host, then `systemctl daemon-reload && systemctl restart
-horstreporter`. Keep a `.bak` of the unit / env file and verify `systemctl is-active`
-before walking away.
+`deploy.sh` builds the binary, uploads it, and runs `scripts/deploy-remote.sh` on
+the server. That script installs the binary while the old version runs, restarts
+the service, and waits until `/api/stats` answers. If the new version crashes or
+does not answer, the script restores the previous version and `deploy.sh` exits
+with an error. The previous binary stays at
+`/opt/horstreporter/horstreporter-linux-x64.prev`. To use another address for the
+health test, set `HEALTH_URL`.
+
+`deploy.sh` does **not** touch the unit. In the env file, it only removes flags
+that no longer exist, and it keeps a `.bak` copy. Make all other edits on the
+host, then run `systemctl daemon-reload && systemctl restart horstreporter`. Keep
+a `.bak` of the unit and the env file, and make sure that `systemctl is-active`
+reports `active`.
 
 ---
 
