@@ -20,23 +20,19 @@
 </script>
 
 {#if $uiStore.minSnr === 'ssb'}
-  <div class="d-flex flex-column w-100">
-    <label class="d-flex align-items-center justify-content-between mb-0" for="ssb-min-db">
-      <span>SSB min dB</span> <span><span id="ssb-min-db-val">{$uiStore.ssbMinDb}</span> dB</span>
-    </label>
+  <label class="setting-range" for="ssb-min-db">
+    <span>SSB min</span>
     <input type="range" id="ssb-min-db" class="form-range" min="-30" max="10" step="1"
            bind:value={$uiStore.ssbMinDb} on:input={render} />
-  </div>
+    <span class="setting-value"><span id="ssb-min-db-val">{$uiStore.ssbMinDb}</span> dB</span>
+  </label>
 {:else if $uiStore.minSnr === 'cw'}
-  <div class="d-flex flex-column w-100">
-    <label class="d-flex align-items-center justify-content-between mb-0" for="cw-min-db">
-      <span>CW min dB</span> <span><span id="cw-min-db-val">{$uiStore.cwMinDb}</span> dB</span>
-    </label>
+  <label class="setting-range" for="cw-min-db">
+    <span>CW min</span>
     <input type="range" id="cw-min-db" class="form-range" min="-30" max="10" step="1"
            bind:value={$uiStore.cwMinDb} on:input={render} />
-  </div>
+    <span class="setting-value"><span id="cw-min-db-val">{$uiStore.cwMinDb}</span> dB</span>
+  </label>
 {:else}
-  <div class="d-flex align-items-center w-100 small text-muted" style="min-height: 2.1em;">
-    No SNR filter
-  </div>
+  <div class="setting-check text-muted">No SNR filter</div>
 {/if}

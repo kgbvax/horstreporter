@@ -104,6 +104,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `ui.js` — UI helpers and control wiring
 - `state.js` — shared frontend state
 - `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle
+- `settings-panels.js` — the Layers / Display buttons below the band rail and the panels they open beside the sidebar
 - `cond-now.js` — the dock's Now rows: verdict, reports / normal and mini plot columns added to the Propagation matrix (`wspr-matrix.js` row-extras hook, numbers from `band-lab.js`)
 
 **Key architectural constraints:**

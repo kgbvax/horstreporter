@@ -1387,46 +1387,95 @@ canvas.cond-mini {
     }
 }
 
-/* Settings sections (Layers / Display / Notifications): an exclusive
-   <details name="settings"> accordion below the band rail. */
-.settings-section {
-    border-bottom: 1px solid var(--border-color);
+/* Settings panels (Layers / Display), opened by #settings-bar and placed by
+   settings-panels.js: beside the sidebar, or above the buttons on phones. */
+.settings-panel {
+    position: fixed;
+    z-index: 1250;
+    width: 300px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    border: 1px solid var(--control-border);
+    background: var(--bg-color);
+    color: var(--text-color);
+    font-size: 0.85rem;
 }
-.settings-section > summary {
+.settings-panel[hidden] {
+    display: none;
+}
+/* Focused by script on opening; its controls show their own focus ring. */
+.settings-panel:focus {
+    outline: none;
+}
+.settings-panel-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 2px;
-    font-size: 0.875rem;
-    font-weight: 600;
+    padding: 4px 6px 4px 10px;
+    border-bottom: 1px solid var(--control-border);
+    background: var(--title-bg);
+    font-weight: 700;
+}
+.settings-panel-close {
+    padding: 0.1rem 0.45rem;
+    line-height: 1;
+}
+.settings-panel-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+}
+.setting-checks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 10px;
+}
+.setting-check,
+.setting-range,
+.setting-horizon {
+    min-height: 24px;
+    align-items: center;
+}
+.setting-check {
+    display: flex;
+    gap: 7px;
     cursor: pointer;
-    list-style: none;
 }
-.settings-section > summary::-webkit-details-marker {
+.setting-check .form-check-input {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+}
+/* One line per slider: name, track, value. */
+.setting-range {
+    display: grid;
+    grid-template-columns: max(8.6em, 34%) minmax(0, 1fr) 4.4em;
+    column-gap: 8px;
+}
+.setting-range .form-range {
+    height: 1rem;
+}
+.setting-value {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.setting-horizon {
     display: none;
+    justify-content: space-between;
 }
-.settings-section > summary::after {
-    content: "";
-    width: 7px;
-    height: 7px;
-    border-right: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor;
-    transform: rotate(45deg) translateY(-2px);
-    opacity: 0.6;
-    transition: transform 0.15s ease;
+body:has(#proj-azimuthal:checked) .setting-horizon {
+    display: flex;
 }
-.settings-section[open] > summary::after {
-    transform: rotate(225deg) translateY(-2px);
+.setting-horizon .form-control {
+    width: 90px;
 }
-.settings-section > summary:focus-visible {
-    outline: 2px solid var(--text-color, #111);
-    outline-offset: 2px;
-}
-.settings-body {
-    padding: 2px 2px 12px;
-}
-@media (prefers-reduced-motion: reduce) {
-    .settings-section > summary::after { transition: none; }
+@media (max-width: 575px) {
+    .setting-check,
+    .setting-range {
+        min-height: 40px;
+    }
 }
 
 /* Segmented control whose options share the row equally (Min SNR). */
@@ -1434,13 +1483,6 @@ canvas.cond-mini {
     flex: 1 1 0;
     padding-left: 4px;
     padding-right: 4px;
-}
-
-/* Options toggle grid */
-.options-toggles-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
 }
 
 /* Mobile sidebar overlay + touch targets */
@@ -1927,7 +1969,7 @@ body[data-theme="dark"] .band-row {
 }
 
 /* ── Unified control system (Stil F) ───────────────────────────────────────
-   One button language across the sidebar, Options grid, segmented controls,
+   One button language across the sidebar, segmented controls,
    Band Stats. Re-skins Bootstrap 5.3 via its own --bs-btn-*
    custom properties (no specificity overrides), so hover/active/focus/disabled
    states all flow from the tokens above.
@@ -1952,7 +1994,7 @@ body[data-theme="dark"] .band-row {
 }
 
 /* Resting buttons: outline-primary and outline-secondary share ONE look so the
-   band presets (were grey) and the Options toggles (were blue) stop diverging. */
+   segmented controls and the settings buttons do not diverge. */
 .btn-outline-primary,
 .btn-outline-secondary {
     --bs-btn-color: var(--text-color);

@@ -18,10 +18,9 @@
   }
 </script>
 
-<div class="d-flex flex-column w-100">
-  <label class="d-flex align-items-center justify-content-between mb-0" for={id}>
-    <span>{label}</span> <span><span id={valId}>{$uiStore[key]}</span> {unit}</span>
-  </label>
+<label class="setting-range" for={id}>
+  <span>{label}</span>
   <input type="range" {id} class="form-range" {min} {max} {step}
          bind:value={$uiStore[key]} on:input={render} />
-</div>
+  <span class="setting-value"><span id={valId}>{$uiStore[key]}</span> {unit}</span>
+</label>

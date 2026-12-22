@@ -1,7 +1,7 @@
 <script>
   import { uiStore } from './store.js';
 
-  // Reusable store-bound bootstrap btn-check toggle. Keeps the original input
+  // Reusable store-bound checkbox for the settings panels. Keeps the original input
   // id so vanilla readers (getElementById(id).checked) stay unchanged. Fires
   // the render hook on change.
   export let id;
@@ -16,5 +16,6 @@
   }
 </script>
 
-<input type="checkbox" class="btn-check" {id} autocomplete="off" bind:checked={$uiStore[key]} on:change={onChange} />
-<label class="btn btn-outline-primary btn-sm w-100" for={id}>{label}</label>
+<label class="setting-check">
+  <input type="checkbox" class="form-check-input" {id} autocomplete="off" bind:checked={$uiStore[key]} on:change={onChange} />{label}
+</label>

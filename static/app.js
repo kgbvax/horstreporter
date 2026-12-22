@@ -10,6 +10,7 @@ import { initHotBandIndicator } from './hot-band-indicator.js';
 import { initCondNow } from './cond-now.js';
 import { initCondDock } from './cond-dock.js';
 import { initHorstKevin } from './horst-kevin.js';
+import { initSettingsPanels } from './settings-panels.js';
 import { updateMapVisualization, updateBandLabels, refreshBandLabels, setBandNormalRateProvider, clearWsprMarkers, resetRenderFingerprint, visibleMapSpots, setRailSpanOverride } from './renderers.js';
 import { latLngToLocator, locatorToBounds, normalizeLongitude, setFaviconColor, getMinSnrMode, getEnabledBands, getSelectedBand, formatNumber, bandColors, getCountryColoringEnabled, pillTextColor, setSubmitMode, isStreaming, icon } from './utils.js';
 import { endPerfTimer, incrementPerfCounter, installPerfDebugApi, perfNow, startPerfTimer } from './perf.js';
@@ -1332,6 +1333,8 @@ document.getElementById('theme-toggle')?.addEventListener('click', () => {
     // for the next poll (the render key includes the theme).
     updateWsprMatrix();
 });
+
+initSettingsPanels();
 
 document.getElementById('hide-sidebar')?.addEventListener('click', () => {
     const controls = document.getElementById('controls');
