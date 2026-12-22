@@ -14,7 +14,7 @@ C'est en pratique une interface alternative pour <a href="https://www.pskreporte
     * *Grid :* Regroupe les spots en carrés Maidenhead. La couleur indique la bande dominante, l'opacité la force du signal.
     * *Active area :* Colore chaque région avec la bande la plus active à cet endroit. Des hachures diagonales montrent une deuxième bande presque aussi active. Les spots isolés apparaissent comme des points.
 
-* **Réglages :** Sous la liste des bandes, **Layers** active les calques de la carte et les sources de spots (RBN, WSPR, étiquettes DXCC, couleurs des pays), et **Display** règle l'âge des spots, les seuils SNR, le lissage des zones, le zoom automatique et plus encore.
+* **Réglages :** Sous la liste des bandes, deux boutons ouvrent chacun un petit panneau. **Layers** active les calques de la carte et les sources de spots (RBN, WSPR, étiquettes DXCC, couleurs des pays), et **Display** règle l'âge des spots, les seuils SNR, le lissage des zones, le zoom automatique et plus encore.
 * Si vous ne voyez pas assez de données pour votre carré, activez **Adj. squares** qui récupère aussi les données des 8 carrés voisins.
 
 ## Interaction avec la carte
