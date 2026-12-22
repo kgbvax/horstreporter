@@ -114,13 +114,3 @@ A client-side, in-memory ring buffer of raw Spot copies received over the live S
 
 ### Playhead
 The virtual "now" of timeline replay — the data-time the renderers are showing. Timeline moments emit the spots inside a trailing window ending at the playhead, with spot ages derived from it rather than wall clock. In timeline mode the Playhead (not wall clock) is also the time basis for the grayline terminator.
-
-## Operator tooling
-
-
-### horstoperator-agent
-A trusted local agent running on the operator's own machine that holds operator-private secrets (rig, rotor and antenna access) and reverse-proxies the shared backend, so secrets never leave the local box. The browser sees a single origin while operator-local endpoints stay local.
-
-### Beam direction
-The pattern direction of the operator's UltraBeam RCU-06 antenna: **forward**, **180°** (reverse), or **bi-directional**. Distinct from rotation — rotation (azimuth) stays with the PSTrotator, while beam direction is read from and set on the UltraBeam over MQTT (the `ubctrl` topics). In operation mode it surfaces as three buttons on the left panel, with the live direction sourced from the antenna's own status rather than a local guess. The 180°/reverse state carries a deliberately escalating red alarm (ramping over 90 seconds, with a non-color text cue) because a forgotten reverse is a recurring operational footgun.
-*Avoid:* mode (overloaded — the PSTrotator and Spot "mode" concepts are unrelated).

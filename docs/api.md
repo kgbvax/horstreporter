@@ -6,11 +6,6 @@ request/response shapes. When it disagrees with the code, either the code has
 a bug or this document is out of date. `git log docs/api.md` shows which one
 changed last.
 
-Related contracts documented elsewhere:
-
-- `docs/dxcluster-agent-api.md`: local operator agent at `http://127.0.0.1:9955/v1/*`
-  (browser-direct; the main binary never proxies it).
-
 ## Transport
 
 - **Port**: `-port` (default 8080). **TLS**: `-domain` → Let's Encrypt
@@ -1080,6 +1075,7 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
 
 **Propagation Lab**, **DXPulse**, **Pathscope** (`/pathscope/*` proxy,
 `cmd/pathscope`), **DXLens** (`/dxlens/*`), **horstprop** (`cmd/horstprop`),
+**operator mode** with its local agent (`cmd/horstoperator-agent`),
 `/api/capture_snapshot` and QRZ callsign enrichment were removed.
 
 - The cell bucket feed and the NOAA space-weather ingest that only fed
@@ -1095,8 +1091,6 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
 
 ## Explicitly NOT here
 
-- **No opmode proxy/control.** The browser talks to the local agent directly.
-  (`/api/opmode/status` existed briefly but nothing consumed it; removed.)
 - **No per-spot/path link scoring** (the horstprop service was removed).
 - **No `/api/proplab/*`** and **no `/api/dxpulse/*`**. Both features were
   removed (see "Removed features").

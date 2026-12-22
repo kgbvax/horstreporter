@@ -17,7 +17,6 @@ It is an alternative frontend for <a href="https://www.pskreporter.info" target=
 
 * **Settings:** Two buttons below the band list each open a small panel. **Layers** switches map overlays and spot sources (RBN, WSPR, DXCC labels, country colors), and **Display** sets spot age, SNR thresholds, area smoothing, auto-zoom and more.
 * If you don't see enough data for your square, try enabling **Adj. squares** (adjacent squares), which also pulls data from the 8 grid squares around you.
-* **Operator mode** (when running behind the local operator agent with an UltraBeam antenna): the map has three extra buttons for the beam direction, *Forward*, *180°* and *Bi-dir*. They show the antenna's current pattern and let you change it. If you leave the beam in **180°**, the button pulses red and shows a **REVERSE** warning, because a reversed beam is easy to forget.
 
 ## Conditions
 The **Conditions** button at the top right of the map opens a panel for your locator, with two views:

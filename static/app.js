@@ -14,7 +14,6 @@ import { initSettingsPanels } from './settings-panels.js';
 import { updateMapVisualization, updateBandLabels, refreshBandLabels, setBandNormalRateProvider, clearWsprMarkers, resetRenderFingerprint, visibleMapSpots, setRailSpanOverride } from './renderers.js';
 import { latLngToLocator, locatorToBounds, normalizeLongitude, setFaviconColor, getMinSnrMode, getEnabledBands, getSelectedBand, formatNumber, bandColors, getCountryColoringEnabled, pillTextColor, setSubmitMode, isStreaming, icon } from './utils.js';
 import { endPerfTimer, incrementPerfCounter, installPerfDebugApi, perfNow, startPerfTimer } from './perf.js';
-import { initOpMode, isOpModeActive, setBeamTargetFromMapClick, getRigBand } from './opmode.js';
 import { isTimelineActive, enterTimeline, exitTimeline, seek, play as timelinePlay, pause as timelinePause, onMoment as onTimelineMoment, onExit as onTimelineExit, syncTimelineURL, readTimelineURL, invalidateBundles as invalidateTimelineBundles, refreshMoment as refreshTimelineMoment, MOMENT_WINDOW_SECONDS } from './timeline.js';
 import { updateAfterglow, notifyMapMoved, hideAfterglow } from './afterglow.js';
 import { GRAYLINE_BUCKET_MS, setDataNowMs, clearDataNowOverride } from './data-now.js';
@@ -759,8 +758,8 @@ function scheduleHiddenStreamClose() {
     hiddenStreamTimer = setTimeout(() => {
         hiddenStreamTimer = null;
         // Re-check at fire time: the timeline (which keeps the ring fed by the
-        // live stream) and operator mode need the connection even when hidden.
-        if (!document.hidden || !state.eventSource || isTimelineActive() || isOpModeActive()) return;
+        // live stream) needs the connection even when hidden.
+        if (!document.hidden || !state.eventSource || isTimelineActive()) return;
         state.eventSource.close();
         state.eventSource = null;
         if (state.renderInterval) {
@@ -1050,52 +1049,15 @@ export function attachMapEvents() {
 		document.getElementById('fetch-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
 	};
 
-    const CLICK_TO_DBLCLICK_DELAY_MS = 260;
-    let pendingMercatorSingleClickTimer = null;
-
-    const clearPendingMercatorSingleClick = () => {
-        if (pendingMercatorSingleClickTimer) {
-            clearTimeout(pendingMercatorSingleClickTimer);
-            pendingMercatorSingleClickTimer = null;
-        }
-    };
-
-    const submitBeamTargetFromLatLng = (lat, lng, locatorLabel = '') => {
-        if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
-        void setBeamTargetFromMapClick({
-            lat,
-            lng,
-            label: locatorLabel
-        });
-    };
-
     if (map?.doubleClickZoom && typeof map.doubleClickZoom.disable === 'function') {
         map.doubleClickZoom.disable();
     }
-
-    map.on('click', function(e) {
-        if (currentProjection() === 'azimuthal') {
-            return;
-        }
-
-        clearPendingMercatorSingleClick();
-        if (!isOpModeActive()) {
-            return;
-        }
-
-        const loc = latLngToLocator(e.latlng.lat, e.latlng.lng, 4);
-        pendingMercatorSingleClickTimer = setTimeout(() => {
-            pendingMercatorSingleClickTimer = null;
-            submitBeamTargetFromLatLng(e.latlng.lat, e.latlng.lng, loc);
-        }, CLICK_TO_DBLCLICK_DELAY_MS);
-    });
 
     map.on('dblclick', function(e) {
         if (currentProjection() === 'azimuthal') {
             return;
         }
 
-        clearPendingMercatorSingleClick();
         const loc = latLngToLocator(e.latlng.lat, e.latlng.lng, 4);
         setQthAndRestart(loc);
     });
@@ -1103,37 +1065,11 @@ export function attachMapEvents() {
     const azimuthCanvas = document.getElementById('azimuth-canvas');
     if (!azimuthCanvas || azimuthCanvas.dataset.targetingBound === 'true') return;
 
-    let pendingAzimuthSingleClickTimer = null;
-    const clearPendingAzimuthSingleClick = () => {
-        if (pendingAzimuthSingleClickTimer) {
-            clearTimeout(pendingAzimuthSingleClickTimer);
-            pendingAzimuthSingleClickTimer = null;
-        }
-    };
-
     azimuthCanvas.dataset.targetingBound = 'true';
-    azimuthCanvas.addEventListener('click', (e) => {
-        if (!isAzimuthEnabled()) return;
-        if (Date.now() < suppressAzimuthClickUntil) return;
-
-        clearPendingAzimuthSingleClick();
-        const point = getAzimuthLatLngFromClientPoint(e.clientX, e.clientY);
-        if (!point) return;
-
-        if (!isOpModeActive()) return;
-
-        const loc = latLngToLocator(point.lat, point.lng, 4);
-        pendingAzimuthSingleClickTimer = setTimeout(() => {
-            pendingAzimuthSingleClickTimer = null;
-            submitBeamTargetFromLatLng(point.lat, point.lng, loc);
-        }, CLICK_TO_DBLCLICK_DELAY_MS);
-    });
-
     azimuthCanvas.addEventListener('dblclick', (e) => {
         if (!isAzimuthEnabled()) return;
         if (Date.now() < suppressAzimuthClickUntil) return;
 
-        clearPendingAzimuthSingleClick();
         const point = getAzimuthLatLngFromClientPoint(e.clientX, e.clientY);
         if (!point) return;
 
@@ -1192,7 +1128,6 @@ initUI();
 
     attachMapEvents();
     attachUITooltipEvents();
-    initOpMode({ requestRender: scheduleRender });
     // The three panels below live inside the Conditions dock (cond-dock.js),
     // which owns their visibility and switches their data pipelines on/off.
     initBandLab();
@@ -1228,7 +1163,6 @@ initUI();
             getQth: () => document.getElementById('qth')?.value?.trim()?.toUpperCase() || '',
             getSurroundings: () => Boolean(document.getElementById('surroundings')?.checked),
             getCurrentBand: () => getSelectedBand(),
-            getRigBand,
             getEnabledBands,
             onBandSwitch: switchToBand,
         });
@@ -2403,7 +2337,6 @@ if (TIME_TRAVEL_ENABLED) {
 maybeAutoStartSavedQth();
 syncSoftPauseWithVisibility();
 
-// Sync opmode controls visibility (initOpMode may have set checkbox from localStorage)
 requestAnimationFrame(() => {
     // Auto-hide sidebar on mobile at startup
     if (window.innerWidth <= 575) {

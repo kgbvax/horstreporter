@@ -114,18 +114,6 @@ const state = {
     activeAreaCache: null,
     hiddenGridSquaresCount: 0,
     isDragging: false,
-    antennaOverlay: {
-        enabled: false,
-        stationLat: null,
-        stationLng: null,
-        stationLocator: '',
-        stationName: '',
-        azimuthDeg: 0,
-        beamwidth3dBDeg: 60,
-        mode: 'forward',
-        pendingTargetBearingDeg: null,
-        pendingTargetLabel: ''
-    },
 };
 
 export function isAzimuthEnabled() {
@@ -193,38 +181,6 @@ export function setAzimuthDxccLabelDensity(density) {
 
 export function setAzimuthDxccLabelsEnabled(enabled) {
     state.dxccLabelsEnabled = Boolean(enabled);
-}
-
-export function setAzimuthAntennaOverlay(overlay = {}) {
-    const toFiniteOrNull = (value) => {
-        if (value === null || value === undefined || value === '') return null;
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : null;
-    };
-
-    const enabled = Boolean(overlay.enabled);
-    const stationLat = Number(overlay.stationLat);
-    const stationLng = Number(overlay.stationLng);
-    const azimuthDeg = Number(overlay.azimuthDeg);
-    const beamwidth3dBDeg = Number(overlay.beamwidth3dBDeg);
-    const pendingTargetBearingDeg = toFiniteOrNull(overlay.pendingTargetBearingDeg);
-    const modeRaw = String(overlay.mode || 'forward').toLowerCase();
-    const mode = modeRaw === 'backward' || modeRaw === 'bidirectional' ? modeRaw : 'forward';
-
-    state.antennaOverlay = {
-        enabled: enabled && Number.isFinite(stationLat) && Number.isFinite(stationLng) && Number.isFinite(azimuthDeg),
-        stationLat: Number.isFinite(stationLat) ? stationLat : null,
-        stationLng: Number.isFinite(stationLng) ? normalizeLng(stationLng) : null,
-        stationLocator: String(overlay.stationLocator || ''),
-        stationName: String(overlay.stationName || ''),
-        azimuthDeg: Number.isFinite(azimuthDeg) ? ((azimuthDeg % 360) + 360) % 360 : 0,
-        beamwidth3dBDeg: Number.isFinite(beamwidth3dBDeg) ? Math.max(5, Math.min(180, beamwidth3dBDeg)) : 60,
-        mode,
-        pendingTargetBearingDeg: Number.isFinite(pendingTargetBearingDeg)
-            ? ((pendingTargetBearingDeg % 360) + 360) % 360
-            : null,
-        pendingTargetLabel: String(overlay.pendingTargetLabel || '')
-    };
 }
 
 export function clampAzimuthZoom(z) {
@@ -1232,181 +1188,6 @@ function drawTargetHighlight(ctx, width, height) {
     ctx.restore();
 }
 
-function drawAntennaDirectionalLobe(ctx, width, height, station, centerBearingDeg, beamwidthDeg, radiusKm, fillStyle, lineStyle) {
-    const half = Math.max(2, beamwidthDeg / 2);
-    const leftBearing = ((centerBearingDeg - half) % 360 + 360) % 360;
-    const rightBearing = ((centerBearingDeg + half) % 360 + 360) % 360;
-
-    const sampleGeodesic = (bearingDeg, maxDistanceKm, segments = 24) => {
-        const pts = [{ x: station.x, y: station.y }];
-        for (let i = 1; i <= segments; i += 1) {
-            const d = (maxDistanceKm * i) / segments;
-            const [lat, lng] = destinationPoint(station.lat, station.lng, bearingDeg, d);
-            const p = projectToCanvas(lat, lng, width, height, { enforceHorizon: false });
-            if (!p) break;
-            pts.push(p);
-        }
-        return pts;
-    };
-
-    const leftEdge = sampleGeodesic(leftBearing, radiusKm, 24);
-    const rightEdge = sampleGeodesic(rightBearing, radiusKm, 24);
-    if (leftEdge.length < 2 || rightEdge.length < 2) return;
-
-    // Rounded outer boundary: sample the constant-distance arc from leftBearing
-    // to rightBearing at the full radius. This traces the map-border curve (when
-    // the station is the map center), so the lobe always ends rounded — never a
-    // chord — regardless of which quadrant it points to. enforceHorizon:false so
-    // border points aren't culled by float rounding; the map clip trims overflow.
-    const arcSteps = Math.max(12, Math.ceil(beamwidthDeg / 2));
-    const arcPoints = [];
-    for (let i = 0; i <= arcSteps; i += 1) {
-        const t = i / arcSteps;
-        const b = ((leftBearing + (beamwidthDeg * t)) % 360 + 360) % 360;
-        const [lat, lng] = destinationPoint(station.lat, station.lng, b, radiusKm);
-        const p = projectToCanvas(lat, lng, width, height, { enforceHorizon: false });
-        if (p) arcPoints.push(p);
-    }
-
-    const rightInward = rightEdge.slice().reverse().slice(1);
-
-    // Fill the full swept region: station → left edge → rounded arc → right edge.
-    // Always filled (no connection gating), so the cone is never left empty.
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(station.x, station.y);
-    for (const p of leftEdge.slice(1)) {
-        ctx.lineTo(p.x, p.y);
-    }
-    for (const p of arcPoints) {
-        ctx.lineTo(p.x, p.y);
-    }
-    for (const p of rightInward) {
-        ctx.lineTo(p.x, p.y);
-    }
-    ctx.closePath();
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(station.x, station.y);
-    for (const p of leftEdge.slice(1)) {
-        ctx.lineTo(p.x, p.y);
-    }
-    ctx.moveTo(station.x, station.y);
-    for (const p of rightEdge.slice(1)) {
-        ctx.lineTo(p.x, p.y);
-    }
-    ctx.strokeStyle = lineStyle;
-    ctx.lineWidth = 1.7;
-    ctx.stroke();
-    ctx.restore();
-}
-
-function drawAntennaOverlay(ctx, width, height) {
-    const overlay = state.antennaOverlay;
-    if (!overlay?.enabled) return;
-
-    const stationPoint = projectToCanvas(overlay.stationLat, overlay.stationLng, width, height);
-    if (!stationPoint) return;
-
-    const station = {
-        lat: overlay.stationLat,
-        lng: overlay.stationLng,
-        x: stationPoint.x,
-        y: stationPoint.y
-    };
-
-    const radiusKm = state.horizonKm;
-    const heading = overlay.azimuthDeg;
-    const beamwidth = overlay.beamwidth3dBDeg;
-    const isDark = state.theme === 'dark';
-
-    const forwardFill = isDark ? 'rgba(255, 196, 84, 0.10)' : 'rgba(255, 161, 64, 0.12)';
-    const backwardFill = isDark ? 'rgba(111, 185, 255, 0.09)' : 'rgba(63, 137, 255, 0.08)';
-    const forwardLine = isDark ? 'rgba(255, 222, 155, 0.92)' : 'rgba(184, 82, 0, 0.95)';
-    const backwardLine = isDark ? 'rgba(155, 209, 255, 0.92)' : 'rgba(20, 91, 187, 0.95)';
-
-    if (overlay.mode === 'forward' || overlay.mode === 'bidirectional') {
-        drawAntennaDirectionalLobe(ctx, width, height, station, heading, beamwidth, radiusKm, forwardFill, forwardLine);
-    }
-    if (overlay.mode === 'backward' || overlay.mode === 'bidirectional') {
-        drawAntennaDirectionalLobe(ctx, width, height, station, heading + 180, beamwidth, radiusKm, backwardFill, backwardLine);
-    }
-
-    const drawBearingCurve = (bearingDeg, dashed = false) => {
-        const points = [];
-        const segments = 28;
-        for (let i = 0; i <= segments; i += 1) {
-            const d = (radiusKm * i) / segments;
-            const [lat, lng] = destinationPoint(station.lat, station.lng, bearingDeg, d);
-            const p = projectToCanvas(lat, lng, width, height);
-            if (!p) break;
-            points.push(p);
-        }
-        if (points.length < 2) return;
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(points[0].x, points[0].y);
-        for (let i = 1; i < points.length; i += 1) {
-            ctx.lineTo(points[i].x, points[i].y);
-        }
-
-        if (dashed) {
-            // Use a stable highlight style (glow + dotted line) instead of animated
-            // dash offset to avoid jitter when render cadence is irregular.
-            ctx.strokeStyle = isDark ? 'rgba(112, 223, 255, 0.26)' : 'rgba(0, 123, 170, 0.22)';
-            ctx.lineWidth = 4.2;
-            ctx.setLineDash([]);
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.moveTo(points[0].x, points[0].y);
-            for (let i = 1; i < points.length; i += 1) {
-                ctx.lineTo(points[i].x, points[i].y);
-            }
-            ctx.strokeStyle = isDark ? 'rgba(130, 232, 255, 0.98)' : 'rgba(0, 123, 170, 0.96)';
-            ctx.lineWidth = 1.8;
-            ctx.lineCap = 'round';
-            ctx.setLineDash([1.2, 6.2]);
-            ctx.stroke();
-
-            const tip = points[points.length - 1];
-            if (tip) {
-                ctx.beginPath();
-                ctx.arc(tip.x, tip.y, 2.8, 0, Math.PI * 2);
-                ctx.fillStyle = isDark ? 'rgba(130, 232, 255, 0.95)' : 'rgba(0, 123, 170, 0.9)';
-                ctx.fill();
-            }
-        } else {
-            ctx.strokeStyle = isDark ? 'rgba(255, 228, 181, 0.95)' : 'rgba(125, 56, 0, 0.95)';
-            ctx.lineWidth = 0.9;
-            ctx.setLineDash([]);
-        }
-        if (!dashed) ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-    };
-
-    drawBearingCurve(heading, false);
-
-    if (Number.isFinite(overlay.pendingTargetBearingDeg)) {
-        const angularDelta = Math.abs((((overlay.pendingTargetBearingDeg - heading + 540) % 360) - 180));
-        const shouldShowTargetLine = angularDelta > 20;
-        if (shouldShowTargetLine) {
-            drawBearingCurve(overlay.pendingTargetBearingDeg, true);
-        }
-    }
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(station.x, station.y, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = isDark ? '#ffe0ab' : '#8b3a00';
-    ctx.fill();
-    ctx.restore();
-}
-
 // Active-area territories (see active-area.js). The field, contour rings and
 // lone-dot list are in lat/lng and do not depend on centre or zoom, so a pan,
 // zoom or drag between rebuilds only re-projects them.
@@ -1595,8 +1376,6 @@ export function renderAzimuthScene({ spots = [], style, dataNowMs } = {}) {
         if (profile) profile.targetStart = nowMs();
         drawTargetHighlight(state.ctx, width, height);
         if (profile) profile.targetEnd = nowMs();
-
-        drawAntennaOverlay(state.ctx, width, height);
     });
 
     if (profile) profile.scaleStart = nowMs();

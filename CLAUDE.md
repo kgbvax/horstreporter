@@ -17,17 +17,13 @@ go run ./cmd/horstreporter -dev -port 8080
 # Optional WSPR ingest — wspr.live ClickHouse HTTP poller (reference-only, like RBN):
 #   go run ./cmd/horstreporter -dev -port 8080 -wspr-enable
 
-# Run local operator agent
-go run ./cmd/horstoperator-agent -listen 127.0.0.1:9955 -station-locator JO62qm
-# Rig readback (operator-local): add
-#   -rig-transport waveloggate   (live rig readback from WaveLogGate)
-# Secrets convention for both binaries (env vars / systemd EnvironmentFile): see docs/deployment-secrets.md
+# Secrets convention (env vars / systemd EnvironmentFile): see docs/deployment-secrets.md
 
 # Backend tests
 go test ./...
 
 # Backend coverage gate (unit U8): runs `go test ./... -cover` itself and fails
-# when an in-scope package (cmd/horstreporter, cmd/horstoperator-agent) drops below
+# when the in-scope package (cmd/horstreporter) drops below
 # .coverage-baseline.json by more than 0.5pp.  This is the Go side of the local coverage floor.
 npm run test:go:coverage   # (= node scripts/coverage-check.mjs)
 
@@ -91,10 +87,8 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
   - `qrz_worker.go` + `internal/qrzlookup/` — rate-limited QRZ.com lookups for calls the feeds never showed (`QRZ_USERNAME` / `QRZ_PASSWORD`), persisted in `callsign_locators`
 - `wspr.go` — optional WSPR ingest (wspr.live ClickHouse HTTP poller); `source_type='wspr'`, reference-only (kept out of the FT8-SNR baseline, like RBN)
 - `mcp.go` + `mcp_tools_*.go` + `mcp_call.go` — opt-in read-only MCP endpoint at `/mcp` (`-mcp-enable`, `-mcp-default-qth`); tools call the API handlers in-process and return compact "vs normal" answers, see `docs/api.md`
-- `opmode.go` — operator mode endpoint wiring (browser calls local agent directly; backend never proxies)
 - `internal/httpx/` — gzip middleware for JSON/static responses + precompressed embedded assets
 - `internal/maidenhead/` — Maidenhead locator arithmetic (validation, square XY, rings/clusters, lat/lng)
-- `cmd/horstoperator-agent/` — standalone local agent bridging browser opmode to PSTrotator UDP
 
 **Frontend core files (`static/`):**
 - `app.js` — app boot, SSE stream lifecycle, projection/style gating
@@ -114,7 +108,6 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - Hot per-message paths (`matchBandEvent`, `extractMatchedBandEventArea`, `matchAndCreateSpot`, `liveArea.contains`) must stay allocation-free (the window scan builds its dedup key in a stack buffer and counts uniques through `keySet`, a set of 128-bit hashes; `hot_bands` evaluates in lite mode and must not read the per-band diagnostics the full evaluation adds): the feed's locators are mixed case, so use `locatorSquareXYFold` / `hasPrefixFold` instead of `strings.ToUpper` on every message, and build keys without `fmt`. Equivalence tests against the old implementations live in `extract_matched_equiv_test.go` / `match_equiv_test.go`.
 - Production embeds `static/` via `//go:embed static` in the root `embed.go`; `-dev` serves from disk with no-cache
 - The map fetches `static/world-slim.geojson` (generated from `static/vendor/world.geojson` by `scripts/slim-world-geojson.mjs`; re-run it after adding a reader of another Natural Earth property). The live stream must not wait on that download: Mercator boot starts the stream without awaiting the overlay sync (`overlaysReady` in `app.js`)
-- Browser opmode calls `http://127.0.0.1:9955/v1/*` directly; the backend never proxies to the local agent
 
 ## API endpoints
 
@@ -138,7 +131,7 @@ Canonical reference: `docs/api.md` (includes response shapes, caches, and explic
 ## What to avoid
 
 - Don't modify anything under `static/vendor/`
-- Don't split the *core* backend into microservices; it is intentionally single-service/single-binary. (A separate operator-side binary like `cmd/horstoperator-agent` that talks to the browser locally is the sanctioned pattern — it doesn't grow the core binary.)
+- Don't split the *core* backend into microservices; it is intentionally single-service/single-binary.
 - horstreporter owns the shared, multi-station band/region **conditions** analytics (`dx_conditions.go`, `hot_bands.go`) backed by the Postgres baseline. Don't add per-spot/path link scoring to it (the former `cmd/horstprop` service was removed).
 - Don't assume Gin/Echo/React/Vite conventions
 

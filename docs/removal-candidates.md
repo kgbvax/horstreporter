@@ -293,7 +293,9 @@ Not called by the web UI: `/api/stats`, `/api/prop_intel`,
   (memory *Replay raw-spots gap*). Only its `dxcluster_*` keys go with C1.
 - **K4. RBN and WSPR ingests:** visible as the "RBN spots" / "WSPR spots"
   toggles (`index.html:237-242`) and in the Propagation matrix.
-- **K5. Opmode / operator agent:** a real optional feature. Update 2026-12-10:
+- **K5. Opmode / operator agent:** removed 2026-12-22 as obsolete, with
+  `static/opmode.js`, the antenna overlay on the azimuthal map and
+  `internal/dotenv`. Earlier update, 2026-12-10:
   the unused browser functions `rigTune`, `operate` and `getOpModeStation` were
   removed from `static/opmode.js`, with the `lastTuned` and `rigCapabilities`
   state that only they used. The agent endpoints `/v1/rig/tune` and

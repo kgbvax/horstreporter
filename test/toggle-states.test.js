@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 // One "on" look for toggles (style.css "Unified control system"): selected =
 // --selected-bg fill + --selected-text. --accent-fill is kept for the Go
-// button (.btn-primary) and the operator beam buttons. Text must hold WCAG AA
+// button (.btn-primary). Text must hold WCAG AA
 // (>= 4.5:1) on every surface and fill it is used on, in both themes.
 
 const css = readFileSync('static/style.css', 'utf8'); // vitest runs from the repo root
@@ -110,9 +110,8 @@ describe('one "on" look for toggles', () => {
         expect(css).not.toMatch(/\.timeline-speed \.btn\.active/);
     });
 
-    it('--accent-fill is used by Go and the beam buttons', () => {
+    it('--accent-fill is used by Go', () => {
         expect(block(css, '.btn-primary {')).toContain('--bs-btn-bg: var(--accent-fill)');
-        expect(block(css, '.opmode-beam-btn {')).toContain('--bs-btn-active-bg: var(--accent-fill)');
         // No selected state paints white-on-accent (3.3:1) any more.
         expect(css).not.toMatch(/background:\s*var\(--accent\);\s*\n\s*border-color:[^;]+;\s*\n\s*color:\s*var\(--accent-contrast\)/);
     });

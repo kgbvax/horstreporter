@@ -677,7 +677,7 @@ function rankCandidate(a, b) {
  *
  * ctx: {
  *   ctxKey        'qth|surroundings' — a change resyncs quietly
- *   answeredBands bands the operator is on (map focus, rig band)
+ *   answeredBands bands the operator is on (map focus)
  *   enabledBands  Set of enabled bands, or null for no filter
  *   holding       /api/hot_bands holding[] for the tracked bands
  *   almanac       /api/almanac payload, or null (never gates)
@@ -958,7 +958,7 @@ export function reduce(state, recs, now, ctx = {}) {
 // resize and sidebar scroll. With the sidebar hidden the layer falls back to
 // the map's bottom-left corner; at ≤ 640 px it is a full-width bottom sheet.
 
-export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getRigBand, getEnabledBands, onBandSwitch }) {
+export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEnabledBands, onBandSwitch }) {
     const avatar = document.querySelector('.sidebar-hk .hk-avatar');
     const layer = document.getElementById('hk-layer');
     if (!avatar || !layer) return null;
@@ -1322,7 +1322,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getRig
             lastGoodTs = Date.now();
             step(recs, Date.now(), {
                 ctxKey: `${qth}|${surroundings ? 1 : 0}`,
-                answeredBands: [getCurrentBand?.() || '', getRigBand?.() || ''],
+                answeredBands: [getCurrentBand?.() || ''],
                 enabledBands: typeof getEnabledBands === 'function' ? getEnabledBands() : null,
                 holding: Array.isArray(data?.holding) ? data.holding : [],
                 almanac: almanac.qth === qth ? almanac.data : null,
