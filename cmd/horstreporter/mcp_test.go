@@ -384,8 +384,8 @@ func TestMCPModeVerdictsAreTransparent(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("path_conditions: %s", mcpErrText(res))
 		}
-		if rule, _ := out["mode_rule"].(string); !strings.Contains(rule, "SSB 0 dB / CW -18 dB / digital -24 dB") {
-			t.Errorf("mode_rule lacks the pskr floors: %q", rule)
+		if _, ok := out["mode_rule"]; ok {
+			t.Errorf("mode_rule is back in the answer; the rules belong in the glossary")
 		}
 		for _, p := range out["paths"].([]any) {
 			row := p.(map[string]any)
