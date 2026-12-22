@@ -4,7 +4,7 @@ It is an alternative frontend for <a href="https://www.pskreporter.info" target=
 
 ## Getting started
 1. Enter your **locator** (e.g. JO32, FN31AB) or your callsign into the top input box. You can also click the map marker icon to auto-detect your location.
-2. Click **Go** (the play button). HorstReporter connects to the live stream and fetches recent FT8/FT4 reports sent or received by you or by stations in your square.
+2. Click **Go** (the play button). HorstReporter connects to the live stream and fetches recent FT8/FT4 reports sent or received by you or by stations in your square. It also shows RBN (CW/RTTY) and WSPR spots, which you can switch off under **Layers**.
 3. The map fills with spots and keeps updating while the stream is running.
 
 ## Features and controls
@@ -16,7 +16,7 @@ It is an alternative frontend for <a href="https://www.pskreporter.info" target=
     * *Active area:* Colors each region by the band with the most activity there. Diagonal stripes show a second band that is almost as active. Single spots appear as dots.
 
 * **Settings:** Two buttons below the band list each open a small panel. **Layers** switches map overlays and spot sources (RBN, WSPR, DXCC labels, country colors), and **Display** sets spot age, SNR thresholds, area smoothing, auto-zoom and more.
-* If you don't see enough data for your square, try enabling **Adj. squares** (adjacent squares), which also pulls data from the 8 grid squares around you.
+* If you don't see enough data for your square, try enabling **Adj. squares** (adjacent squares) under **Display**, which also pulls data from the 8 grid squares around you.
 
 ## Conditions
 The **Conditions** button at the top right of the map opens a panel for your locator, with two views:
@@ -24,7 +24,11 @@ The **Conditions** button at the top right of the map opens a panel for your loc
 * **Now:** a summary at the top gives a rough idea of whether it is worth turning the radio on. Below it, every band has a short activity label and its report count compared with what is normal for this time of day. Next to that are a small distance / SNR plot and a grid of world regions, which shows where the band is open from your area.
 * **Typical:** the usual openings by time of day.
 
-The **hot-band pills** on the map name the bands that look worth trying right now. Click one to focus that band.
+A time range selector sets the period for the activity labels and the plots (15 min, 30 min or 1 h), and the **?** button explains the labels.
+
+Click a region cell to show only that band and region on the map. Click the cell again, or the **Clear filter** button on the map, to show everything.
+
+While the panel is closed, **hot-band pills** on the map name the bands that look worth trying right now. Click one to focus that band.
 
 ## Map interaction
 * Hover over colored map features to see detailed statistics (Min/Max/Avg SNR) and top reports for that area.
@@ -41,7 +45,7 @@ If you are interested in this approach, have a look at <a href="https://hf.dxvie
 As with everything ham radio, this should be considered experimental and may implode any moment.  95% of this was created with Google Gemini. Contact me for feedback or requests.  
 More information may be available in my blog: <a href="https://dl9et.darc.de/tags/horstreporter/" target="_blank">https://dl9et.darc.de/tags/horstreporter/</a>
 
-The green plushy dragon at the bottom of the sidebar is called "Horst-Kevin". He tells you when a band opens. Tick "let me nag your desktop" in his panel and he also sends a desktop notification while the horstreporter tab is in the background.
+The green plushy dragon at the bottom of the sidebar is called "Horst-Kevin". He tells you when a band opens. Click him to open his panel, where you can set his tone and language (English or German). Tick "Desktop notifications" there and he also sends a desktop notification while the horstreporter tab is in the background.
 
 ## Implementation note
 Horstreporter subscribes to the pskreporter feed *once* and does the filtering for each client itself, so that it doesn't overload the pskreporter servers. Horstreporter also maintains a short history so that new clients don't have to wait for data to arrive from the event stream. Most visualization and interaction logic is done in the browser, while derived DX condition scoring is computed server-side and exposed via `/api/dx_conditions`.
