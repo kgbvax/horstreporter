@@ -181,7 +181,14 @@ func (c *Client) get(params url.Values) (xmlResponse, error) {
 	var data xmlResponse
 	resp, err := c.httpClient.Get(c.baseURL + "?" + params.Encode())
 	if err != nil {
-		return data, err
+		// *url.Error prints the whole request URL, and its query carries the
+		// password (login) or the session key (lookup). Callers log this error,
+		// so keep only the cause.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return data, fmt.Errorf("qrz: request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

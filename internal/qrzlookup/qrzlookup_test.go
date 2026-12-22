@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -119,5 +120,30 @@ func TestLookupInfoWithoutSubscriptionIsAnAuthError(t *testing.T) {
 func TestNewClientNeedsCredentials(t *testing.T) {
 	if NewClient("", "x") != nil || NewClient("u", " ") != nil {
 		t.Fatal("client without credentials")
+	}
+}
+
+func TestNetworkErrorsDoNotLeakSecrets(t *testing.T) {
+	var logins atomic.Int32
+	srv := fakeQRZ(t, map[string]string{"DL7VEE": "JO62QM"}, &logins)
+	c := NewClient("user", "secret").WithBaseURL(srv.URL)
+	if _, err := c.LookupInfo("DL7VEE"); err != nil {
+		t.Fatal(err)
+	}
+	c.sessionKey = "topkey"
+	srv.Close()
+
+	_, lookupErr := c.LookupInfo("DL7VEE") // session still valid: fails on the lookup
+	c.sessionKey = ""
+	_, loginErr := c.LookupInfo("DL7VEE") // no session: fails on the login
+	for name, err := range map[string]error{"lookup": lookupErr, "login": loginErr} {
+		if err == nil {
+			t.Fatalf("%s: want an error from a closed server", name)
+		}
+		for _, secret := range []string{"secret", "topkey", "password=", "?"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("%s error leaks %q: %v", name, secret, err)
+			}
+		}
 	}
 }
