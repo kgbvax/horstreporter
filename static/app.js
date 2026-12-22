@@ -807,6 +807,15 @@ function getActiveQthCenter() {
     return [lat, lng];
 }
 
+// Set the locator / callsign from code. The Svelte store updates #qth only on
+// its next flush, but a submit right after this reads the field at once, so
+// write the field too. With the store alone the stream restarted on the old QTH.
+function setQthValue(qth) {
+    window.__horstSetQTH?.(qth);
+    const input = document.getElementById('qth');
+    if (input) input.value = qth;
+}
+
 function syncProjectionCenterToActiveQth() {
     const targetCenter = getActiveQthCenter();
     if (!targetCenter) return;
@@ -854,8 +863,7 @@ function maybeAutoStartSavedQth() {
 
     // Ensure the input is populated from storage even if another init step missed it.
     if (!qthInput.value?.trim()) {
-        window.__horstSetQTH?.(savedQth);
-        qthInput.value = savedQth;
+        setQthValue(savedQth);
     }
 
     const qthValue = qthInput.value?.trim()?.toUpperCase();
@@ -1036,7 +1044,7 @@ export function attachMapEvents() {
 		const qthInput = document.getElementById('qth');
 		if (!qthInput) return;
 
-		window.__horstSetQTH?.(locator);
+		setQthValue(locator);
 		const btnSubmit = document.getElementById('btn-submit');
 		if (btnSubmit) setSubmitMode(btnSubmit, 'go'); // Force a clean restart
 		document.getElementById('fetch-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
@@ -1595,8 +1603,7 @@ document.getElementById('btn-geo')?.addEventListener('click', () => {
         (position) => {
             // Pre-fill with a 4-character locator (square)
             const loc = latLngToLocator(position.coords.latitude, position.coords.longitude, 4);
-            const qthEl = document.getElementById('qth');
-            if (qthEl) window.__horstSetQTH?.(loc);
+            setQthValue(loc);
             localStorage.setItem('qth', loc);
             btn.innerHTML = originalText;
             btn.disabled = false;
@@ -1668,9 +1675,7 @@ function startLiveStream(preserveData = false) {
     if (locatorRe.test(qth)) {
         if (qth.length > 4) {
             qth = qth.slice(0, 4);
-            const qthInput = document.getElementById('qth');
-            if (qthInput) qthInput.value = qth;
-            window.__horstSetQTH?.(qth);
+            setQthValue(qth);
         }
     } else if (!callsignRe.test(qth) || !/[0-9]/.test(qth) || !/[A-Z]/.test(qth)) {
         showStreamError(`"${rawQth}" is not a valid locator (e.g. JO32) or callsign.`);
