@@ -69,9 +69,7 @@ export function initHotBandIndicator({ getQth, getSurroundings, getCurrentBand, 
         if (rec.priority === 'high') btn.classList.add('is-priority-high');
 
         const color = bandColors[rec.band] || bandColors.all;
-        btn.style.setProperty('--hot-band-bg', hexToRgba(color, 0.18));
-        btn.style.setProperty('--hot-band-bg-strong', hexToRgba(color, 0.28));
-        btn.style.setProperty('--hot-band-border', hexToRgba(color, 0.85));
+        btn.style.setProperty('--hot-band-color', hexToRgba(color, 1));
 
         btn.title = tooltipFor(rec);
         btn.dataset.band = rec.band;

@@ -21,7 +21,7 @@ export const MAP_TOKEN_FALLBACKS = Object.freeze({
         border: 'rgba(88, 99, 109, 0.5)',
         graticule: '#2b333b',
         label: '#2b333b',
-        surface: '#ffffff',
+        surface: '#cfd6e2',
         labelBg: 'rgba(255, 255, 255, 0.84)',
         labelText: '#263745',
         labelBorder: 'rgba(70, 86, 98, 0.30)'
@@ -32,7 +32,7 @@ export const MAP_TOKEN_FALLBACKS = Object.freeze({
         border: 'rgba(140, 150, 160, 0.4)',
         graticule: '#d8dde2',
         label: '#e1e5e9',
-        surface: '#212529',
+        surface: '#182131',
         labelBg: 'rgba(18, 28, 38, 0.84)',
         labelText: '#f3f6fb',
         labelBorder: 'rgba(216, 226, 236, 0.28)'
