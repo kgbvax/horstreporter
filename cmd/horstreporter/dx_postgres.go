@@ -2,16 +2,20 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"horstreporter/internal/maidenhead"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,6 +24,21 @@ const defaultDxPostgresDSN = "postgres://dxuser@localhost:5432/dxdata?sslmode=di
 const (
 	dxBaselineFlushInterval   = 2000 * time.Millisecond
 	dxBaselineFlushMaxPending = 2048
+
+	// A flush commits in chunks, each with its own deadline, so a backlog left
+	// by an outage drains over several transactions. As one transaction with
+	// one deadline it could outgrow the deadline and never commit again.
+	dxBaselineFlushChunkKeys = 2000
+	dxFlushChunkTimeout      = 4 * time.Second
+	// The budgets bound one flush pass, so baseline and raw spots take turns
+	// while a backlog drains. What is left waits for the next tick.
+	dxBaselineFlushBudget = 20 * time.Second
+	dxRawFlushBudget      = 10 * time.Second
+	dxShutdownFlushBudget = 5 * time.Second
+	// dxFlushMaxPrealloc caps the size hint of the fresh pending buffers: they
+	// are allocated under the store lock, also right after a failed flush of a
+	// large backlog.
+	dxFlushMaxPrealloc = 4096
 )
 
 type dxPostgresStore struct {
@@ -231,11 +250,11 @@ func (s *dxPostgresStore) startBatchFlusher() {
 		for {
 			select {
 			case <-ticker.C:
-				s.flushPendingWithTimeout(4 * time.Second)
+				s.flushAll(dxBaselineFlushBudget, dxRawFlushBudget)
 			case <-s.flushCh:
-				s.flushPendingWithTimeout(4 * time.Second)
+				s.flushAll(dxBaselineFlushBudget, dxRawFlushBudget)
 			case <-s.stopCh:
-				s.flushPendingWithTimeout(5 * time.Second)
+				s.flushAll(dxShutdownFlushBudget, dxShutdownFlushBudget)
 				return
 			}
 		}
@@ -249,19 +268,42 @@ func (s *dxPostgresStore) signalFlush() {
 	}
 }
 
-func (s *dxPostgresStore) flushPendingWithTimeout(timeout time.Duration) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if err := s.flushPending(ctx); err != nil {
+// signalFlushIfHealthy asks for an early flush of a full buffer. While flushes
+// fail the buffer stays full, so every spot would trigger another attempt that
+// swaps and merges the whole backlog under the lock ingest needs. The ticker
+// alone retries then.
+func (s *dxPostgresStore) signalFlushIfHealthy() {
+	if s.baselineFlushFailStreak.Load() == 0 && s.rawFlushFailStreak.Load() == 0 {
+		s.signalFlush()
+	}
+}
+
+// flushAll flushes the baselines, then the raw spots. Each has its own budget:
+// a slow baseline flush must not use up the raw spots' time.
+func (s *dxPostgresStore) flushAll(baselineBudget, rawBudget time.Duration) {
+	if err := s.flushPending(baselineBudget); err != nil {
 		s.reportFlushFailure("baseline", err, &s.baselineFlushFailStreak, &s.baselineFlushLastOKUnix)
 	} else {
 		recordFlushSuccess(&s.baselineFlushFailStreak, &s.baselineFlushLastOKUnix)
 	}
-	if err := s.flushRawSpots(ctx); err != nil {
+	if err := s.flushRawSpots(rawBudget); err != nil {
 		s.reportFlushFailure("raw spot", err, &s.rawFlushFailStreak, &s.rawFlushLastOKUnix)
 	} else {
 		recordFlushSuccess(&s.rawFlushFailStreak, &s.rawFlushLastOKUnix)
 	}
+}
+
+// flushChunkContext is the context of one flush chunk: the chunk timeout, cut
+// short by the shutdown budget when that is smaller.
+func flushChunkContext(budget time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), min(dxFlushChunkTimeout, budget))
+}
+
+// isBadDataError reports a Postgres data exception (SQLSTATE class 22, such as
+// invalid UTF-8): the same rows fail on every retry.
+func isBadDataError(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
 }
 
 func recordFlushSuccess(streak, lastOK *atomic.Int64) {
@@ -293,87 +335,194 @@ func (s *dxPostgresStore) FlushHealth() (rawLastOK, rawStreak, baselineLastOK, b
 		s.baselineFlushLastOKUnix.Load(), s.baselineFlushFailStreak.Load()
 }
 
-func (s *dxPostgresStore) flushPending(ctx context.Context) error {
+// baselineBatch is a set of baseline deltas: a whole flush or one chunk of it.
+type baselineBatch struct {
+	global  map[baselineGlobalKey]baselineDelta
+	region  map[dxPulseRegionBaselineDailyKey]regionDelta
+	cluster map[clusterBaselineKey]baselineDelta
+}
+
+func newBaselineBatch(size int) baselineBatch {
+	return baselineBatch{
+		global:  make(map[baselineGlobalKey]baselineDelta, size),
+		region:  make(map[dxPulseRegionBaselineDailyKey]regionDelta, size),
+		cluster: make(map[clusterBaselineKey]baselineDelta, size),
+	}
+}
+
+func (b baselineBatch) size() int { return len(b.global) + len(b.region) + len(b.cluster) }
+
+// eachChunk calls fn with successive chunks of at most limit keys and stops at
+// the first error. fn may delete the chunk's keys from b.
+func (b baselineBatch) eachChunk(limit int, fn func(baselineBatch) error) error {
+	chunk := newBaselineBatch(0)
+	emit := func(threshold int) error {
+		if chunk.size() < threshold {
+			return nil
+		}
+		full := chunk
+		chunk = newBaselineBatch(0)
+		return fn(full)
+	}
+	for k, d := range b.global {
+		chunk.global[k] = d
+		if err := emit(limit); err != nil {
+			return err
+		}
+	}
+	for k, d := range b.region {
+		chunk.region[k] = d
+		if err := emit(limit); err != nil {
+			return err
+		}
+	}
+	for k, d := range b.cluster {
+		chunk.cluster[k] = d
+		if err := emit(limit); err != nil {
+			return err
+		}
+	}
+	return emit(1)
+}
+
+// errFlushBudgetSpent stops a flush pass between two chunks. It is not a
+// failure: the chunks before it are committed.
+var errFlushBudgetSpent = errors.New("flush budget spent")
+
+// flushPending writes the pending baseline deltas in chunks of one transaction
+// each. Deltas that were not committed go back to the pending maps.
+func (s *dxPostgresStore) flushPending(budget time.Duration) error {
+	return s.flushPendingVia(budget, dxBaselineFlushChunkKeys, func(chunk baselineBatch) error {
+		ctx, cancel := flushChunkContext(budget)
+		defer cancel()
+		return s.writeBaselineChunk(ctx, chunk)
+	})
+}
+
+// flushPendingVia is flushPending with the chunk writer injected (tests).
+func (s *dxPostgresStore) flushPendingVia(budget time.Duration, chunkKeys int, write func(baselineBatch) error) error {
 	s.mu.Lock()
-	if len(s.pendingGlobal) == 0 && len(s.pendingCluster) == 0 && len(s.pendingRegion) == 0 {
+	batch := baselineBatch{global: s.pendingGlobal, region: s.pendingRegion, cluster: s.pendingCluster}
+	total := batch.size()
+	if total == 0 {
 		s.mu.Unlock()
 		return nil
 	}
-
-	global := s.pendingGlobal
-	region := s.pendingRegion
-	cluster := s.pendingCluster
-	globalCount := len(global)
-	regionCount := len(region)
-	clusterCount := len(cluster)
-	s.pendingGlobal = make(map[baselineGlobalKey]baselineDelta, len(global)/2+16)
-	s.pendingRegion = make(map[dxPulseRegionBaselineDailyKey]regionDelta, len(region)/2+16)
-	s.pendingCluster = make(map[clusterBaselineKey]baselineDelta, len(cluster)/2+16)
+	s.pendingGlobal = make(map[baselineGlobalKey]baselineDelta, min(len(batch.global)/2, dxFlushMaxPrealloc)+16)
+	s.pendingRegion = make(map[dxPulseRegionBaselineDailyKey]regionDelta, min(len(batch.region)/2, dxFlushMaxPrealloc)+16)
+	s.pendingCluster = make(map[clusterBaselineKey]baselineDelta, min(len(batch.cluster)/2, dxFlushMaxPrealloc)+16)
 	s.pendingCount = 0
-	s.inflightRegion = region
+	s.inflightRegion = batch.region
 	s.mu.Unlock()
-	// Cleared after commit or after mergePendingBack re-queued the batch, so
-	// the batch is always visible to pendingRegionMinDay.
+	// Cleared after the last commit or after mergePendingBack re-queued the
+	// rest, so uncommitted deltas are always visible to pendingRegionMinDay.
 	defer s.setInflightRegion(nil)
 
 	started := time.Now()
+	err := batch.eachChunk(chunkKeys, func(chunk baselineBatch) error {
+		if time.Since(started) >= budget {
+			return errFlushBudgetSpent
+		}
+		return writeIsolatingBadData(chunk, write, func(done baselineBatch) { s.dropCommitted(batch, done) })
+	})
+	left := batch.size()
+	if left > 0 {
+		s.mergePendingBack(batch.global, batch.region, batch.cluster)
+	}
+	if err != nil && !errors.Is(err, errFlushBudgetSpent) {
+		return err
+	}
+	logDebug("DX postgres baseline batch flushed: %d of %d keys in %s", total-left, total, time.Since(started).Round(time.Millisecond))
+	return nil
+}
+
+// dropCommitted removes a committed chunk from the running flush. The lock
+// guards batch.region, which pendingRegionMinDay reads as inflightRegion.
+func (s *dxPostgresStore) dropCommitted(batch, chunk baselineBatch) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range chunk.global {
+		delete(batch.global, k)
+	}
+	for k := range chunk.region {
+		delete(batch.region, k)
+	}
+	for k := range chunk.cluster {
+		delete(batch.cluster, k)
+	}
+}
+
+// writeIsolatingBadData writes chunk and calls committed for what is stored.
+// When Postgres rejects the data, it halves the chunk until the bad key is
+// alone and drops that key, so one malformed value cannot block all later
+// flushes.
+func writeIsolatingBadData(chunk baselineBatch, write func(baselineBatch) error, committed func(baselineBatch)) error {
+	err := write(chunk)
+	if err == nil {
+		committed(chunk)
+		return nil
+	}
+	if !isBadDataError(err) {
+		return err
+	}
+	n := chunk.size()
+	if n <= 1 {
+		logError("DX postgres baseline flush: dropped a key that Postgres rejects (%+q): %v", fmt.Sprint(chunk), err)
+		committed(chunk)
+		return nil
+	}
+	return chunk.eachChunk((n+1)/2, func(half baselineBatch) error {
+		return writeIsolatingBadData(half, write, committed)
+	})
+}
+
+// writeBaselineChunk commits one chunk: the baseline upserts and the per-slot
+// ingest totals in one transaction, so a failed chunk writes no totals either.
+func (s *dxPostgresStore) writeBaselineChunk(ctx context.Context, chunk baselineBatch) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		s.mergePendingBack(global, region, cluster)
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// One transaction: baseline upserts plus the per-slot ingest totals, so a
-	// failed flush writes no totals either.
 	batch := &pgx.Batch{}
-	queued := baselineFlushStmts(global, region, cluster, s.snrColumns.Load(), func(sql string, args ...any) { batch.Queue(sql, args...) })
-
-	if queued > 0 {
-		br := tx.SendBatch(ctx, batch)
-		for i := 0; i < queued; i++ {
-			if _, err := br.Exec(); err != nil {
-				_ = br.Close()
-				s.mergePendingBack(global, region, cluster)
-				return err
-			}
-		}
-		if err := br.Close(); err != nil {
-			s.mergePendingBack(global, region, cluster)
+	queued := baselineFlushStmts(chunk.global, chunk.region, chunk.cluster, s.snrColumns.Load(), func(sql string, args ...any) { batch.Queue(sql, args...) })
+	br := tx.SendBatch(ctx, batch)
+	for i := 0; i < queued; i++ {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
 			return err
 		}
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		s.mergePendingBack(global, region, cluster)
+	if err := br.Close(); err != nil {
 		return err
 	}
-	logDebug("DX postgres baseline batch flushed: global=%d region=%d cluster=%d total=%d in %s", globalCount, regionCount, clusterCount, globalCount+regionCount+clusterCount, time.Since(started).Round(time.Millisecond))
-	return nil
+	return tx.Commit(ctx)
 }
 
+// mergePendingBack re-queues uncommitted deltas. It takes ownership of the maps.
 func (s *dxPostgresStore) mergePendingBack(global map[baselineGlobalKey]baselineDelta, region map[dxPulseRegionBaselineDailyKey]regionDelta, cluster map[clusterBaselineKey]baselineDelta) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for k, d := range global {
-		e := s.pendingGlobal[k]
-		e.Count += d.Count
-		s.pendingGlobal[k] = e
-		s.pendingCount++
+	s.pendingCount += len(global) + len(region) + len(cluster)
+	addBaseline := func(a, b baselineDelta) baselineDelta { a.Count += b.Count; return a }
+	s.pendingGlobal = mergeDeltas(s.pendingGlobal, global, addBaseline)
+	s.pendingCluster = mergeDeltas(s.pendingCluster, cluster, addBaseline)
+	s.pendingRegion = mergeDeltas(s.pendingRegion, region, func(a, b regionDelta) regionDelta { a.add(b); return a })
+}
+
+// mergeDeltas adds the smaller map into the larger one and returns that. After
+// a failed flush the backlog is the large one, and ingest waits for the lock,
+// so the cost must follow the few new keys and not the backlog.
+func mergeDeltas[K comparable, V any](a, b map[K]V, add func(a, b V) V) map[K]V {
+	if len(a) < len(b) {
+		a, b = b, a
 	}
-	for k, d := range cluster {
-		e := s.pendingCluster[k]
-		e.Count += d.Count
-		s.pendingCluster[k] = e
-		s.pendingCount++
+	for k, v := range b {
+		a[k] = add(a[k], v)
 	}
-	for k, v := range region {
-		e := s.pendingRegion[k]
-		e.add(v)
-		s.pendingRegion[k] = e
-		s.pendingCount++
-	}
+	return a
 }
 
 const (
@@ -1086,16 +1235,31 @@ func dxPulseRegionBaselineKeysForSpot(ts int64, band string, senderLoc string, r
 
 // newRawSpotRow precomputes the derived dx_raw_spots columns of a spot.
 func newRawSpotRow(m MQTTMessage, band string) rawSpotRow {
+	m.RP = pgInt32(m.RP)
 	return rawSpotRow{
 		m:       m,
-		band:    band,
+		band:    pgText(band),
 		source4: normalizeSource4(m.SL),
-		sc:      strings.ToUpper(strings.TrimSpace(m.SC)),
-		rc:      strings.ToUpper(strings.TrimSpace(m.RC)),
-		sl:      strings.ToUpper(strings.TrimSpace(m.SL)),
-		rl:      strings.ToUpper(strings.TrimSpace(m.RL)),
-		md:      strings.ToUpper(strings.TrimSpace(m.MD)),
+		sc:      pgText(strings.ToUpper(strings.TrimSpace(m.SC))),
+		rc:      pgText(strings.ToUpper(strings.TrimSpace(m.RC))),
+		sl:      pgText(strings.ToUpper(strings.TrimSpace(m.SL))),
+		rl:      pgText(strings.ToUpper(strings.TrimSpace(m.RL))),
+		md:      pgText(strings.ToUpper(strings.TrimSpace(m.MD))),
 	}
+}
+
+// pgText drops what a Postgres text column rejects: NUL and invalid UTF-8.
+func pgText(s string) string {
+	if utf8.ValidString(s) && strings.IndexByte(s, 0) < 0 {
+		return s
+	}
+	return strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
+}
+
+// pgInt32 clamps v to the range of a Postgres INTEGER column. pgx refuses to
+// encode a larger value, which would fail the whole batch.
+func pgInt32(v int) int {
+	return max(math.MinInt32, min(math.MaxInt32, v))
 }
 
 // observeRawOnly queues a spot for dx_raw_spots without touching any baseline
@@ -1105,12 +1269,12 @@ func (s *dxPostgresStore) observeRawOnly(m MQTTMessage, band string) {
 	row.rawOnly = true
 	s.mu.Lock()
 	s.pendingRawSpots = append(s.pendingRawSpots, row)
-	s.trimPendingRawSpotsLocked()
+	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
 	s.pendingCount++
 	shouldFlush := s.pendingCount >= dxBaselineFlushMaxPending
 	s.mu.Unlock()
 	if shouldFlush {
-		s.signalFlush()
+		s.signalFlushIfHealthy()
 	}
 }
 
@@ -1175,12 +1339,12 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 	}
 
 	s.pendingRawSpots = append(s.pendingRawSpots, row)
-	s.trimPendingRawSpotsLocked()
+	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
 	shouldFlush := s.pendingCount >= dxBaselineFlushMaxPending
 	s.mu.Unlock()
 
 	if shouldFlush {
-		s.signalFlush()
+		s.signalFlushIfHealthy()
 	}
 	return nil
 }
@@ -1199,14 +1363,39 @@ const rawSpotInsertChunkSize = 1000
 // and baselines are unaffected (this only bounds raw-history persistence).
 const rawSpotMaxPendingRows = 200000
 
-func (s *dxPostgresStore) flushRawSpots(ctx context.Context) error {
+// rawSpotTrimSlack is how far appends may exceed the cap before a trim. A trim
+// makes the next append copy the whole buffer (tens of MB), so at the cap it
+// must not run for every spot.
+const rawSpotTrimSlack = 10000
+
+// flushRawSpots inserts the queued raw spots in chunks. Rows that were not
+// stored go back to the queue.
+func (s *dxPostgresStore) flushRawSpots(budget time.Duration) error {
+	minSpotTime, err := s.flushRawSpotsVia(budget, rawSpotInsertChunkSize, func(chunk []rawSpotRow) error {
+		ctx, cancel := flushChunkContext(budget)
+		defer cancel()
+		q, args := buildRawSpotInsertSQL(chunk)
+		_, err := s.pool.Exec(ctx, q, args...)
+		return err
+	})
+	if minSpotTime > 0 {
+		ctx, cancel := flushChunkContext(budget)
+		defer cancel()
+		s.touchBaselineFirstObserved(ctx, minSpotTime)
+	}
+	return err
+}
+
+// flushRawSpotsVia is flushRawSpots with the chunk writer injected (tests). It
+// returns the oldest baseline-relevant spot time it stored (0: none).
+func (s *dxPostgresStore) flushRawSpotsVia(budget time.Duration, chunkRows int, write func([]rawSpotRow) error) (int64, error) {
 	s.mu.Lock()
 	if len(s.pendingRawSpots) == 0 {
 		s.mu.Unlock()
-		return nil
+		return 0, nil
 	}
 	rows := s.pendingRawSpots
-	s.pendingRawSpots = make([]rawSpotRow, 0, len(rows)/2+16)
+	s.pendingRawSpots = make([]rawSpotRow, 0, min(len(rows)/2, dxFlushMaxPrealloc)+16)
 	s.mu.Unlock()
 
 	var minSpotTime int64
@@ -1214,32 +1403,54 @@ func (s *dxPostgresStore) flushRawSpots(ctx context.Context) error {
 	// spot from a reporter with a wrong clock (say 2016) would otherwise
 	// stretch baseline_history_minutes to years and deflate every baseline
 	// rate for good (the value only ever goes down, via LEAST).
-	flushNow := time.Now().Unix()
-	for start := 0; start < len(rows); start += rawSpotInsertChunkSize {
-		end := start + rawSpotInsertChunkSize
-		if end > len(rows) {
-			end = len(rows)
-		}
-		chunk := rows[start:end]
-		for _, row := range chunk {
+	started := time.Now()
+	flushNow := started.Unix()
+	for start := 0; start < len(rows); {
+		chunk := rows[start:min(start+chunkRows, len(rows))]
+		stored, err := insertIsolatingBadData(chunk, write)
+		for _, row := range chunk[:stored] {
 			if !row.rawOnly && row.m.T > 0 && almanacRegionTimestampAccepted(row.m.T, flushNow) &&
 				(minSpotTime == 0 || row.m.T < minSpotTime) {
 				minSpotTime = row.m.T
 			}
 		}
-		q, args := buildRawSpotInsertSQL(chunk)
-		if _, err := s.pool.Exec(ctx, q, args...); err != nil {
-			// Re-queue the failed chunk and all remaining unflushed rows so a
-			// transient PG error doesn't permanently drop spots from the raw
-			// history. Earlier chunks in this loop already committed; the rows
-			// from `start` onward are prepended back into pendingRawSpots,
-			// mirroring mergePendingBack's requeue pattern for baseline deltas.
+		start += stored
+		if err != nil {
+			// Earlier rows are committed. Re-queue the others so a transient
+			// Postgres error does not drop spots from the raw history.
 			s.mergeRawSpotsBack(rows[start:])
-			return err
+			return minSpotTime, err
+		}
+		if start < len(rows) && time.Since(started) >= budget {
+			s.mergeRawSpotsBack(rows[start:])
+			break
 		}
 	}
-	s.touchBaselineFirstObserved(ctx, minSpotTime)
-	return nil
+	return minSpotTime, nil
+}
+
+// insertIsolatingBadData writes rows and returns how many, from the front, are
+// done with. When Postgres rejects the data, it halves the rows until the bad
+// one is alone and drops that row.
+func insertIsolatingBadData(rows []rawSpotRow, write func([]rawSpotRow) error) (int, error) {
+	err := write(rows)
+	if err == nil {
+		return len(rows), nil
+	}
+	if !isBadDataError(err) {
+		return 0, err
+	}
+	if len(rows) <= 1 {
+		logError("DX postgres raw spot flush: dropped a row that Postgres rejects (%+q): %v", fmt.Sprint(rows), err)
+		return len(rows), nil
+	}
+	half := len(rows) / 2
+	done, err := insertIsolatingBadData(rows[:half], write)
+	if err != nil {
+		return done, err
+	}
+	more, err := insertIsolatingBadData(rows[half:], write)
+	return done + more, err
 }
 
 // mergeRawSpotsBack re-enqueues raw spot rows that failed to flush back into
@@ -1251,23 +1462,24 @@ func (s *dxPostgresStore) mergeRawSpotsBack(rows []rawSpotRow) {
 	}
 	s.mu.Lock()
 	s.pendingRawSpots = mergeRawSpotRows(rows, s.pendingRawSpots)
-	s.trimPendingRawSpotsLocked()
+	s.trimPendingRawSpotsLocked(0)
 	s.mu.Unlock()
 }
 
 // mergeRawSpotRows prepends the failed rows ahead of any rows added since the
 // swap so they are retried first (oldest-first), keeping the stored order
-// roughly stable. Pure so the merge ordering can be tested without a pool.
+// roughly stable. It may reuse the spare capacity of requeued, which the
+// caller gives up. Pure so the merge ordering can be tested without a pool.
 func mergeRawSpotRows(requeued, pending []rawSpotRow) []rawSpotRow {
-	combined := make([]rawSpotRow, 0, len(requeued)+len(pending))
-	combined = append(combined, requeued...)
-	combined = append(combined, pending...)
-	return combined
+	return append(requeued, pending...)
 }
 
 // trimPendingRawSpotsLocked drops the oldest buffered rows when the retry
-// buffer exceeds rawSpotMaxPendingRows. Caller must hold s.mu.
-func (s *dxPostgresStore) trimPendingRawSpotsLocked() {
+// buffer exceeds rawSpotMaxPendingRows by more than slack. Caller must hold s.mu.
+func (s *dxPostgresStore) trimPendingRawSpotsLocked(slack int) {
+	if len(s.pendingRawSpots) <= rawSpotMaxPendingRows+slack {
+		return
+	}
 	trimmed, excess := trimRawSpotRows(s.pendingRawSpots, rawSpotMaxPendingRows)
 	if excess > 0 {
 		s.pendingRawSpots = trimmed
@@ -1355,6 +1567,7 @@ func rawSpotInsertArgs(m MQTTMessage, band, sourceType, spotter string, frequenc
 	}
 
 	source4 := normalizeSource4(m.SL)
+	text := func(s string) string { return pgText(strings.ToUpper(strings.TrimSpace(s))) }
 
 	if strings.TrimSpace(sourceType) == "" {
 		sourceType = "mqtt"
@@ -1362,18 +1575,18 @@ func rawSpotInsertArgs(m MQTTMessage, band, sourceType, spotter string, frequenc
 
 	return []any{
 		m.T,
-		band,
-		strings.ToUpper(strings.TrimSpace(m.SC)),
-		strings.ToUpper(strings.TrimSpace(m.RC)),
-		strings.ToUpper(strings.TrimSpace(m.SL)),
-		strings.ToUpper(strings.TrimSpace(m.RL)),
-		strings.ToUpper(strings.TrimSpace(m.MD)),
-		m.RP,
+		pgText(band),
+		text(m.SC),
+		text(m.RC),
+		text(m.SL),
+		text(m.RL),
+		text(m.MD),
+		pgInt32(m.RP),
 		source4,
 		strings.ToLower(strings.TrimSpace(sourceType)),
-		strings.ToUpper(strings.TrimSpace(spotter)),
+		text(spotter),
 		frequencyKHz,
-		strings.TrimSpace(comment),
+		pgText(strings.TrimSpace(comment)),
 	}
 }
 
