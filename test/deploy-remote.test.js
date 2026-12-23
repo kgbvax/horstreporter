@@ -21,6 +21,16 @@ beforeEach(() => {
     stub('install', 'cp "${@: -2:1}" "${@: -1}"');
     stub('journalctl', 'true');
     stub('curl', 'grep -q good "$HORST_BIN"');
+    // The script targets GNU sed. The macOS sed needs an explicit empty suffix after -i.
+    if (process.platform === 'darwin') {
+        stub('sed', `
+args=()
+for arg in "$@"; do
+    args+=("$arg")
+    if [ "$arg" = -i ]; then args+=(''); fi
+done
+exec /usr/bin/sed "\${args[@]}"`);
+    }
     stub('systemctl', `
 echo "$*" >> "${file('calls')}"
 if [ "$1" = show ]; then
