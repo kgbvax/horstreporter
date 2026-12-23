@@ -415,7 +415,7 @@ func almanacPrewarmAreas(svc *almanacService, areas []string) {
 		return
 	}
 	for _, a := range areas {
-		if _, err := svc.get(a, -1); err != nil {
+		if _, err := svc.get(context.Background(), a, -1); err != nil {
 			logInfo("almanac pre-warm %s failed: %v", a, err)
 		}
 	}

@@ -287,9 +287,7 @@ func handleRBNSpot(spot rbnSpot) {
 	// end even before the DX call resolves. RBN does NOT call DxBaselineEngine.Observe:
 	// its 0–40 dB CW scale would skew the FT8-calibrated snr_tier baseline (SNR-scale
 	// mismatch, see docs/horstprop.md).
-	if dxBaseline != nil {
-		freq := spot.FrequencyKHz
-		dxBaseline.PersistRawSpot(m, "rbn", spot.Skimmer, &freq, "")
+	if dxBaseline != nil && dxBaseline.PersistRawSpot(m, "rbn") {
 		rbnAccounting.persistedSpots.Add(1)
 	}
 

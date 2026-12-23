@@ -944,6 +944,7 @@ When Postgres is configured, a `postgres` block carries persistence health:
 | `fail_streak` | consecutive failed fold runs (0 = healthy) |
 | `last_ok_unix` | unix time of the last successful fold run |
 | `lost_days` | rows in `almanac_lost_days`: days pruned before they were folded (read as "unknown", never "closed"). Expected: 1 (the partly pruned first day) |
+| `overflow_region_drops` | region-baseline keys dropped since start because the unflushed backlog was full (500,000 keys; only while baseline flushes fail) |
 | `late_region_drops` | live spots since start whose region-baseline keys were dropped because the spot time was outside [now − 24 h, now + 10 min] |
 | `prune_gate_fail_streak` | consecutive daily prunes that skipped `dx_region_baseline_daily` because the fold gate (watermark / forced advance) could not be evaluated; the table is never pruned ungated. Logged at ERROR from 3, then every 24. 0 = healthy |
 

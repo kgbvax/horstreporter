@@ -34,6 +34,9 @@ const (
 	// propIntelRisingSlopeThreshold is the ratio of second-half to first-half
 	// rate above which a cell is flagged rising (e.g. 1.5 = 50% increase).
 	propIntelRisingSlopeThreshold = 1.5
+	// propIntelMinCoveredSec is the shortest covered span a cut-short window
+	// needs for the rising flag and the surge rate (propIntelWindow).
+	propIntelMinCoveredSec = 120
 	// propIntelMinSampleDays is the minimum WSPR climatology sample-days
 	// for the atypical z-score to be computed. Below this, no atypical flag.
 	propIntelMinSampleDays = 3
@@ -228,8 +231,7 @@ func (e *propIntelEngine) Evaluate(qth string, surroundings bool, minutes int, c
 
 	qthSet := maidenhead.QTHSquares(qth, surroundings)
 
-	cutoff := now - int64(minutes)*60
-	midpoint := cutoff + (now-cutoff)/2
+	cutoff, midpoint, slotScale, trendOK := propIntelWindow(now, minutes, 0)
 
 	acc, bandsSeen := scanPropIntelWindow(history, qthSet, now, cutoff, midpoint)
 
@@ -267,7 +269,9 @@ func (e *propIntelEngine) Evaluate(qth string, surroundings bool, minutes int, c
 
 		// Rising slope: second half rate > first half rate * threshold.
 		rising := false
-		if cell.firstHalfSpots > 0 {
+		if !trendOK {
+			// Too little of the window is covered to compare its halves.
+		} else if cell.firstHalfSpots > 0 {
 			ratio := float64(cell.secondHalfSpots) / float64(cell.firstHalfSpots)
 			rising = ratio >= propIntelRisingSlopeThreshold
 		} else if cell.secondHalfSpots > 0 {
@@ -278,11 +282,12 @@ func (e *propIntelEngine) Evaluate(qth string, surroundings bool, minutes int, c
 		// Atypical z-score against the WSPR climatology.
 		// The climatology Mean is the average per-day count for this (band,
 		// region, slot). Scale the live count to a per-slot extrapolation
-		// (spotCount * 30/minutes) so the z-score compares like-for-like.
+		// (spotCount * 30 min / covered span) so the z-score compares
+		// like-for-like.
 		var atypical *AtypicalInfo
-		if base, ok := wsprClim[regionBaselineKey{key.band, key.region, slot}]; ok {
+		if base, ok := wsprClim[regionBaselineKey{key.band, key.region, slot}]; ok && trendOK {
 			if base.StdDev > 0 && base.SampleDays >= propIntelMinSampleDays {
-				liveRate := float64(cell.spotCount) * (30.0 / float64(minutes))
+				liveRate := float64(cell.spotCount) * slotScale
 				z := (liveRate - base.Mean) / base.StdDev
 				if z >= atypicalThreshold {
 					conf := atypicalConfidence(base.SampleDays)
@@ -470,6 +475,65 @@ func regionFromLocatorCached(loc string) region.Region {
 	regionFromLocatorCache[loc] = r
 	regionFromLocatorCacheMu.Unlock()
 	return r
+}
+
+// regionFromRawLocatorCached is regionFromLocatorCached for a locator as it
+// arrives on the feed (mixed case, already trimmed): the raw spelling is
+// cached beside the upper-case one, so the upper-cased copy is made once per
+// distinct spelling instead of once per message.
+func regionFromRawLocatorCached(raw string) region.Region {
+	regionFromLocatorCacheMu.RLock()
+	r, ok := regionFromLocatorCache[raw]
+	regionFromLocatorCacheMu.RUnlock()
+	if ok {
+		return r
+	}
+	up := strings.ToUpper(raw)
+	r = regionFromLocatorCached(up)
+	if up != raw {
+		regionFromLocatorCacheMu.Lock()
+		if len(regionFromLocatorCache) >= regionFromLocatorCacheCap {
+			regionFromLocatorCache = make(map[string]region.Region, regionFromLocatorCacheCap/2)
+		}
+		regionFromLocatorCache[strings.Clone(raw)] = r
+		regionFromLocatorCacheMu.Unlock()
+	}
+	return r
+}
+
+// propIntelCoveredStart is the start of the part of a window beginning at
+// cutoff that hub.history can hold at wall-clock time now: the history keeps
+// liveHistoryRetentionMinutes and nothing from before
+// liveHistoryCompleteSince (a restart that could not backfill). shift is the
+// feed-lag shift the scan adds to PSKReporter spot times (0: none).
+func propIntelCoveredStart(cutoff, now, shift int64) int64 {
+	if liveHistoryRetentionMinutes > 0 {
+		if r := now - int64(liveHistoryRetentionMinutes)*60 + shift; r > cutoff {
+			cutoff = r
+		}
+	}
+	if since := liveHistoryCompleteSince.Load(); since > 0 && since+shift > cutoff && since+shift < now {
+		cutoff = since + shift
+	}
+	return cutoff
+}
+
+// propIntelWindow is the scan window of a nowcast over the last `minutes`
+// before now, cut to what hub.history covers (propIntelCoveredStart). The
+// halves of the rising flag and the 30-minute surge-rate scale follow the
+// covered span: with the requested one, a 120-minute window had an empty
+// first half (every cell rising) and a 180-minute window divided 60 minutes
+// of spots by 180. trendOK is false when a cut-short window covers less than
+// propIntelMinCoveredSec: too little for either figure.
+func propIntelWindow(now int64, minutes int, shift int64) (cutoff, midpoint int64, slotScale float64, trendOK bool) {
+	requested := now - int64(minutes)*60
+	cutoff = propIntelCoveredStart(requested, now, shift)
+	span := now - cutoff
+	midpoint = cutoff + span/2
+	if span <= 0 {
+		return cutoff, midpoint, 0, false
+	}
+	return cutoff, midpoint, 1800.0 / float64(span), cutoff == requested || span >= propIntelMinCoveredSec
 }
 
 // scanPropIntelWindow walks the history window once for the v1 nowcast and

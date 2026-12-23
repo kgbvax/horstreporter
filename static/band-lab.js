@@ -6,6 +6,8 @@ import { parseFeedLag } from './feed-lag.js';
 
 const UPDATE_THROTTLE_MS = 300;
 const DX_FETCH_INTERVAL_MS = 15000;
+// How often the open panel checks whether dx_conditions is due again.
+const DX_REFRESH_CHECK_MS = 5000;
 const ACTIVITY_BINS = 12;
 const TIME_RANGE_KEY = 'bandLabTimeRangeMinutes';
 // Capped at 1 h: the live counts, verdict and plot come from the in-memory
@@ -57,6 +59,10 @@ const runtime = {
     // retried once per fetch interval rather than on every spot update.
     dxAttemptKey: '',
     dxAttemptAt: 0,
+    // Refresh timer for dx_conditions while the panel is open. The render loop
+    // stops calling updateBandLab when the live window is empty (quiet square,
+    // dead band), and the conditions must not freeze then.
+    dxRefreshTimer: null,
     // Per-update snapshot the Now rows (cond-now.js) read: grouped live spots,
     // qth centre, shared distance cache / axis cap and the dx_conditions map.
     rowsSnap: null,
@@ -121,8 +127,10 @@ export function setBandLabVisible(visible) {
     runtime.enabled = visible;
     if (visible) {
         updateBandLab({ force: true });
+        startDxRefreshTimer();
     } else {
         // Stale numbers must not linger (e.g. the rail's dashed normal line).
+        stopDxRefreshTimer();
         cancelTrailingUpdate();
         runtime.rowsSnap = null;
         notifyRows();
@@ -207,6 +215,25 @@ export function dxNeedsRefresh(rt, requestKey, nowMs) {
     if (rt.dxAttemptKey === requestKey && (nowMs - rt.dxAttemptAt) < DX_FETCH_INTERVAL_MS) return false;
     if (!rt.dxCache || rt.dxCacheKey !== requestKey) return true;
     return (nowMs - rt.lastDxFetchAt) >= DX_FETCH_INTERVAL_MS;
+}
+
+function startDxRefreshTimer() {
+    stopDxRefreshTimer();
+    runtime.dxRefreshTimer = setInterval(() => {
+        if (document.visibilityState !== 'visible') return;
+        const qth = panelQth();
+        if (!qth) return;
+        const surroundings = document.getElementById('surroundings')?.checked === true;
+        const requestKey = `${qth}|${getBandLabLookbackMinutes()}|${surroundings ? 1 : 0}`;
+        // Force past the dirty-check: with no spots the fingerprints never move.
+        if (dxNeedsRefresh(runtime, requestKey, Date.now())) updateBandLab({ force: true });
+    }, DX_REFRESH_CHECK_MS);
+}
+
+function stopDxRefreshTimer() {
+    if (!runtime.dxRefreshTimer) return;
+    clearInterval(runtime.dxRefreshTimer);
+    runtime.dxRefreshTimer = null;
 }
 
 function scheduleTrailingUpdate(delayMs) {

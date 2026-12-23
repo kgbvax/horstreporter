@@ -96,12 +96,15 @@ func (h *Hub) broadcastMsg(m MQTTMessage) {
 	h.Lock()
 	h.history = append(h.history, m)
 	seq := h.highSeqLocked()
-	propBaseline.Observe(m)
 	clients := make([]*Client, 0, len(h.clients))
 	for c := range h.clients {
 		clients = append(clients, c)
 	}
 	h.Unlock()
+
+	// Outside the hub lock: Observe takes the engine's own mutex, which Save
+	// and the in-memory stats hold for long stretches.
+	propBaseline.Observe(m)
 
 	now := time.Now().Unix()
 	for _, client := range clients {

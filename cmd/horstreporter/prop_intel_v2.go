@@ -619,8 +619,7 @@ func (e *propIntelV2Engine) evaluateV2(qth string, surroundings bool, minutes in
 	// The scan runs on the wall clock; PSKReporter spots are moved forward
 	// by pskrLag inside it, so their window still ends at now.
 	scanNow := now + pskrLag
-	cutoff := scanNow - int64(minutes)*60
-	midpoint := cutoff + (scanNow-cutoff)/2
+	cutoff, midpoint, slotScale, trendOK := propIntelWindow(scanNow, minutes, pskrLag)
 
 	cellAccs, cellFromHere, bandsSeen, normalSpots, normalStations := scanPropIntelV2WindowMode(history, profiles, qthSet, matchArea, scanNow, cutoff, midpoint, fh != nil, pskrLag)
 
@@ -718,7 +717,9 @@ func (e *propIntelV2Engine) evaluateV2(qth string, surroundings bool, minutes in
 		}
 
 		// Rising: identical to v1.
-		if acc.firstHalfSpots > 0 {
+		if !trendOK {
+			// Too little of the window is covered to compare its halves.
+		} else if acc.firstHalfSpots > 0 {
 			sc.Rising = float64(acc.secondHalfSpots)/float64(acc.firstHalfSpots) >= propIntelRisingSlopeThreshold
 		} else if acc.secondHalfSpots > 0 {
 			sc.Rising = true
@@ -728,8 +729,8 @@ func (e *propIntelV2Engine) evaluateV2(qth string, surroundings bool, minutes in
 		// widened area, see EvaluateV2Area).
 		if base, ok := clim[climKey{ck.band, ck.source, ck.region, slot}]; ok && (area == nil || !area.Widened) {
 			sc.SampleDays = base.SampleDays
-			if base.StdDev > 0 && base.SampleDays >= propIntelMinSampleDays {
-				liveRate := float64(acc.spotCount) * (30.0 / float64(minutes))
+			if trendOK && base.StdDev > 0 && base.SampleDays >= propIntelMinSampleDays {
+				liveRate := float64(acc.spotCount) * slotScale
 				z := (liveRate - base.Mean) / base.StdDev
 				if z >= atypicalThreshold {
 					sc.Atypical = &propIntelV2Atypical{
@@ -863,6 +864,14 @@ func (resp propIntelV2Response) applyFromHere(fromHere bool) propIntelV2Response
 	return resp
 }
 
+// propIntelNormalMinutes is the span of the from-here normal for a window of
+// `minutes` ending at now (the feed head; wallNow is the wall clock). The
+// normal covers the span the live count can: hub.history holds no more than
+// its retention, whatever window was asked for.
+func propIntelNormalMinutes(now, wallNow int64, minutes int) int {
+	return max(1, int((now-propIntelCoveredStart(now-int64(minutes)*60, wallNow, 0))/60))
+}
+
 // propIntelV2Handler serves /api/prop_intel/v2.
 func propIntelV2Handler(w http.ResponseWriter, r *http.Request) {
 	propIntelAccounting.requests.Add(1)
@@ -896,7 +905,7 @@ func propIntelV2Handler(w http.ResponseWriter, r *http.Request) {
 			fromHereDayCurvesFor(grids, now, 0) // start the fetch alongside the window normals
 		}
 		fh := propIntelV2FromHere{
-			normals:    fromHereNormalsFor(grids, now, p.minutes),
+			normals:    fromHereNormalsFor(grids, now, propIntelNormalMinutes(now, wallNow, p.minutes)),
 			withSilent: q.Get("silent") == "1",
 		}
 		if wantDay {

@@ -100,6 +100,10 @@ const (
 	// almanacNegCacheTTL: a failed/timed-out read is remembered this long per
 	// key before Postgres is tried again (503 meanwhile).
 	almanacNegCacheTTL = 30 * time.Second
+	// almanacSlowReads bounds the concurrent Almanac Postgres reads (one per
+	// cache key at most). The pool keeps 4 connections outside /api/history
+	// (dxPoolMinConns) for the flushes, the fold and these reads.
+	almanacSlowReads = 2
 	// almanacCacheMaxEntries bounds the per-grid4 LRU (≈10 KB per entry).
 	almanacCacheMaxEntries = 256
 )

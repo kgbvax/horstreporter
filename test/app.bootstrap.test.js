@@ -36,7 +36,9 @@ vi.mock('../static/azimuth-runtime.js', () => ({
     clampAzimuthHorizonKm: vi.fn((km) => km),
     setAzimuthNs6tIndicatorEnabled: vi.fn(),
     setAzimuthDxccLabelDensity: vi.fn(),
-    setAzimuthDxccLabelsEnabled: vi.fn()
+    setAzimuthDxccLabelsEnabled: vi.fn(),
+    setAzimuthDragging: vi.fn(),
+    getAzimuthHiddenGridSquaresCount: vi.fn(() => 0)
 }));
 
 vi.mock('../static/ui.js', () => ({
@@ -125,6 +127,48 @@ describe('app.js bootstrap against minimal DOM', () => {
         if (typeof window !== 'undefined') {
             window.removeEventListener('unhandledrejection', rejectionHandler);
         }
+        errSpy.mockRestore();
+    });
+
+    // The wheel and pinch handlers must mark their zoom steps as gesture steps
+    // (the azimuth runtime then reuses its world layer until the gesture
+    // settles) and hand over scheduleRender for the settle frame. The zoom
+    // buttons must not: each click is one exact step.
+    it('passes gesture + onSettle to setAzimuthZoom for wheel and pinch, not for the zoom buttons', async () => {
+        document.body.innerHTML = '<div id="map"></div><canvas id="azimuth-canvas"></canvas>'
+            + '<button id="azimuth-zoom-in"></button>';
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const app = await import('../static/app.js');
+        const azimuth = await import('../static/azimuth-runtime.js');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        vi.mocked(azimuth.isAzimuthEnabled).mockReturnValue(true);
+        const setZoom = vi.mocked(azimuth.setAzimuthZoom);
+        const canvas = document.getElementById('azimuth-canvas');
+        const gestureOptions = { gesture: true, onSettle: app.scheduleRender };
+
+        setZoom.mockClear();
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, cancelable: true }));
+        expect(setZoom).toHaveBeenCalledTimes(1);
+        expect(setZoom).toHaveBeenLastCalledWith(expect.any(Number), gestureOptions);
+
+        const touchEvent = (type, touches) => {
+            const ev = new Event(type, { cancelable: true });
+            Object.defineProperty(ev, 'touches', { value: touches });
+            return ev;
+        };
+        setZoom.mockClear();
+        canvas.dispatchEvent(touchEvent('touchstart', [{ clientX: 0, clientY: 0 }, { clientX: 100, clientY: 0 }]));
+        canvas.dispatchEvent(touchEvent('touchmove', [{ clientX: 0, clientY: 0 }, { clientX: 150, clientY: 0 }]));
+        expect(setZoom).toHaveBeenCalledTimes(1);
+        expect(setZoom).toHaveBeenLastCalledWith(expect.any(Number), gestureOptions);
+
+        setZoom.mockClear();
+        document.getElementById('azimuth-zoom-in').click();
+        expect(setZoom).toHaveBeenCalledTimes(1);
+        expect(setZoom.mock.calls[0]).toHaveLength(1);
+
+        vi.mocked(azimuth.isAzimuthEnabled).mockReturnValue(false);
         errSpy.mockRestore();
     });
 });

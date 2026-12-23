@@ -44,6 +44,11 @@ export const RING_DEPTH_SECONDS = 6 * 60 * 60;
 // (20000) would evict the 6h preset's tail on an active QTH.
 export const RING_MAX_SPOTS = 50_000;
 
+// When the count passes RING_MAX_SPOTS, eviction drops this many extra
+// entries, so a saturated ring pays one byT shift and one coverage rebuild
+// per batch instead of one per pushed spot.
+export const RING_EVICT_BATCH = 2048;
+
 // Coverage gap tolerance in derived spot-time (seconds). Two consecutive
 // retained spots whose derived t differs by more than this leave a hole:
 // a chunk spanning the hole is a miss and falls through to /api/history.
@@ -163,8 +168,9 @@ function removeFromByT(entry) {
 }
 
 // evict drops the receive-order prefix: first everything received more than
-// RING_DEPTH_SECONDS before the current frame, then a batch back down to the
-// count cap (mirrors the MAX_LIVE_SPOTS oldest-arrived batch drop). Returns
+// RING_DEPTH_SECONDS before the current frame, then, once the count passes
+// the cap, a batch down to RING_EVICT_BATCH below it (mirrors the
+// MAX_LIVE_SPOTS oldest-arrived batch drop). Returns
 // how many entries were dropped. The recv prefix is dropped by advancing
 // recvHead (splice would shift the whole 50k array per frame once saturated);
 // byT is unlinked in one batch when the dropped entries happen to also be its
@@ -177,7 +183,7 @@ function evict(recvNowMs) {
     let n = 0;
     while (first + n < recv.length && recv[first + n].recvMs < cutoffMs) n++;
     const retained = recv.length - first - n;
-    if (retained > RING_MAX_SPOTS) n = retained - RING_MAX_SPOTS;
+    if (retained > RING_MAX_SPOTS) n = retained - (RING_MAX_SPOTS - RING_EVICT_BATCH);
     if (n <= 0) return 0;
     let isByTPrefix = true;
     for (let i = 0; i < n; i++) {

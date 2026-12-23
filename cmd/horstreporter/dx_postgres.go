@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -100,8 +101,11 @@ type dxPostgresStore struct {
 	// mu): the fold's finality rule treats it as pending. almanacFold is the
 	// fold driver when -almanac-fold-enable is on; nil leaves the prune ungated.
 	regionLateDrops atomic.Int64
-	inflightRegion  map[dxPulseRegionBaselineDailyKey]regionDelta
-	almanacFold     atomic.Pointer[almanacFolder]
+	// regionOverflowDrops counts region-baseline keys refused because the
+	// unflushed backlog was at dxPendingRegionMaxKeys.
+	regionOverflowDrops atomic.Int64
+	inflightRegion      map[dxPulseRegionBaselineDailyKey]regionDelta
+	almanacFold         atomic.Pointer[almanacFolder]
 	// pruneGateFailStreak counts consecutive region-baseline prunes whose
 	// fold gate (dxRegionPruneCutoff) could not be evaluated, so the
 	// dx_region_baseline_daily prune was skipped (0 = healthy).
@@ -191,6 +195,10 @@ type rawSpotRow struct {
 	source4            string
 	sc, rc, sl, rl, md string
 	rawOnly            bool // stored for history only, feeds no baseline (observeRawOnly)
+	// sourceType is the source_type column of an RBN / WSPR row ("" = mqtt).
+	// Such a row also stores its reporter (sc) as spotter_callsign and m.F as
+	// frequency_khz (observeRawSource).
+	sourceType string
 }
 
 type dxPulseRegionBaselineDailyKey struct {
@@ -205,7 +213,11 @@ func newDxPostgresStore(ctx context.Context, dsn string) (*dxPostgresStore, erro
 	if strings.TrimSpace(dsn) == "" {
 		dsn = defaultDxPostgresDSN
 	}
-	pool, err := pgxpool.New(ctx, dsn)
+	cfg, err := dxPoolConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -227,6 +239,27 @@ func newDxPostgresStore(ctx context.Context, dsn string) (*dxPostgresStore, erro
 	}
 	st.startBatchFlusher()
 	return st, nil
+}
+
+// dxPoolMinConns is the pool size the store needs when the DSN does not set
+// pool_max_conns: every /api/history slot (historyMaxConcurrent, each holding
+// a connection for up to historyQueryTimeout) plus four for the flusher and
+// the API queries. pgx's default is max(4, NumCPU), so on a box with four
+// cores or fewer the history requests alone could take every connection and
+// the flush chunks timed out waiting for one.
+const dxPoolMinConns = historyMaxConcurrent + 4
+
+// dxPoolConfig parses the DSN and raises the pool size to dxPoolMinConns
+// unless the DSN sets pool_max_conns itself.
+func dxPoolConfig(dsn string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.Contains(dsn, "pool_max_conns") && cfg.MaxConns < dxPoolMinConns {
+		cfg.MaxConns = dxPoolMinConns
+	}
+	return cfg, nil
 }
 
 func (s *dxPostgresStore) Close() {
@@ -650,6 +683,15 @@ func (s *dxPostgresStore) RegionLateDrops() int64 {
 		return 0
 	}
 	return s.regionLateDrops.Load()
+}
+
+// RegionOverflowDrops is the number of region-baseline keys dropped since
+// start because the unflushed backlog was full (dxPendingRegionMaxKeys).
+func (s *dxPostgresStore) RegionOverflowDrops() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.regionOverflowDrops.Load()
 }
 
 // setAlmanacFolder installs the fold driver, gating the daily-table prune.
@@ -1278,6 +1320,30 @@ func (s *dxPostgresStore) observeRawOnly(m MQTTMessage, band string) {
 	}
 }
 
+// observeRawSource queues a spot of another source (rbn, wspr) for
+// dx_raw_spots. It shares the batched flush, the retry and the buffer cap of
+// the MQTT rows, and never blocks the caller on Postgres.
+func (s *dxPostgresStore) observeRawSource(m MQTTMessage, band, sourceType string) {
+	if band == "" {
+		band = "unknown"
+	}
+	row := newRawSpotRow(m, band)
+	row.rawOnly = true
+	row.sourceType = strings.ToLower(strings.TrimSpace(sourceType))
+	if row.sourceType == "mqtt" {
+		row.sourceType = ""
+	}
+	s.mu.Lock()
+	s.pendingRawSpots = append(s.pendingRawSpots, row)
+	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
+	s.pendingCount++
+	shouldFlush := s.pendingCount >= dxBaselineFlushMaxPending
+	s.mu.Unlock()
+	if shouldFlush {
+		s.signalFlushIfHealthy()
+	}
+}
+
 func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTier, snrTier int) error {
 	// Precompute the derived dx_raw_spots columns BEFORE taking the store lock
 	// (these only depend on m) so flushRawSpots can emit a multi-VALUES INSERT
@@ -1308,7 +1374,11 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 	if regionAccepted {
 		for _, key := range regionKeys {
 			// Almanac SNR counters (KTD13).
-			d := s.pendingRegion[key]
+			d, queued := s.pendingRegion[key]
+			if !queued && len(s.pendingRegion)+len(s.inflightRegion) >= dxPendingRegionMaxKeys {
+				s.noteRegionOverflowDrop()
+				continue
+			}
 			d.observeSpot(m.RP)
 			s.pendingRegion[key] = d
 			s.pendingCount++
@@ -1347,6 +1417,24 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 		s.signalFlushIfHealthy()
 	}
 	return nil
+}
+
+// dxPendingRegionMaxKeys caps the region-baseline keys waiting for a flush
+// (queued plus in a running flush). The key carries the day and the slot, so
+// while flushes fail it gains a new set of keys every 30 minutes for as long
+// as the outage lasts; the global and cluster keys repeat by slot of day and
+// level off. At the cap, spots of queued keys still count and new keys are
+// dropped and counted (regionOverflowDrops): roughly 100 MB of backlog at
+// most, where an outage of days would otherwise end in an OOM kill. A var so
+// tests can lower it.
+var dxPendingRegionMaxKeys = 500000
+
+// noteRegionOverflowDrop counts one refused region key and logs the first of
+// them and then every 100000th.
+func (s *dxPostgresStore) noteRegionOverflowDrop() {
+	if n := s.regionOverflowDrops.Add(1); n == 1 || n%100000 == 0 {
+		logError("DX postgres region baseline backlog is full (%d keys); %d new keys dropped so far (baseline flush is failing)", dxPendingRegionMaxKeys, n)
+	}
 }
 
 // rawSpotInsertChunkSize bounds the number of rows per multi-VALUES INSERT so
@@ -1519,6 +1607,10 @@ func buildRawSpotInsertSQL(chunk []rawSpotRow) (string, []any) {
 			b.WriteByte(',')
 		}
 		base := ri*cols + 1 // 1-indexed placeholder base
+		sourceType, spotter, freq := "mqtt", "", any((*float64)(nil))
+		if row.sourceType != "" {
+			sourceType, spotter, freq = row.sourceType, row.sc, row.m.F
+		}
 		// spot_time..source_grid4 (9 direct), source_type..comment (4)
 		fmt.Fprintf(&b, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
 			base, base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8,
@@ -1533,9 +1625,9 @@ func buildRawSpotInsertSQL(chunk []rawSpotRow) (string, []any) {
 			row.md,
 			row.m.RP,
 			row.source4,
-			"mqtt",
-			"",
-			(*float64)(nil),
+			sourceType,
+			spotter,
+			freq,
 			"",
 		)
 	}
@@ -2318,6 +2410,9 @@ const historyQueryTimeout = 45 * time.Second
 // /api/history re-runs full matchAndCreateSpot in Go on the returned rows, so
 // area-of-interest matching still works correctly against the slightly larger
 // pre-filtered set.
+//
+// At most historyArchiveRowLimit rows are read, the newest ones, and returned
+// oldest first; a result of that length is cut short (historyHandler flags it).
 func (s *dxPostgresStore) loadSpotsRangeForTargets(start, end int64, tokens []string) ([]MQTTMessage, error) {
 	if s == nil || len(tokens) == 0 {
 		return nil, nil
@@ -2346,19 +2441,7 @@ func (s *dxPostgresStore) loadSpotsRangeForTargets(start, end int64, tokens []st
 
 	ctx, cancel := context.WithTimeout(context.Background(), historyQueryTimeout)
 	defer cancel()
-	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		SELECT
-			spot_time, sender_callsign, sender_locator,
-			receiver_callsign, receiver_locator,
-			band, mode, signal_report_db,
-			COALESCE(frequency_khz, 0),
-			COALESCE(source_type, 'mqtt')
-		FROM dx_raw_spots
-		WHERE spot_time BETWEEN $1 AND $2
-		  AND (%s)
-		  AND (%s)
-		ORDER BY spot_time ASC
-	`, strings.Join(arms, "\n\t\t  OR "), rawSpotsExcludeRemovedSources), args...)
+	rows, err := s.pool.Query(ctx, spotsRangeForTargetsSQL(arms, len(args)+1), append(args, historyArchiveRowLimit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -2372,7 +2455,32 @@ func (s *dxPostgresStore) loadSpotsRangeForTargets(start, end int64, tokens []st
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Newest first from the query (so the LIMIT keeps the newest rows);
+	// chronological for the bundle.
+	slices.Reverse(out)
+	return out, nil
+}
+
+// spotsRangeForTargetsSQL is the loadSpotsRangeForTargets query: $1/$2 the
+// time range, arms the target filter, $limitArg the row limit.
+func spotsRangeForTargetsSQL(arms []string, limitArg int) string {
+	return fmt.Sprintf(`
+		SELECT
+			spot_time, sender_callsign, sender_locator,
+			receiver_callsign, receiver_locator,
+			band, mode, signal_report_db,
+			COALESCE(frequency_khz, 0),
+			COALESCE(source_type, 'mqtt')
+		FROM dx_raw_spots
+		WHERE spot_time BETWEEN $1 AND $2
+		  AND (%s)
+		  AND (%s)
+		ORDER BY spot_time DESC
+		LIMIT $%d
+	`, strings.Join(arms, "\n\t\t  OR "), rawSpotsExcludeRemovedSources, limitArg)
 }
 
 // pruneRawSpotsOlderThan deletes dx_raw_spots rows whose spot_time is older

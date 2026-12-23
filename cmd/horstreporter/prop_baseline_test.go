@@ -1,8 +1,8 @@
 package main
 
 import (
-	"math"
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,9 +21,9 @@ func TestPropBaselineObserveKeysBySource(t *testing.T) {
 
 	// Same band/region/time, three sources → three distinct buckets; the
 	// removed dxcluster source has no profile and is ignored.
-	e.Observe(propSpot(now, "wspr", "20m", "RX", "JO62qm", "TX", "FN31ab"))   // recv=SL JO62 (EU)
-	e.Observe(propSpot(now, "mqtt", "20m", "TX", "JO62qm", "RX", "FN31ab"))   // recv=RL FN31 (NA)
-	e.Observe(propSpot(now, "rbn", "20m", "SKIM", "JO62qm", "DX", "FN31ab"))  // recv=SL JO62 (EU)
+	e.Observe(propSpot(now, "wspr", "20m", "RX", "JO62qm", "TX", "FN31ab"))  // recv=SL JO62 (EU)
+	e.Observe(propSpot(now, "mqtt", "20m", "TX", "JO62qm", "RX", "FN31ab"))  // recv=RL FN31 (NA)
+	e.Observe(propSpot(now, "rbn", "20m", "SKIM", "JO62qm", "DX", "FN31ab")) // recv=SL JO62 (EU)
 	e.Observe(propSpot(now, "dxcluster", "20m", "SPOT", "JO62qm", "DX", "FN31ab"))
 
 	if len(e.buckets) != 3 {

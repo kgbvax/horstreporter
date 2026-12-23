@@ -28,8 +28,11 @@ const AZIMUTH_MIN_ZOOM = 1.0;
 const AZIMUTH_MAX_ZOOM = 5.0;
 // Cap on state.liveSpots to bound memory between 5s age-prune ticks. A hot
 // band can push thousands of spots/sec; without this the array grows
-// unbounded until the prune runs. Drop oldest-arrived in a batch when over.
+// unbounded until the prune runs. Drop oldest-arrived in a batch when over:
+// the list may overshoot the cap by MAX_LIVE_SPOTS_SLACK and is then cut back
+// to the cap in one splice (one array shift per batch, not one per spot).
 const MAX_LIVE_SPOTS = 20000;
+const MAX_LIVE_SPOTS_SLACK = 2000;
 let suppressAzimuthClickUntil = 0;
 let hotBandIndicator = null;
 let horstKevin = null;
@@ -140,6 +143,7 @@ function currentRingFilter() {
 // stream only sends what the client is missing, so the spots it already holds
 // must go back into the ring or the window would be left with a hole.
 function reseedRingFromLiveSpots() {
+    if (!TIME_TRAVEL_ENABLED) return;
     const filter = currentRingFilter();
     const sources = currentIncludedSources();
     for (const spot of state.liveSpots) {
@@ -314,10 +318,14 @@ function syncAzimuthZoomOutHint() {
     }
 }
 
-function updateAzimuthZoom(newZoom) {
+// gesture: one step of a wheel or pinch gesture. The azimuth runtime then
+// reuses its world layer scaled until the gesture settles, and asks for one
+// exact frame afterwards.
+function updateAzimuthZoom(newZoom, gesture = false) {
     azimuthZoom = clampAzimuthZoom(newZoom);
     localStorage.setItem('azimuthZoom', azimuthZoom);
-    setAzimuthZoom(azimuthZoom);
+    if (gesture) setAzimuthZoom(azimuthZoom, { gesture: true, onSettle: scheduleRender });
+    else setAzimuthZoom(azimuthZoom);
     const horizonKm = getAzimuthHorizonKmForZoom(azimuthZoom);
     localStorage.setItem('azimuthHorizonKm', horizonKm);
     setAzimuthHorizonKm(horizonKm);
@@ -437,9 +445,9 @@ function attachProjectionGestureZoomEvents() {
         const step = baseStep * magnitude;
 
         if (e.deltaY < 0) {
-            updateAzimuthZoom(azimuthZoom + step);
+            updateAzimuthZoom(azimuthZoom + step, true);
         } else if (e.deltaY > 0) {
-            updateAzimuthZoom(azimuthZoom - step);
+            updateAzimuthZoom(azimuthZoom - step, true);
         }
     };
 
@@ -491,7 +499,7 @@ function attachProjectionGestureZoomEvents() {
 
         const pinchScale = distance / touchZoomState.startDistance;
         const nextZoom = touchZoomState.startZoom * pinchScale;
-        updateAzimuthZoom(nextZoom);
+        updateAzimuthZoom(nextZoom, true);
 
         e.preventDefault();
     };
@@ -641,6 +649,10 @@ let renderTimeoutId = null;
 const MIN_RENDER_INTERVAL_MS = 40;
 let appReadyForAutoStart = false;
 let autoStartTriggered = false;
+// Set once the #fetch-form submit listener is attached (further down in this
+// module); the autostart only retries while it is not, and not forever.
+let submitWired = false;
+let autoStartWiringRetries = 200;
 let softPauseStartedAtMs = 0;
 
 function currentProjection() {
@@ -870,26 +882,32 @@ function maybeAutoStartSavedQth() {
         return;
     }
 
-    const btnSubmit = document.getElementById('btn-submit');
-    if (btnSubmit) setSubmitMode(btnSubmit, 'go');
+    // The saved value can be a half-typed entry (the field is saved on every
+    // keystroke). Submitting it would only fail, so the autostart ends here.
+    if (!normalizeQth(qthValue)) {
+        autoStartTriggered = true;
+        return;
+    }
 
     const form = document.getElementById('fetch-form');
     if (!form) {
         return;
     }
 
-    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-
-    const streamStarted = Boolean(state.eventSource) || isStreaming(document.getElementById('btn-submit'));
-    if (streamStarted) {
-        autoStartTriggered = true;
+    // If submit wiring is not yet active at this moment, retry shortly.
+    if (!submitWired) {
+        if (autoStartWiringRetries-- <= 0) return;
+        setTimeout(() => {
+            maybeAutoStartSavedQth();
+        }, 50);
         return;
     }
 
-    // If submit wiring was not yet active at this moment, retry shortly.
-    setTimeout(() => {
-        maybeAutoStartSavedQth();
-    }, 50);
+    // One attempt only: a submit that starts no stream is not repeated.
+    autoStartTriggered = true;
+    const btnSubmit = document.getElementById('btn-submit');
+    if (btnSubmit) setSubmitMode(btnSubmit, 'go');
+    form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
 }
 
 async function syncMercatorOverlays(force = false) {
@@ -1582,6 +1600,30 @@ function showStreamError(message) {
     }
 }
 
+// Normalize/validate a target (trimmed, upper case): accept Maidenhead
+// squares/subsquares and callsigns (the backend matches sender/receiver
+// callsigns incl. modifiers). A subsquare (JO32WE) is shortened to its square
+// (JO32) — spot locators are typically 4-char, so an exact 6-char prefix match
+// would find nothing. Returns '' when the value is neither.
+function normalizeQth(rawQth) {
+    const locatorRe = /^[A-R]{2}[0-9]{2}(?:[A-R]{2})?$/;
+    const callsignRe = /^[A-Z0-9]{3,}(?:\/[A-Z0-9]+)*$/;
+    if (locatorRe.test(rawQth)) return rawQth.slice(0, 4);
+    if (!callsignRe.test(rawQth) || !/[0-9]/.test(rawQth) || !/[A-Z]/.test(rawQth)) return '';
+    return rawQth;
+}
+
+// The restart paths (Enter in the qth field, geolocation, double click,
+// surroundings) set the submit button to 'go' before they submit. When the
+// start is then refused, a stream that is still running (or suspended while
+// the tab was hidden) keeps its 'stop' button, so the button never shows Go
+// over a live stream and filter changes still reach it.
+function keepSubmitModeOfRunningStream() {
+    if (!state.eventSource && !state.streamSuspended) return;
+    const btnSubmit = document.getElementById('btn-submit');
+    if (btnSubmit) setSubmitMode(btnSubmit, 'stop');
+}
+
 // The qth whose cohort the session ring currently holds. Tracked separately
 // from state.qth (which the qth input listener updates on every keystroke) so
 // the ring's invalidation compares the value the stream actually last fed.
@@ -1596,25 +1638,17 @@ function startLiveStream(preserveData = false) {
     const rawQth = document.getElementById('qth')?.value.trim().toUpperCase() || '';
     if (!rawQth) {
         alert('Enter your locator or callsign.');
+        keepSubmitModeOfRunningStream();
         return;
     }
 
-    // Normalize/validate the target: accept Maidenhead squares/subsquares and
-    // callsigns (the backend matches sender/receiver callsigns incl. modifiers).
-    // A subsquare (JO32WE) is shortened to its square (JO32) — spot locators are
-    // typically 4-char, so an exact 6-char prefix match would find nothing.
-    const locatorRe = /^[A-R]{2}[0-9]{2}(?:[A-R]{2})?$/;
-    const callsignRe = /^[A-Z0-9]{3,}(?:\/[A-Z0-9]+)*$/;
-    let qth = rawQth;
-    if (locatorRe.test(qth)) {
-        if (qth.length > 4) {
-            qth = qth.slice(0, 4);
-            setQthValue(qth);
-        }
-    } else if (!callsignRe.test(qth) || !/[0-9]/.test(qth) || !/[A-Z]/.test(qth)) {
+    const qth = normalizeQth(rawQth);
+    if (!qth) {
         showStreamError(`"${rawQth}" is not a valid locator (e.g. JO32) or callsign.`);
+        keepSubmitModeOfRunningStream();
         return;
     }
+    if (qth !== rawQth) setQthValue(qth);
 
     state.qth = qth;
     if (state.streamQth !== qth) {
@@ -1636,7 +1670,11 @@ function startLiveStream(preserveData = false) {
     }
 
     // What the previous connection was streaming, for a cheap resume below.
-    const prevFilter = state.streamedFilter;
+    // prev_* must describe what the client holds up to streamLastId, so it
+    // comes from the last connection that finished its dump (streamConfirmed),
+    // not from one that was replaced mid-dump.
+    const prevFilter = state.streamedFilter && state.streamConfirmed?.filter;
+    const prevRadius = state.streamConfirmed?.radius;
     const prevParams = state.streamedParams;
     const prevLastId = state.streamLastId;
     const surroundingsOn = !!document.getElementById('surroundings')?.checked;
@@ -1754,21 +1792,25 @@ function startLiveStream(preserveData = false) {
         for (const [name] of STREAM_SOURCE_TOGGLES) {
             if (prevFilter.sources && prevFilter.sources[name] === false) params.append(`prev_include_${name}`, 'false');
         }
-        if (Number.isFinite(state.liveArea?.radius)) params.append('prev_radius', state.liveArea.radius);
+        if (Number.isFinite(prevRadius)) params.append('prev_radius', prevRadius);
     }
-    if (!canResume) state.streamLastId = null;
+    if (!canResume) {
+        state.streamLastId = null;
+        state.streamConfirmed = null;
+    }
     state.streamedParams = { qth, minutes, surroundings: surroundingsOn };
 
     // Remember the exact filter this connection is fetching, so later band/SNR
     // toggles can be handled client-side when the server already sends everything
     // we need.
-    state.streamedFilter = {
+    const streamedFilter = {
         bands: new Set(enabledBands),
         minSnrMode,
         ssbMinDb,
         cwMinDb,
         sources,
     };
+    state.streamedFilter = streamedFilter;
 
     const liveTitle = liveForText(qth);
     let totalReceived = 0;
@@ -1882,6 +1924,9 @@ function startLiveStream(preserveData = false) {
         historyLoading = false;
         seenKeys = null;
         if (e?.lastEventId) state.streamLastId = e.lastEventId;
+        // The dump is complete: from here on the client holds everything this
+        // connection's filter allows up to streamLastId.
+        state.streamConfirmed = { filter: streamedFilter, radius: state.liveArea?.radius };
         showLiveStatus();
         lastStatusUpdate = Date.now();
         scheduleRender();
@@ -1899,7 +1944,7 @@ function startLiveStream(preserveData = false) {
 
         // Cap liveSpots: drop oldest-arrived in a batch when over the limit so a
         // hot-band burst between 5s prunes can't grow memory unbounded.
-        if (state.liveSpots.length >= MAX_LIVE_SPOTS) {
+        if (state.liveSpots.length >= MAX_LIVE_SPOTS + MAX_LIVE_SPOTS_SLACK) {
             state.liveSpots.splice(0, state.liveSpots.length - MAX_LIVE_SPOTS + 1);
         }
         // Stamp receive time for the render-time true-age gate (see
@@ -1911,11 +1956,12 @@ function startLiveStream(preserveData = false) {
         spot.__recvAge = spot.ageSeconds;
         // Session ring (plan 2026-09-11-002, U2): every received frame feeds
         // the ring — connect-time and reconnect history dumps included, since
-        // they flow through this same handler. Unconditional: the feed must
-        // not depend on any render gate (the timeline relies on the ring's
-        // coverage even while live rendering is suppressed). The ring itself
-        // rejects wspr spots (reference-only; time travel skips them).
-        sessionRing.push(spot);
+        // they flow through this same handler. The feed must not depend on
+        // any render gate (the timeline relies on the ring's coverage even
+        // while live rendering is suppressed); it is skipped only when time
+        // travel is off, because then nothing can read the ring. The ring
+        // itself rejects wspr spots (reference-only; time travel skips them).
+        if (TIME_TRAVEL_ENABLED) sessionRing.push(spot);
         state.liveSpots.push(spot);
         return true;
     }
@@ -2118,6 +2164,7 @@ document.getElementById('fetch-form')?.addEventListener('submit', (e) => {
         state.streamedFilter = null;
         state.streamedParams = null;
         state.streamLastId = null;
+        state.streamConfirmed = null;
         state.streamSuspended = false;
         clearHiddenStreamTimer();
 
@@ -2132,10 +2179,13 @@ document.getElementById('fetch-form')?.addEventListener('submit', (e) => {
     // Starting a stream (go) mid-timeline — the single point all qth-change
     // paths funnel through (they set the submit button to 'go' first): exit
     // the timeline, then the normal fresh re-stream runs. startLiveStream's
-    // qth hook clears the ring when the qth actually differs.
-    if (isTimelineActive()) exitTimelineForRestart();
+    // qth hook clears the ring when the qth actually differs. An invalid qth
+    // starts nothing, so it must not end the timeline either.
+    const qthIsValid = Boolean(normalizeQth(document.getElementById('qth')?.value.trim().toUpperCase() || ''));
+    if (isTimelineActive() && qthIsValid) exitTimelineForRestart();
     startLiveStream(false);
 });
+submitWired = true;
 
 document.addEventListener('visibilitychange', syncSoftPauseWithVisibility);
 window.addEventListener('pageshow', syncSoftPauseWithVisibility);

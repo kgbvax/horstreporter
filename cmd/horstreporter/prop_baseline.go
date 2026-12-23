@@ -85,6 +85,9 @@ type propBaselineEngine struct {
 	pending      map[propBaselineKey]int64
 	pendingCount int
 
+	// prunedDay is the UTC day of the last pruneOldDaysLocked pass.
+	prunedDay int64
+
 	statsCache      []propRegionCalendarStatRow
 	statsCacheAt    int64
 	statsCacheTTL   int64
@@ -161,10 +164,15 @@ func (e *propBaselineEngine) Observe(m MQTTMessage) {
 		return
 	}
 	band := normalizeBand(m.B)
-	if band == "" {
+	if band == "" || !bandInScope(band) {
 		return
 	}
-	recvLoc, _, otherLoc, _ := prof.receiverEnds(m)
+	// Raw (mixed-case) locators: this runs once per ingested message, so no
+	// upper-cased copies here — regionFromRawLocatorCached folds on a miss.
+	recvLoc, otherLoc := strings.TrimSpace(m.SL), strings.TrimSpace(m.RL)
+	if prof.ReceiverSide == "rc" {
+		recvLoc, otherLoc = otherLoc, recvLoc
+	}
 	if recvLoc == "" || otherLoc == "" {
 		return
 	}
@@ -174,9 +182,9 @@ func (e *propBaselineEngine) Observe(m MQTTMessage) {
 	}
 	slot := utcSlotOfDay(ts)
 
-	reg := regionFromLocatorCached(recvLoc)
+	reg := regionFromRawLocatorCached(recvLoc)
 	if reg == region.Unknown {
-		reg = regionFromLocatorCached(otherLoc)
+		reg = regionFromRawLocatorCached(otherLoc)
 		if reg == region.Unknown {
 			return
 		}
@@ -206,6 +214,13 @@ func (e *propBaselineEngine) Observe(m MQTTMessage) {
 	b.Count++
 	dayIndex := utcDayIndex(ts)
 	b.DayCounts[dayIndex]++
+	// Once per UTC day (and at the first spot after a Load): drop the days no
+	// reader looks at any more. The reference day is the newest observed day,
+	// never past the wall clock (a reporter with a wrong clock must not wipe
+	// the window).
+	if dayIndex > e.prunedDay {
+		e.pruneOldDaysLocked(min(utcDayIndex(time.Now().Unix()), utcDayIndex(e.lastEventAt)))
+	}
 
 	if e.store != nil {
 		e.pending[propBaselineKey{
@@ -215,6 +230,38 @@ func (e *propBaselineEngine) Observe(m MQTTMessage) {
 		e.pendingCount++
 	}
 	e.mu.Unlock()
+}
+
+// pruneOldDaysLocked deletes the DayCounts entries older than the stats
+// window (propBaselineDefaultDaysBack days plus one of slack) and the buckets
+// left without any day. Without it the maps gain an entry per bucket per day
+// for the life of the process and of the snapshot file. No-op when today was
+// already pruned. Caller must hold e.mu for writing.
+func (e *propBaselineEngine) pruneOldDaysLocked(today int64) {
+	if today <= e.prunedDay {
+		return
+	}
+	e.prunedDay = today
+	minDay := today - propBaselineDefaultDaysBack
+	for k, b := range e.buckets {
+		if b == nil {
+			continue
+		}
+		if pruneDayCounts(b.DayCounts, minDay) == 0 {
+			delete(e.buckets, k)
+		}
+	}
+}
+
+// pruneDayCounts deletes the day indexes below minDay and returns how many
+// entries are left.
+func pruneDayCounts(days map[int64]int64, minDay int64) int {
+	for d := range days {
+		if d < minDay {
+			delete(days, d)
+		}
+	}
+	return len(days)
 }
 
 // Load reads the JSONL fallback snapshot. Version-2 files load directly;

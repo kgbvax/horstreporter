@@ -198,6 +198,7 @@ func TestWsprClimatologyColdStart(t *testing.T) {
 		t.Error("did not find 20m/JA/slot row in cold-start stats")
 	}
 }
+
 // TestWsprRegionCapPendingOverflow: capPendingWsprRegion drops the oldest day
 // index group when the pending queue overflows (data loss preferred over OOM).
 func TestWsprRegionCapPendingOverflow(t *testing.T) {
@@ -404,11 +405,11 @@ func TestWsprRegionCalendarStatsNegativeCache(t *testing.T) {
 	// Simulate a prior Postgres failure without a prior success cache.
 	e.statsCacheErrAt = now
 
-	if rows := e.RegionCalendarStats(context.Background(), 30, now + 1); rows != nil {
+	if rows := e.RegionCalendarStats(context.Background(), 30, now+1); rows != nil {
 		t.Fatalf("negative cache must return nil within the window, got %+v", rows)
 	}
 	// Past the window the engine falls back to the in-memory buckets.
-	rows := e.RegionCalendarStats(context.Background(), 30, now + propIntelRegionBaselineNegCacheTTL + 1)
+	rows := e.RegionCalendarStats(context.Background(), 30, now+propIntelRegionBaselineNegCacheTTL+1)
 	if len(rows) == 0 {
 		t.Fatalf("expired negative cache must recompute from memory, got nil")
 	}

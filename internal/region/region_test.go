@@ -7,19 +7,19 @@ func TestFromLatLng(t *testing.T) {
 		lat, lng float64
 		want     Region
 	}{
-		{52.5, 13.4, EU},     // Berlin
-		{40.7, -74.0, NA},    // NYC
-		{-33.9, 18.4, AF},    // Capetown — note the 35°N -40°S, -20°/+55° AF box catches it
-		{35.7, 139.7, JA},    // Tokyo
-		{-33.8, 151.2, VK},   // Sydney — VK box (-50..-10, 110..180) catches it before OC
-		{-13.8, -171.8, OC},  // Apia, Samoa — true OC, outside every other box
-		{-90.0, 0.0, AN},     // South pole
-		{20.0, -75.0, CAR},   // Cuba
-		{21.3, -157.9, KH6},  // Honolulu
-		{-31.5, 145.0, VK},   // rough VK box at -50..-10, 110..180
-		{0.0, 0.0, AF},       // equator/prime meridian is in the AF box (-40..37, -20..55)
-		{50.0, 60.0, AS},     // 0..78, 40..180
-		{-15.0, -50.0, SA},   // Brazil
+		{52.5, 13.4, EU},    // Berlin
+		{40.7, -74.0, NA},   // NYC
+		{-33.9, 18.4, AF},   // Capetown — note the 35°N -40°S, -20°/+55° AF box catches it
+		{35.7, 139.7, JA},   // Tokyo
+		{-33.8, 151.2, VK},  // Sydney — VK box (-50..-10, 110..180) catches it before OC
+		{-13.8, -171.8, OC}, // Apia, Samoa — true OC, outside every other box
+		{-90.0, 0.0, AN},    // South pole
+		{20.0, -75.0, CAR},  // Cuba
+		{21.3, -157.9, KH6}, // Honolulu
+		{-31.5, 145.0, VK},  // rough VK box at -50..-10, 110..180
+		{0.0, 0.0, AF},      // equator/prime meridian is in the AF box (-40..37, -20..55)
+		{50.0, 60.0, AS},    // 0..78, 40..180
+		{-15.0, -50.0, SA},  // Brazil
 	}
 	for _, c := range cases {
 		got := FromLatLng(c.lat, c.lng)

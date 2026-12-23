@@ -18,11 +18,11 @@ import (
 // The in-memory fallback tracks per-day-index counts so StdDev can be
 // computed; the Postgres path uses wspr_region_baseline_daily (same key).
 type wsprClimatologyBucket struct {
-	Band       string         `json:"band"`
-	SlotOfDay  int            `json:"slot_of_day"`
+	Band       string          `json:"band"`
+	SlotOfDay  int             `json:"slot_of_day"`
 	Region     string          `json:"region"`
-	Count      int64           `json:"count"`      // total across all days (for backward compat in JSONL)
-	SampleDays int            `json:"sample_days"`
+	Count      int64           `json:"count"` // total across all days (for backward compat in JSONL)
+	SampleDays int             `json:"sample_days"`
 	DayCounts  map[int64]int64 `json:"day_counts,omitempty"` // day_index → count (for stddev)
 }
 
@@ -44,10 +44,10 @@ type wsprRegionCalendarStatRow struct {
 // fallback (no Postgres). Buckets are aggregated (no per-day-index breakdown),
 // so SampleDays is approximate (derived from firstEventAt/lastEventAt span).
 type wsprClimatologySnapshot struct {
-	Version      int                        `json:"version"`
-	SavedAt      int64                      `json:"saved_at"`
-	FirstEventAt int64                      `json:"first_event_at"`
-	LastEventAt  int64                      `json:"last_event_at"`
+	Version      int                               `json:"version"`
+	SavedAt      int64                             `json:"saved_at"`
+	FirstEventAt int64                             `json:"first_event_at"`
+	LastEventAt  int64                             `json:"last_event_at"`
 	Buckets      map[string]*wsprClimatologyBucket `json:"buckets"`
 }
 
@@ -55,22 +55,25 @@ type wsprClimatologySnapshot struct {
 // (band × 11 DXPulse region × slot-of-day). It mirrors the DxBaselineEngine
 // pattern: in-memory buckets + optional Postgres store + JSONL fallback.
 type WsprClimatologyEngine struct {
-	mu          sync.RWMutex
-	path        string
-	store       *dxPostgresStore // shared with DxBaselineEngine; nil in dev
-	buckets     map[string]*wsprClimatologyBucket
+	mu           sync.RWMutex
+	path         string
+	store        *dxPostgresStore // shared with DxBaselineEngine; nil in dev
+	buckets      map[string]*wsprClimatologyBucket
 	firstEventAt int64
 	lastEventAt  int64
 
 	// pendingWsprRegion is the Postgres flush queue, mirroring pendingRegion.
 	pendingWsprRegion map[wsprRegionBaselineKey]int64
-	pendingWsprCount   int
+	pendingWsprCount  int
+
+	// prunedDay is the UTC day of the last pruneOldDaysLocked pass.
+	prunedDay int64
 
 	// statsCache mirrors the prop_intel region-baseline cache pattern.
-	statsCache       []wsprRegionCalendarStatRow
-	statsCacheAt     int64
-	statsCacheTTL    int64
-	statsCacheErrAt  int64 // unix seconds of the last PG failure; 0 when none/valid
+	statsCache      []wsprRegionCalendarStatRow
+	statsCacheAt    int64
+	statsCacheTTL   int64
+	statsCacheErrAt int64 // unix seconds of the last PG failure; 0 when none/valid
 	// statsRefreshing marks a background refresh in flight (guarded by mu);
 	// statsLoadMu serialises cold loads, which run outside mu.
 	statsRefreshing bool
@@ -88,8 +91,8 @@ type wsprRegionBaselineKey struct {
 }
 
 const (
-	wsprClimatologyVersion     = 1
-	wsprClimatologyStatsCacheTTL = 120 // seconds
+	wsprClimatologyVersion         = 1
+	wsprClimatologyStatsCacheTTL   = 120 // seconds
 	wsprClimatologyDefaultDaysBack = 30
 	// wsprClimatologyMaxPending caps the pending flush queue to prevent
 	// unbounded memory growth during a Postgres outage. When the cap is
@@ -177,6 +180,13 @@ func (e *WsprClimatologyEngine) Observe(m MQTTMessage) {
 	b.Count++
 	dayIndex := utcDayIndex(ts)
 	b.DayCounts[dayIndex]++
+	// Once per UTC day (and at the first spot after a Load): drop the days no
+	// reader looks at any more. The reference day is the newest observed day,
+	// never past the wall clock (a reporter with a wrong clock must not wipe
+	// the window).
+	if dayIndex > e.prunedDay {
+		e.pruneOldDaysLocked(min(utcDayIndex(time.Now().Unix()), utcDayIndex(e.lastEventAt)))
+	}
 
 	// Postgres flush queue.
 	st := e.store
@@ -186,6 +196,26 @@ func (e *WsprClimatologyEngine) Observe(m MQTTMessage) {
 		e.pendingWsprCount++
 	}
 	e.mu.Unlock()
+}
+
+// pruneOldDaysLocked deletes the DayCounts entries older than the stats
+// window (wsprClimatologyDefaultDaysBack days plus one of slack) and the
+// buckets left without any day. No-op when today was already pruned. Caller
+// must hold e.mu for writing.
+func (e *WsprClimatologyEngine) pruneOldDaysLocked(today int64) {
+	if today <= e.prunedDay {
+		return
+	}
+	e.prunedDay = today
+	minDay := today - wsprClimatologyDefaultDaysBack
+	for k, b := range e.buckets {
+		if b == nil {
+			continue
+		}
+		if pruneDayCounts(b.DayCounts, minDay) == 0 {
+			delete(e.buckets, k)
+		}
+	}
 }
 
 // Load reads the JSONL fallback snapshot from disk. No-op if path is empty or

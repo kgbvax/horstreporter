@@ -71,8 +71,8 @@ func TestV2PskrFloors(t *testing.T) {
 			SC: "DX", SL: "FN31ab", RC: "OP", RL: "JO62qm", RP: snr, MD: "FT8"}
 	}
 	cases := []struct {
-		snr                        int
-		open, cw, ssb              bool
+		snr           int
+		open, cw, ssb bool
 	}{
 		{-23, true, false, false}, // digital only
 		{-10, true, true, false},  // cw open

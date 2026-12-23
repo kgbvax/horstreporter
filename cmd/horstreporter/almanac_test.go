@@ -249,9 +249,11 @@ func (t *fakeAggTx) tailCounts(_ context.Context, grids []string, rings []int32,
 				e := sum[kk]
 				e[0] += v
 				if tier >= 0 {
+					// Scaled per daily row, as almanacTailSNRExprs.
 					d := t.f.dailySNR[dk]
-					e[1] += d.SNR
-					e[2] += d.GE[tier]
+					h := almanacSNRHistFromCounts(d.SNR, d.GE)
+					e[1] += int64(h.total())
+					e[2] += int64(h.atLeast(tier))
 				}
 				sum[kk] = e
 			}
