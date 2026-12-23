@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import {
     RING_DEPTH_SECONDS,
     RING_MAX_SPOTS,
+    RING_EVICT_BATCH,
     COVERAGE_GAP_SECONDS,
     sessionRing,
     filterAllowed,
@@ -141,7 +142,9 @@ describe('eviction', () => {
             sessionRing.push(makeSpot({ recvMs: recvBase + i * 400, recvAge: 0, snr: -(i % 40) }));
         }
         const got = sessionRing.slice(0, Infinity);
-        expect(got).toHaveLength(RING_MAX_SPOTS);
+        // One batch drop at RING_MAX_SPOTS + 1, then two more pushes: the ring
+        // is not cut back to the cap one entry per push.
+        expect(got).toHaveLength(RING_MAX_SPOTS - RING_EVICT_BATCH + 2);
         // Oldest-received entries are gone; the newest survived.
         expect(got[0].t).toBeGreaterThan(recvBase / 1000);
         expect(got[got.length - 1].t).toBe(Math.floor((recvBase + (total - 1) * 400) / 1000));

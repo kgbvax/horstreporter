@@ -220,6 +220,7 @@ describe('app.js session ring feed (U2)', () => {
         timelineMock.onExitCb = null;
         installLocalStorageMock();
         localStorage.clear();
+        localStorage.setItem('showTimeTravel', '1'); // the ring is only fed when time travel is on
         setupDom();
         window.history.replaceState({}, '', '/');
 
@@ -406,6 +407,19 @@ describe('app.js session ring feed (U2)', () => {
             fire(es, 'area', { centre: 'FN76' });
             expect(state.liveArea).toBeNull();
         });
+    });
+
+    it('does not feed the ring when time travel is off (nothing can read it)', async () => {
+        localStorage.removeItem('showTimeTravel');
+        document.getElementById('qth').value = 'W1AW';
+        const { state, sessionRing } = await importAppFresh();
+        sessionRing.clear();
+        const es = await startStream();
+
+        deliverFrame(es, makeSpot(0));
+        deliverFrame(es, makeSpot(300, { locator: 'JO33', snr: -1 }));
+        expect(state.liveSpots).toHaveLength(2);
+        expect(sessionRing.stats().count).toBe(0);
     });
 
     it('frames still feed the ring while the timeline is active (feed independent of the render gate)', async () => {

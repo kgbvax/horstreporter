@@ -327,6 +327,116 @@ describe('app.js stream v2 client', () => {
         expect(state.liveSpots.filter((s) => s.sourceType === 'rbn')).toHaveLength(1);
     });
 
+    it('a second restart before history_end sends the filter of the last finished dump as prev_*', async () => {
+        document.getElementById('show-rbn-spots').checked = false;
+        document.getElementById('show-wspr-spots').checked = false;
+        const { state } = await importAppFresh();
+        const es = await startStream();
+        deliverSpots(es, [['JO32', '20m', -6, 120]]);
+        endHistory(es, 'ep-5');
+
+        // Restart 1 (RBN shown again) never finishes its dump ...
+        const rbn = document.getElementById('show-rbn-spots');
+        rbn.checked = true;
+        rbn.dispatchEvent(new Event('change', { bubbles: true }));
+        const es2 = esInstances[esInstances.length - 1];
+        expect(es2).not.toBe(es);
+        expect(urlOf(es2).searchParams.get('prev_include_rbn')).toBe('false');
+        deliverSpots(es2, [['EM12', '20m', 20, 60, 'JO31', 'r']]); // dump frames carry no id
+
+        // ... before restart 2 (WSPR shown again). The client holds the RBN
+        // spots only in part, so the server must still be told it has none.
+        const wspr = document.getElementById('show-wspr-spots');
+        wspr.checked = true;
+        wspr.dispatchEvent(new Event('change', { bubbles: true }));
+        const es3 = esInstances[esInstances.length - 1];
+        expect(es3).not.toBe(es2);
+        const q = urlOf(es3).searchParams;
+        expect(q.get('since')).toBe('ep-5');
+        expect(q.get('prev_include_rbn')).toBe('false');
+        expect(q.get('prev_include_wspr')).toBe('false');
+
+        // Once a dump has finished, its filter is what the next resume reports.
+        endHistory(es3, 'ep-9');
+        expect(state.streamConfirmed.filter).toBe(state.streamedFilter);
+        setHidden(true);
+        vi.advanceTimersByTime(4 * 60_000);
+        setHidden(false);
+        const q4 = urlOf(esInstances[esInstances.length - 1]).searchParams;
+        expect(q4.get('since')).toBe('ep-9');
+        expect(q4.has('prev_include_rbn')).toBe(false);
+        expect(q4.has('prev_include_wspr')).toBe(false);
+    });
+
+    it('an invalid qth on Enter leaves the running stream with its Stop button', async () => {
+        const { state } = await importAppFresh();
+        const es = await startStream();
+        endHistory(es, 'ep-1');
+        const btn = document.getElementById('btn-submit');
+        expect(btn.dataset.mode).toBe('stop');
+
+        // The harness keeps #qth outside the form; move it in for the
+        // delegated Enter handler.
+        const qth = document.getElementById('qth');
+        document.getElementById('fetch-form').appendChild(qth);
+        qth.value = 'JO';
+        qth.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+
+        expect(esInstances).toHaveLength(1);
+        expect(es.close).not.toHaveBeenCalled();
+        expect(state.eventSource).toBe(es);
+        expect(btn.dataset.mode).toBe('stop');
+
+        // With no stream running the refused start leaves the button on Go.
+        qth.value = 'W1AW';
+        submit(); // stop
+        expect(btn.dataset.mode).toBe('go');
+        qth.value = 'JO';
+        qth.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        expect(btn.dataset.mode).toBe('go');
+        expect(esInstances).toHaveLength(1);
+    });
+
+    it('autostart does not submit a saved qth that is not valid, and submits a valid one once', async () => {
+        let submits = 0;
+        document.getElementById('fetch-form').addEventListener('submit', () => { submits++; });
+
+        document.getElementById('qth').value = '';
+        localStorage.setItem('qth', 'JO');
+        await importAppFresh();
+        await vi.waitFor(() => expect(document.getElementById('qth').value).toBe('JO'));
+        vi.advanceTimersByTime(2000);
+        expect(submits).toBe(0);
+        expect(esInstances).toHaveLength(0);
+
+        document.getElementById('qth').value = '';
+        localStorage.setItem('qth', 'W1AW');
+        await importAppFresh();
+        await vi.waitFor(() => expect(esInstances).toHaveLength(1));
+        const before = submits;
+        vi.advanceTimersByTime(2000);
+        expect(submits).toBe(before);
+        expect(esInstances).toHaveLength(1);
+    });
+
+    it('trims the live list in batches once it is over the cap', async () => {
+        const { state } = await importAppFresh();
+        const es = await startStream();
+        const tuples = [];
+        for (let i = 0; i < 24_500; i++) tuples.push(['JO32', '20m', -(i % 30), i % 600]);
+        let cuts = 0;
+        const list = state.liveSpots;
+        list.splice = (...args) => { cuts++; return Array.prototype.splice.apply(list, args); };
+        deliverSpots(es, tuples.slice(0, 20_500));
+        expect(state.liveSpots).toHaveLength(20_500); // inside the slack: no shift per spot
+        deliverSpots(es, tuples.slice(20_500));
+        expect(state.liveSpots).toBe(list);
+        expect(cuts).toBeLessThanOrEqual(3);
+        expect(state.liveSpots.length).toBeGreaterThanOrEqual(20_000);
+        expect(state.liveSpots.length).toBeLessThanOrEqual(22_000);
+        expect(state.liveSpots[state.liveSpots.length - 1].ageSeconds).toBe(24_499 % 600);
+    });
+
     it('a replay after an automatic reconnect is deduped against what is already held', async () => {
         const { state } = await importAppFresh();
         const es = await startStream();

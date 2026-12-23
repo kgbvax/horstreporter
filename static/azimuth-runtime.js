@@ -20,6 +20,16 @@ const ACTIVE_AREA_REBUILD_INTERVAL_MS = 1000;
 // (which moves >0.1 deg/frame, past the 1-decimal drag key precision) doesn't
 // re-project ~100k world.geojson vertices on every frame.
 const WORLD_LAYER_DRAG_REUSE_MS = 200;
+// A wheel or pinch zoom gesture ends this long after its last step. Until then
+// a frame draws the cached world-layer bitmap scaled about the canvas centre
+// (the projection is linear in zoom about that point) instead of re-projecting
+// the world; the frame after the gesture is projected exactly again.
+const ZOOM_GESTURE_SETTLE_MS = 140;
+// The largest magnification of the cached bitmap during a zoom gesture. Past
+// it (a long zoom-in) the layer is re-projected so the frame does not blur
+// further. A zoom-out re-projects the layer this far ahead of the current
+// zoom, because a shrunk bitmap would leave the rim of the disc without land.
+const ZOOM_GESTURE_MAX_UPSCALE = 2;
 
 const DXCC_PREFIX_BY_ISO_A2 = {
     US: 'K', CA: 'VE', RU: 'UA', CN: 'BY', IN: 'VU', AU: 'VK', BR: 'PY', AR: 'LU', ZA: 'ZS', CL: 'CE',
@@ -94,6 +104,7 @@ const state = {
     lastSpots: [],
     lastStyle: 'grid-snr',
     resizeAttached: false,
+    resizeFrame: null,
     canvasSizeCache: { width: 0, height: 0, dpr: 0 },
     dxccLabelCache: new Map(),
     countryFillCache: new Map(),
@@ -109,8 +120,16 @@ const state = {
     worldLayerCache: {
         key: '',
         canvas: null,
-        at: 0
+        at: 0,
+        // The zoom the layer was projected at, and the key of everything else
+        // it depends on (size, theme, centre, country coloring).
+        zoom: 0,
+        baseKey: ''
     },
+    zoomGesture: false,
+    zoomSettleTimer: null,
+    // True while the frame on screen shows a scaled (not exact) world layer.
+    worldLayerScaled: false,
     activeAreaCache: null,
     hiddenGridSquaresCount: 0,
     isDragging: false,
@@ -163,8 +182,22 @@ export function getAzimuthCenter() {
     return [state.center[0], state.center[1]];
 }
 
-export function setAzimuthZoom(z) {
+// gesture: this zoom is one step of a wheel or pinch gesture. Frames drawn
+// until the gesture settles may reuse the world layer scaled (drawWorldCached);
+// onSettle then requests the exact frame (default: a direct scene render).
+export function setAzimuthZoom(z, { gesture = false, onSettle = null } = {}) {
     state.zoom = clampAzimuthZoom(z);
+    if (!gesture || typeof setTimeout !== 'function') return;
+    state.zoomGesture = true;
+    if (state.zoomSettleTimer !== null) clearTimeout(state.zoomSettleTimer);
+    state.zoomSettleTimer = setTimeout(() => {
+        state.zoomSettleTimer = null;
+        state.zoomGesture = false;
+        // Nothing to correct when the last frame was already exact.
+        if (!state.enabled || !state.worldLayerScaled) return;
+        if (typeof onSettle === 'function') onSettle();
+        else renderAzimuthScene({ spots: state.lastSpots, style: state.lastStyle });
+    }, ZOOM_GESTURE_SETTLE_MS);
 }
 
 export function setAzimuthHorizonKm(km) {
@@ -196,10 +229,21 @@ export function initAzimuthCanvas() {
     if (!canvas) return;
     resizeCanvasToElement(canvas);
     if (!state.resizeAttached && typeof window !== 'undefined') {
-        window.addEventListener('resize', () => {
+        // A window drag fires many resize events per frame; render once per
+        // animation frame, since a new size re-projects the whole world layer.
+        const onResize = () => {
+            state.resizeFrame = null;
             const c = ensureCanvas();
             if (c) resizeCanvasToElement(c);
             if (state.enabled) renderAzimuthScene({ spots: state.lastSpots, style: state.lastStyle });
+        };
+        window.addEventListener('resize', () => {
+            if (typeof window.requestAnimationFrame !== 'function') {
+                onResize();
+                return;
+            }
+            if (state.resizeFrame !== null) return;
+            state.resizeFrame = window.requestAnimationFrame(onResize);
         });
         state.resizeAttached = true;
     }
@@ -626,7 +670,40 @@ function blendedCountryFill(land, fill, opacity) {
     return out;
 }
 
-function drawWorld(ctx, width, height, plan) {
+// sin/cos of every world vertex, computed once per ring: drawWorld projects
+// ~100k vertices per layer rebuild and the trig calls dominated it.
+// Layout per vertex: sinLat, cosLat, sinLng, cosLng.
+const ringTrigCache = new WeakMap();
+function ringTrig(ring) {
+    let trig = ringTrigCache.get(ring);
+    if (!trig) {
+        trig = new Float64Array(ring.length * 4);
+        for (let i = 0; i < ring.length; i += 1) {
+            const lng = degToRad(ring[i][0]);
+            const lat = degToRad(ring[i][1]);
+            trig[i * 4] = Math.sin(lat);
+            trig[i * 4 + 1] = Math.cos(lat);
+            trig[i * 4 + 2] = Math.sin(lng);
+            trig[i * 4 + 3] = Math.cos(lng);
+        }
+        ringTrigCache.set(ring, trig);
+    }
+    return trig;
+}
+
+// Reused canvas-point buffers for the ring segment drawWorld is building.
+let segX = new Float64Array(1024);
+let segY = new Float64Array(1024);
+function growSegment() {
+    const nextX = new Float64Array(segX.length * 2);
+    const nextY = new Float64Array(segY.length * 2);
+    nextX.set(segX);
+    nextY.set(segY);
+    segX = nextX;
+    segY = nextY;
+}
+
+function drawWorld(ctx, width, height, plan, zoom = state.zoom) {
     if (!state.worldGeoJson?.features?.length) return;
     const countryColoringEnabled = getCountryColoringEnabled();
     const featureFill = plan.countryFillMap || new Map();
@@ -636,6 +713,16 @@ function drawWorld(ctx, width, height, plan) {
     ctx.strokeStyle = tokens.border;
     // Same hairline weight as Mercator's country overlay.
     ctx.lineWidth = 0.7;
+    // Per-frame projection constants (see projectAeqdNormalized / projectToCanvas).
+    const lat0 = degToRad(state.center[0]);
+    const lon0 = degToRad(state.center[1]);
+    const sinLat0 = Math.sin(lat0);
+    const cosLat0 = Math.cos(lat0);
+    const sinLon0 = Math.sin(lon0);
+    const cosLon0 = Math.cos(lon0);
+    const scale = (Math.min(width, height) * 0.47 * zoom) / Math.PI;
+    const halfW = width / 2;
+    const halfH = height / 2;
     for (const feature of state.worldGeoJson.features) {
         const key = featureKey(feature);
         const fill = featureFill.get(key);
@@ -646,28 +733,27 @@ function drawWorld(ctx, width, height, plan) {
 
         const drawRing = (ring) => {
             const discontinuityPx = Math.max(24, Math.min(width, height) * 0.34);
-            let segment = [];
+            let segLen = 0;
             let hadBreak = false;
             let prevLng = null;
             let prevLat = null;
+            let prevC = 0;
 
             const flush = (isBreak = true) => {
-                if (segment.length < 2) {
+                if (segLen < 2) {
                     if (isBreak) hadBreak = true;
-                    segment = [];
+                    segLen = 0;
                     return;
                 }
 
                 ctx.beginPath();
-                ctx.moveTo(segment[0].x, segment[0].y);
-                for (let i = 1; i < segment.length; i += 1) {
-                    ctx.lineTo(segment[i].x, segment[i].y);
+                ctx.moveTo(segX[0], segY[0]);
+                for (let i = 1; i < segLen; i += 1) {
+                    ctx.lineTo(segX[i], segY[i]);
                 }
 
-                const first = segment[0];
-                const last = segment[segment.length - 1];
-                const closingDistance = Math.hypot(last.x - first.x, last.y - first.y);
-                const canFill = !hadBreak && segment.length >= 3 && closingDistance <= discontinuityPx;
+                const closingDistance = Math.hypot(segX[segLen - 1] - segX[0], segY[segLen - 1] - segY[0]);
+                const canFill = !hadBreak && segLen >= 3 && closingDistance <= discontinuityPx;
 
                 if (canFill) {
                     ctx.closePath();
@@ -676,29 +762,49 @@ function drawWorld(ctx, width, height, plan) {
                 ctx.stroke();
 
                 if (isBreak) hadBreak = true;
-                segment = [];
+                segLen = 0;
             };
 
-            for (const [lng, lat] of ring) {
-                const p = projectToCanvas(lat, lng, width, height, { enforceHorizon: false });
-                if (!p) {
+            const trig = ringTrig(ring);
+            for (let i = 0; i < ring.length; i += 1) {
+                const lng = ring[i][0];
+                const lat = ring[i][1];
+                // projectAeqdNormalized + projectToCanvas (no horizon), inlined
+                // on the precomputed sines so a vertex costs no allocation.
+                const t = i * 4;
+                const sinLat = trig[t];
+                const cosLat = trig[t + 1];
+                const cosDLon = trig[t + 3] * cosLon0 + trig[t + 2] * sinLon0;
+                const sinDLon = trig[t + 2] * cosLon0 - trig[t + 3] * sinLon0;
+                const c = Math.acos(Math.max(-1, Math.min(1, sinLat0 * sinLat + cosLat0 * cosLat * cosDLon)));
+                if (!Number.isFinite(c) || c > MAX_VISIBLE_C) {
                     flush(true);
                     prevLng = null;
                     prevLat = null;
                     continue;
                 }
+                const k = c === 0 ? 1 : c / Math.sin(c);
+                const px = halfW + k * cosLat * sinDLon * scale;
+                const py = halfH - k * (cosLat0 * sinLat - sinLat0 * cosLat * cosDLon) * scale;
 
-                if (segment.length > 0) {
-                    const prevPoint = segment[segment.length - 1];
-                    const jumpPx = Math.hypot(p.x - prevPoint.x, p.y - prevPoint.y);
+                if (segLen > 0) {
+                    const jumpX = px - segX[segLen - 1];
+                    const jumpY = py - segY[segLen - 1];
+                    const jumpPx = Math.sqrt(jumpX * jumpX + jumpY * jumpY);
                     const wrapsDateline = prevLng !== null && Math.abs(lng - prevLng) > 180;
                     const hasPrevGeo = prevLat !== null && prevLng !== null;
                     let midpointInvisible = false;
                     if (hasPrevGeo) {
                         const dLng = normalizeLng(lng - prevLng);
-                        const midLat = (prevLat + lat) / 2;
-                        const midLng = normalizeLng(prevLng + (dLng / 2));
-                        midpointInvisible = !projectToCanvas(midLat, midLng, width, height, { enforceHorizon: false });
+                        // The midpoint lies within (|dLat| + |dLng|) / 2 of both
+                        // ends, so it can only be past the visible limit when an
+                        // end is that close to it. Project it only then.
+                        const reach = degToRad(Math.abs(lat - prevLat) + Math.abs(dLng)) / 2 + 1e-9;
+                        if (Math.max(c, prevC) + reach > MAX_VISIBLE_C) {
+                            const midLat = (prevLat + lat) / 2;
+                            const midLng = normalizeLng(prevLng + (dLng / 2));
+                            midpointInvisible = !projectToCanvas(midLat, midLng, width, height, { enforceHorizon: false });
+                        }
                     }
 
                     if (wrapsDateline || jumpPx > discontinuityPx || midpointInvisible) {
@@ -706,9 +812,13 @@ function drawWorld(ctx, width, height, plan) {
                     }
                 }
 
-                segment.push(p);
+                if (segLen === segX.length) growSegment();
+                segX[segLen] = px;
+                segY[segLen] = py;
+                segLen += 1;
                 prevLng = lng;
                 prevLat = lat;
+                prevC = c;
             }
             flush(false);
         };
@@ -730,6 +840,26 @@ function getWorldLayerCacheKey(width, height) {
     const cLng = Number(state.center[1]).toFixed(precision);
     const countryColoring = getCountryColoringEnabled() ? 'on' : 'off';
     return `${width}x${height}:${state.theme}:${state.zoom.toFixed(2)}:${state.horizonKm}:${cLat}:${cLng}:${countryColoring}`;
+}
+
+// Everything the world layer depends on except the zoom. The horizon is not in
+// it: drawWorld ignores the horizon, the caller clips to it on every frame.
+function getWorldLayerBaseKey(width, height) {
+    const precision = state.isDragging ? 1 : 3;
+    const cLat = Number(state.center[0]).toFixed(precision);
+    const cLng = Number(state.center[1]).toFixed(precision);
+    const countryColoring = getCountryColoringEnabled() ? 'on' : 'off';
+    return `${width}x${height}:${state.theme}:${cLat}:${cLng}:${countryColoring}`;
+}
+
+// Draws the cached layer scaled from the zoom it was projected at to the
+// current zoom, about the canvas centre.
+function drawWorldLayerScaled(ctx, width, height) {
+    const ratio = state.zoom / state.worldLayerCache.zoom;
+    const w = width * ratio;
+    const h = height * ratio;
+    ctx.drawImage(state.worldLayerCache.canvas, (width - w) / 2, (height - h) / 2, w, h);
+    state.worldLayerScaled = true;
 }
 
 function getGridCellProjectionCacheKey(width, height) {
@@ -772,7 +902,26 @@ function drawWorldCached(ctx, width, height, plan) {
     const cacheKey = getWorldLayerCacheKey(width, height);
     if (state.worldLayerCache.key === cacheKey && state.worldLayerCache.canvas) {
         ctx.drawImage(state.worldLayerCache.canvas, 0, 0, width, height);
+        state.worldLayerScaled = false;
         return;
+    }
+
+    // During a zoom gesture only the zoom changes, so scale the cached bitmap
+    // instead of re-projecting on every step. Not across a size, theme, centre
+    // or coloring change (base key), and only while the scaled bitmap still
+    // covers the visible disc and is not magnified too far.
+    const baseKey = getWorldLayerBaseKey(width, height);
+    let layerZoom = state.zoom;
+    if (state.zoomGesture && state.worldLayerCache.canvas && state.worldLayerCache.baseKey === baseKey) {
+        const ratio = state.zoom / state.worldLayerCache.zoom;
+        const covers = ratio * Math.min(width, height) / 2 >= horizonDiscRadius(width, height);
+        if (covers && ratio <= ZOOM_GESTURE_MAX_UPSCALE) {
+            drawWorldLayerScaled(ctx, width, height);
+            return;
+        }
+        // Zooming out past the bitmap: project ahead of the gesture, so the
+        // next steps magnify this layer instead of re-projecting each time.
+        if (ratio < 1) layerZoom = clampAzimuthZoom(state.zoom / ZOOM_GESTURE_MAX_UPSCALE);
     }
 
     // During a drag the key changes every frame (fast drags move past the
@@ -795,6 +944,7 @@ function drawWorldCached(ctx, width, height, plan) {
 
     if (!layerCanvas) {
         drawWorld(ctx, width, height, plan);
+        state.worldLayerScaled = false;
         return;
     }
 
@@ -804,15 +954,26 @@ function drawWorldCached(ctx, width, height, plan) {
     const lctx = layerCanvas.getContext('2d');
     if (!lctx) {
         drawWorld(ctx, width, height, plan);
+        state.worldLayerScaled = false;
         return;
     }
 
     lctx.clearRect(0, 0, width, height);
-    drawWorld(lctx, width, height, plan);
+    drawWorld(lctx, width, height, plan, layerZoom);
 
-    state.worldLayerCache.key = cacheKey;
     state.worldLayerCache.canvas = layerCanvas;
+    state.worldLayerCache.zoom = layerZoom;
+    state.worldLayerCache.baseKey = baseKey;
+    if (layerZoom !== state.zoom) {
+        // A look-ahead layer is exact for no frame: no key, no drag reuse.
+        state.worldLayerCache.key = '';
+        state.worldLayerCache.at = 0;
+        drawWorldLayerScaled(ctx, width, height);
+        return;
+    }
+    state.worldLayerCache.key = cacheKey;
     state.worldLayerCache.at = Date.now();
+    state.worldLayerScaled = false;
     ctx.drawImage(layerCanvas, 0, 0, width, height);
 }
 
@@ -999,7 +1160,7 @@ function drawGrayline(ctx, width, height, dataNowMs) {
 
 // Test seam (same pattern as timeline.js/session-ring.js): the grayline cache
 // key machinery and the basemap draw steps without the full scene render.
-export const __internals = { state, drawGrayline, drawBackground, drawWorld, drawAzimuthIndicator, drawDxccLabels };
+export const __internals = { state, drawGrayline, drawBackground, drawWorld, drawWorldCached, drawAzimuthIndicator, drawDxccLabels };
 
 function drawAzimuthIndicator(ctx, width, height) {
     const centerX = width / 2;

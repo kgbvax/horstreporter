@@ -3,10 +3,15 @@ import { haversineKm } from '../static/utils.js';
 
 // Wrap (not replace) the solar helpers so recompute counts and the subsolar
 // time basis are observable while every other utils export stays real.
+// Lets a test switch the grayline overlay off (it is always on in the app), so
+// a scene render needs no pixel buffer.
+const grayline = vi.hoisted(() => ({ enabled: true }));
+
 vi.mock('../static/utils.js', async (importOriginal) => {
     const actual = await importOriginal();
     return {
         ...actual,
+        getGraylineEnabled: () => grayline.enabled && actual.getGraylineEnabled(),
         getSubsolarPoint: vi.fn((date) => actual.getSubsolarPoint(date))
     };
 });
@@ -829,6 +834,285 @@ describe('azimuth basemap tokens (shared with Mercator via map-tokens.js)', () =
         const fills = ctx.ops.filter(o => o.op === 'fill');
         expect(fills.length).toBeGreaterThan(0);
         expect(new Set(fills.map(o => o.fillStyle))).toEqual(new Set(['#fbf4ef']));
+    });
+
+    it('projects world vertices exactly like projectAeqdNormalized (precomputed trig path)', () => {
+        setCountryColoring(false);
+        const s = az.__internals.state;
+        s.center = [-33.9, 151.2];
+        s.zoom = 2.3;
+        s.worldGeoJson = worldFixture();
+        const ctx = makeStyleRecordingCtx();
+        const points = [];
+        ctx.moveTo = (x, y) => points.push([x, y]);
+        ctx.lineTo = (x, y) => points.push([x, y]);
+        az.__internals.drawWorld(ctx, 500, 300, { countryFillMap: new Map([['DEU', '#FEE5DA']]) });
+
+        const ring = s.worldGeoJson.features[0].geometry.coordinates[0];
+        const scale = (300 * 0.47 * 2.3) / Math.PI;
+        expect(points.length).toBe(ring.length);
+        ring.forEach(([lng, lat], i) => {
+            const p = az.projectAeqdNormalized(s.center, [lat, lng]);
+            expect(points[i][0]).toBeCloseTo(250 + p.x * scale, 6);
+            expect(points[i][1]).toBeCloseTo(150 - p.y * scale, 6);
+        });
+        // Drawing the same ring again (cached trig) gives the same points.
+        const first = points.splice(0);
+        az.__internals.drawWorld(ctx, 500, 300, { countryFillMap: new Map([['DEU', '#FEE5DA']]) });
+        expect(points).toEqual(first);
+    });
+
+    it('breaks a ring that passes the antipode instead of filling across the disc', () => {
+        setCountryColoring(false);
+        const s = az.__internals.state;
+        s.center = [0, 90];
+        s.worldGeoJson = worldFixture();
+        // A small square around the antipode (0, -90): every corner is visible,
+        // every edge midpoint is inside the hidden cap.
+        s.worldGeoJson.features[0].geometry.coordinates = [[[-91, 1], [-89, 1], [-89, -1], [-91, -1], [-91, 1]]];
+        const ctx = makeStyleRecordingCtx();
+        az.__internals.drawWorld(ctx, 400, 400, { countryFillMap: new Map([['DEU', '#FEE5DA']]) });
+        expect(ctx.ops.filter(o => o.op === 'fill')).toEqual([]);
+    });
+
+    it('renders once per animation frame while the window is resized', () => {
+        const s = az.__internals.state;
+        const frames = [];
+        const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { frames.push(cb); return frames.length; });
+        const wasAttached = s.resizeAttached;
+        const prevCanvas = s.canvas;
+        s.resizeAttached = false;
+        s.canvas = null;
+        const canvas = document.createElement('canvas');
+        canvas.id = 'azimuth-canvas';
+        canvas.getContext = () => null;
+        document.body.appendChild(canvas);
+        try {
+            az.initAzimuthCanvas();
+            for (let i = 0; i < 5; i += 1) window.dispatchEvent(new Event('resize'));
+            expect(raf).toHaveBeenCalledTimes(1);
+            frames.shift()();
+            window.dispatchEvent(new Event('resize'));
+            expect(raf).toHaveBeenCalledTimes(2);
+            frames.shift()();
+        } finally {
+            s.resizeAttached = wasAttached || s.resizeAttached;
+            s.canvas = prevCanvas;
+            raf.mockRestore();
+        }
+    });
+
+    describe('world layer during a zoom gesture', () => {
+        const W = 600;
+        const H = 400;
+        let layers;
+        let main;
+        let prev;
+
+        // Formats a draw op so two frames can be compared op by op.
+        const fmt = (name, args) => `${name}(${args.map((a) => (typeof a === 'number' ? a.toFixed(6) : (a?.tag || String(a)))).join(',')})`;
+
+        function makeLogCtx() {
+            const ctx = makeStyleRecordingCtx();
+            ctx.log = [];
+            for (const name of ['moveTo', 'lineTo', 'arc', 'fill', 'stroke', 'closePath', 'clearRect', 'fillRect', 'drawImage', 'fillText', 'clip']) {
+                ctx[name] = (...args) => { ctx.log.push(fmt(name, args)); };
+            }
+            return ctx;
+        }
+
+        class FakeOffscreenCanvas {
+            constructor(width, height) {
+                this.width = width;
+                this.height = height;
+                this.tag = 'layer';
+                this.ctx = makeLogCtx();
+                layers.push(this);
+            }
+            getContext() { return this.ctx; }
+        }
+
+        // One full projection = one clearRect on a world-layer canvas.
+        const projections = () => layers.reduce((n, l) => n + l.ctx.log.filter((o) => o.startsWith('clearRect')).length, 0);
+        // The world-layer ops of the last projection.
+        const lastLayerOps = () => {
+            const log = layers[layers.length - 1].ctx.log;
+            return log.slice(log.lastIndexOf(log.filter((o) => o.startsWith('clearRect')).pop()));
+        };
+
+        function frame() {
+            main.log.length = 0;
+            az.renderAzimuthScene({ spots: [{ locator: 'JO32', snr: 5, band: '20m', lat: 52.5, lng: 7 }], style: 'grid-snr' });
+            return main.log.slice();
+        }
+
+        function resetLayer() {
+            const s = az.__internals.state;
+            s.worldLayerCache = { key: '', canvas: null, at: 0, zoom: 0, baseKey: '' };
+            s.worldLayerScaled = false;
+            layers.length = 0;
+        }
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+            layers = [];
+            vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas);
+            grayline.enabled = false;
+            setCountryColoring(false);
+            const s = az.__internals.state;
+            prev = { canvas: s.canvas, ctx: s.ctx, enabled: s.enabled, sizeCache: s.canvasSizeCache };
+            const canvas = document.createElement('canvas');
+            Object.defineProperty(canvas, 'clientWidth', { value: W, configurable: true });
+            Object.defineProperty(canvas, 'clientHeight', { value: H });
+            main = makeLogCtx();
+            main.setTransform = () => {};
+            main.scale = () => {};
+            s.canvas = canvas;
+            s.ctx = main;
+            s.enabled = true;
+            s.center = [51, 10];
+            s.worldGeoJson = worldFixture();
+            s.zoomGesture = false;
+            resetLayer();
+            az.setAzimuthZoom(1.5);
+        });
+
+        afterEach(() => {
+            vi.runOnlyPendingTimers();
+            vi.useRealTimers();
+            vi.unstubAllGlobals();
+            grayline.enabled = true;
+            const s = az.__internals.state;
+            Object.assign(s, { canvas: prev.canvas, ctx: prev.ctx, enabled: prev.enabled, canvasSizeCache: prev.sizeCache });
+            s.zoomGesture = false;
+            s.worldLayerCache = { key: '', canvas: null, at: 0, zoom: 0, baseKey: '' };
+        });
+
+        // A fresh, full draw of the current state: the reference picture.
+        function freshFrame() {
+            resetLayer();
+            const ops = frame();
+            return { ops, layer: lastLayerOps() };
+        }
+
+        it('scales the cached bitmap on each wheel step and projects once after the gesture settles', () => {
+            frame();
+            expect(projections()).toBe(1);
+
+            const onSettle = vi.fn(() => frame());
+            const overlayOps = [];
+            for (let i = 1; i <= 6; i += 1) {
+                az.setAzimuthZoom(1.5 + i * 0.16, { gesture: true, onSettle });
+                vi.advanceTimersByTime(40);
+                const ops = frame();
+                const zoom = az.__internals.state.zoom;
+                const r = zoom / 1.5;
+                // The bitmap projected at zoom 1.5, scaled about the canvas centre.
+                expect(ops.filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, (W - W * r) / 2, (H - H * r) / 2, W * r, H * r])]);
+                overlayOps.push({ zoom, ops: ops.filter((o) => !o.startsWith('drawImage')) });
+            }
+            expect(projections()).toBe(1);
+            expect(onSettle).not.toHaveBeenCalled();
+
+            vi.advanceTimersByTime(200);
+            expect(onSettle).toHaveBeenCalledTimes(1);
+            expect(projections()).toBe(2);
+            const settled = { ops: main.log.slice(), layer: lastLayerOps() };
+            // A later frame hits the exact cache.
+            expect(frame()).toEqual(settled.ops);
+            expect(projections()).toBe(2);
+
+            // The settled frame is the same picture as a fresh full draw.
+            const fresh = freshFrame();
+            expect(settled.ops).toEqual(fresh.ops);
+            expect(settled.layer).toEqual(fresh.layer);
+            expect(settled.ops.filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, 0, 0, W, H])]);
+
+            // Everything above the world layer was exact on every gesture frame.
+            for (const step of overlayOps) {
+                az.setAzimuthZoom(step.zoom);
+                expect(step.ops).toEqual(freshFrame().ops.filter((o) => !o.startsWith('drawImage')));
+            }
+        });
+
+        it('projects ahead once when zooming out, then exactly once after the gesture', () => {
+            az.setAzimuthZoom(4);
+            frame();
+            expect(projections()).toBe(1);
+
+            let lookAheadZoom = 0;
+            for (let i = 1; i <= 6; i += 1) {
+                az.setAzimuthZoom(4 - i * 0.16, { gesture: true });
+                vi.advanceTimersByTime(40);
+                const ops = frame();
+                // One bitmap, scaled about the centre, that covers the visible
+                // disc (radius 0.47 * H - 12) and is magnified at most 2x.
+                const cache = az.__internals.state.worldLayerCache;
+                const r = az.__internals.state.zoom / cache.zoom;
+                expect(r * H / 2).toBeGreaterThanOrEqual(0.47 * H - 12);
+                expect(r).toBeLessThanOrEqual(2);
+                expect(ops.filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, (W - W * r) / 2, (H - H * r) / 2, W * r, H * r])]);
+                // The first steps still fit the bitmap; then one look-ahead,
+                // projected at half the zoom of its step.
+                expect(projections()).toBe(cache.zoom === 4 ? 1 : 2);
+                if (cache.zoom !== 4 && !lookAheadZoom) {
+                    lookAheadZoom = cache.zoom;
+                    expect(lookAheadZoom).toBeCloseTo(az.__internals.state.zoom / 2, 9);
+                }
+            }
+            expect(az.__internals.state.worldLayerCache.zoom).toBe(lookAheadZoom);
+            expect(projections()).toBe(2);
+
+            // Without onSettle the runtime renders the exact frame itself.
+            main.log.length = 0;
+            vi.advanceTimersByTime(200);
+            expect(projections()).toBe(3);
+            const settled = { ops: main.log.slice(), layer: lastLayerOps() };
+            const fresh = freshFrame();
+            expect(settled.ops).toEqual(fresh.ops);
+            expect(settled.layer).toEqual(fresh.layer);
+        });
+
+        it('does not reuse the bitmap across a centre, theme, coloring or size change, or outside a gesture', () => {
+            frame();
+            const step = (mutate) => {
+                const before = projections();
+                mutate();
+                az.setAzimuthZoom(az.__internals.state.zoom + 0.1, { gesture: true });
+                const ops = frame();
+                expect(projections()).toBe(before + 1);
+                expect(ops.filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, 0, 0, W, H])]);
+            };
+            step(() => az.setAzimuthCenter([40, -3]));
+            step(() => { document.body.setAttribute('data-theme', 'dark'); az.setAzimuthTheme('dark'); });
+            step(() => { document.getElementById('show-country-coloring').checked = true; });
+            // A new canvas size: the main draw moves to the new width.
+            const before = projections();
+            Object.defineProperty(az.__internals.state.canvas, 'clientWidth', { value: W + 100 });
+            az.setAzimuthZoom(az.__internals.state.zoom + 0.1, { gesture: true });
+            expect(frame().filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, 0, 0, W + 100, H])]);
+            expect(projections()).toBe(before + 1);
+
+            // A zoom that is not part of a gesture (button, keyboard) stays exact.
+            vi.advanceTimersByTime(200);
+            const settledAt = projections();
+            az.setAzimuthZoom(az.__internals.state.zoom + 0.2);
+            expect(frame().filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, 0, 0, W + 100, H])]);
+            expect(projections()).toBe(settledAt + 1);
+        });
+
+        it('re-projects when a zoom-in would magnify the bitmap more than 2x, and skips the settle render after an exact frame', () => {
+            az.setAzimuthZoom(1);
+            frame();
+            const onSettle = vi.fn();
+            az.setAzimuthZoom(2.5, { gesture: true, onSettle });
+            const ops = frame();
+            expect(projections()).toBe(2);
+            expect(ops.filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, 0, 0, W, H])]);
+            vi.advanceTimersByTime(200);
+            expect(onSettle).not.toHaveBeenCalled();
+            expect(projections()).toBe(2);
+        });
     });
 
     it('uses the same country palette as the Mercator overlay (utils.js)', async () => {

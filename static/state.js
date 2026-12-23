@@ -33,6 +33,11 @@ export const state = {
     // for, and whether the stream was closed on purpose while the tab was
     // hidden (it reopens with `since=streamLastId` when the tab returns).
     streamLastId: null,
+    // What the client holds up to streamLastId: the filter and area radius of
+    // the last connection that finished its history dump (history_end). A
+    // resume sends these as prev_*, not the filter of a connection that was
+    // replaced before its dump ended.
+    streamConfirmed: null,
     streamedParams: null,
     streamSuspended: false,
     // Server answer to the last resume request ("delta" | "full" | null).

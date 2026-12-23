@@ -138,6 +138,33 @@ describe('Band stats summary', () => {
         expect(summary.querySelector('.band-lab-summary-reco').textContent).toBe('No clear best band yet');
     });
 
+    it('keeps refreshing dx_conditions while the live window is empty', async () => {
+        vi.useFakeTimers();
+        try {
+            payload = { status: 'yellow', overall_score: 48, confidence: 72, bands: [{ band: '20m', status: 'yellow' }] };
+            mountFixture('JO64');
+            setBandLabVisible(true);
+            await flushMicrotasks();
+            expect(fetch).toHaveBeenCalledTimes(1);
+
+            // No spots arrive, so nothing calls updateBandLab: the panel's own
+            // timer must refetch once the 15 s interval has passed.
+            payload = { status: 'red', overall_score: 12, confidence: 72, bands: [{ band: '20m', status: 'red' }] };
+            await vi.advanceTimersByTimeAsync(10000);
+            expect(fetch).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(10000);
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(document.querySelector('.band-lab-decision-badge').textContent).toBe('Poor: not much to expect right now');
+
+            // A closed panel stops polling.
+            setBandLabVisible(false);
+            await vi.advanceTimersByTimeAsync(60000);
+            expect(fetch).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('asks for a locator when none is set', () => {
         mountFixture('');
         setBandLabVisible(true);
