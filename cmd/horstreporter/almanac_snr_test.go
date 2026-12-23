@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Almanac SNR share (plan KTD13): ingest counters, schema, fold histograms,
@@ -543,7 +548,7 @@ func TestAlmanacWSPRSNRBins(t *testing.T) {
 	if m.Hist[k] == nil {
 		t.Fatalf("no histogram stored for %+v", k)
 	}
-	enc := almanacSparseEncode(m.Counts[k], m.Hist[k])
+	enc := almanacSparseEncode(m.Counts[k], m.hist(k))
 	var dense [almanacSeasonCountsLen]byte
 	var hist [almanacSeasonCountsLen]almanacSNRHist
 	if err := almanacSparseDecodeHist(enc, &dense, &hist); err != nil {
@@ -552,5 +557,187 @@ func TestAlmanacWSPRSNRBins(t *testing.T) {
 	p := almanacSegmentOffset(3) + 20
 	if dense[p] != 6 || hist[p] != (almanacSNRHist{1, 2, 0, 0, 0, 3}) {
 		t.Fatalf("WSPR cell: %d %v", dense[p], hist[p])
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Busy cells: bins above 255 are scaled together, not clamped one by one
+// ---------------------------------------------------------------------------
+
+func TestAlmanacSNRHistScaleKeepsShares(t *testing.T) {
+	// 3000 SNR spots: 300 / 600 / 900 / 700 / 400 / 100 per bin.
+	h := almanacSNRHistFromCounts(3000, [almanacSNRTiers]int64{2700, 2100, 1200, 500, 100})
+	if h != (almanacSNRHist{85, 170, 255, 198, 113, 28}) {
+		t.Fatalf("scaled hist = %v", h)
+	}
+	for tier, want := range []float64{0.9, 0.7, 0.4, 500.0 / 3000, 100.0 / 3000} {
+		if got := float64(h.atLeast(tier)) / float64(h.total()); math.Abs(got-want) > 0.005 {
+			t.Fatalf("share at tier %d = %.4f, want %.4f (hist %v)", tier, got, want, h)
+		}
+	}
+	// Every bin above 255: the share still follows the real distribution.
+	h = almanacSNRHistFromCounts(21000, [almanacSNRTiers]int64{20000, 18000, 15000, 11000, 6000})
+	if got := float64(h.atLeast(4)) / float64(h.total()); math.Abs(got-6000.0/21000) > 0.005 {
+		t.Fatalf("all-bins-busy share = %.4f (hist %v)", got, h)
+	}
+	// A small bin next to a busy one keeps min(count, k): the open test
+	// (≥ k) reads the same as from the raw counters.
+	h = almanacSNRHistFromCounts(5003, [almanacSNRTiers]int64{3, 3, 3, 3, 1})
+	if h != (almanacSNRHist{255, 0, 0, 0, 2, 1}) || h.atLeast(3) != 3 || h.atLeast(4) != 1 {
+		t.Fatalf("small bins = %v", h)
+	}
+	// Up to 255 per bin nothing changes; a scaled bin never exceeds its count.
+	if h = almanacSNRHistFromCounts(260, [almanacSNRTiers]int64{5, 4, 3, 2, 1}); h != (almanacSNRHist{255, 1, 1, 1, 1, 1}) {
+		t.Fatalf("exact hist = %v", h)
+	}
+	if h = almanacSNRHistScale(&[almanacSNRBins]int64{1 << 60, -4, 3, 1, 0, 300}); h != (almanacSNRHist{255, 0, 2, 1, 0, 2}) {
+		t.Fatalf("extreme hist = %v", h)
+	}
+}
+
+// TestAlmanacWSPRBusyCellScaledOnce: a WSPR cell sums many (rx4, tx4) rows;
+// it is scaled once from the full sums, not saturated add by add.
+func TestAlmanacWSPRBusyCellScaledOnce(t *testing.T) {
+	ym := 202608
+	m := newAlmanacWSPRMonth("JO32", []string{"JO32"}, ym, false)
+	first, _ := almanacWSPRMonthDays(ym)
+	for i := 0; i < 100; i++ { // 100 rows of 9 / 3 / 0 / 0 / 0 / 6 spots
+		m.addRing(first, almanacWSPRAggRow{Slot: 20, Band: 14, Rx4: "JO32", Tx4: "FN20", C: 18, H: []almanacWSPRInt{9, 3, 0, 0, 0, 6}})
+	}
+	k := almanacSegKey{Grid4: "JO32", Band: "20m", Region: almanacWSPRRegion("FN20")}
+	hist := m.hist(k)
+	if hist == nil {
+		t.Fatal("no histogram")
+	}
+	if got := hist[almanacSegmentOffset(1)+20]; got != (almanacSNRHist{255, 85, 0, 0, 0, 170}) {
+		t.Fatalf("WSPR busy cell = %v, want the 900/300/0/0/0/600 ratios", got)
+	}
+	if m.hist(almanacSegKey{Grid4: "JO32", Band: "40m", Region: "NA"}) != nil {
+		t.Fatal("a key without SNR data must have no histogram")
+	}
+}
+
+// TestAlmanacBusyTailDayWeighsLikeFoldedDay: a busy day gives the same
+// pooled share whether it is read from the daily tail or after its fold
+// (the tail rows are scaled like the folded cells).
+func TestAlmanacBusyTailDayWeighsLikeFoldedDay(t *testing.T) {
+	win := almanacWindowFor(aggTestNow.Unix())
+	const slot, tier = 20, 4 // tier 4: ≥ 0 dB
+	busy := win.Today - 2    // the first day after the watermark
+	share := func(folded bool) uint16 {
+		f := newAggWorld()
+		f.activeAllBands("JO32", win.Start, win.Today, allSlots())
+		f.snrSince, f.hasSNRSince = win.Start, true
+		for d := win.Start; d < win.Today; d++ {
+			if d != busy {
+				f.addSNR("JO32", "20m", "NA", d, slot, 4, 3) // quiet days: all ≥ 0 dB
+			}
+		}
+		f.addSNR("JO32", "20m", "NA", busy, slot, 2900, -12)
+		f.addSNR("JO32", "20m", "NA", busy, slot, 100, 3)
+		if folded {
+			f.foldDay(busy)
+		}
+		for _, l := range computeAggTier(t, f, tier).Lanes {
+			if l.Band == "20m" && l.Region == "NA" {
+				return l.Share[slot]
+			}
+		}
+		t.Fatal("lane missing")
+		return 0
+	}
+	tail, folded := share(false), share(true)
+	if tail == 0 || tail != folded {
+		t.Fatalf("share code from the tail = %d, after the fold = %d; want equal", tail, folded)
+	}
+}
+
+// TestAlmanacTailSNRScaleAgainstPostgres checks that the tier tail SQL scales
+// each daily row exactly like almanacSNRHistFromCounts. It runs on a TEMP
+// table, so any database will do:
+// HORST_TEST_POSTGRES_DSN=postgres://... go test -run TailSNRScaleAgainstPostgres
+func TestAlmanacTailSNRScaleAgainstPostgres(t *testing.T) {
+	dsn := os.Getenv("HORST_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set HORST_TEST_POSTGRES_DSN to a scratch database")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, `CREATE TEMP TABLE dx_region_baseline_daily (
+		target_grid4 TEXT, band TEXT, region TEXT, day_index BIGINT, slot_of_day INTEGER, spot_count INTEGER,
+		snr_spots INTEGER NOT NULL DEFAULT 0, snr_ge_m20 INTEGER NOT NULL DEFAULT 0, snr_ge_m15 INTEGER NOT NULL DEFAULT 0,
+		snr_ge_m10 INTEGER NOT NULL DEFAULT 0, snr_ge_m5 INTEGER NOT NULL DEFAULT 0, snr_ge_0 INTEGER NOT NULL DEFAULT 0)`); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		n  int64
+		ge [almanacSNRTiers]int64
+	}
+	rows := []row{
+		{3000, [almanacSNRTiers]int64{2700, 2100, 1200, 500, 100}},
+		{21000, [almanacSNRTiers]int64{20000, 18000, 15000, 11000, 6000}},
+		{5003, [almanacSNRTiers]int64{3, 3, 3, 3, 1}},
+		{10, [almanacSNRTiers]int64{9, 7, 7, 4, 3}},
+		{2, [almanacSNRTiers]int64{5, 1, 0, 0, 0}}, // inconsistent
+		{0, [almanacSNRTiers]int64{}},
+		{2000000000, [almanacSNRTiers]int64{1999999999, 1000000000, 400, 256, 255}},
+	}
+	rng := rand.New(rand.NewSource(7))
+	for i := 0; i < 300; i++ {
+		var r row
+		prev := rng.Int63n(4000)
+		r.n = prev
+		for b := range r.ge {
+			prev = rng.Int63n(prev + 1)
+			r.ge[b] = prev
+		}
+		rows = append(rows, r)
+	}
+	// One row per slot of one square, so each SQL group is one daily row;
+	// the last two rows share a slot in two squares of the ring (summed).
+	for i, r := range rows {
+		grid, slot := "JO32", i
+		if i == len(rows)-1 {
+			grid, slot = "JO33", i-1
+		}
+		if _, err := conn.Exec(ctx, `INSERT INTO dx_region_baseline_daily VALUES ($1,'20m','NA',100,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			grid, slot, r.n+1, r.n, r.ge[0], r.ge[1], r.ge[2], r.ge[3], r.ge[4]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tier := 0; tier < almanacSNRTiers; tier++ {
+		want := map[int][2]int64{}
+		for i, r := range rows {
+			slot := i
+			if i == len(rows)-1 {
+				slot = i - 1
+			}
+			h := almanacSNRHistFromCounts(r.n, r.ge)
+			w := want[slot]
+			want[slot] = [2]int64{w[0] + int64(h.total()), w[1] + int64(h.atLeast(tier))}
+		}
+		tx := &pgAlmanacReadTx{snrColumns: true}
+		if tx.tx, err = conn.Begin(ctx); err != nil {
+			t.Fatal(err)
+		}
+		seen := 0
+		err := tx.tailCounts(ctx, []string{"JO32", "JO33"}, []int32{0, 0}, []string{"20m"}, 99, 100, 100, tier,
+			func(_ int, _, _ string, _ int64, slot int, _, snr, ge int64) {
+				seen++
+				if w := want[slot]; snr != w[0] || ge != w[1] {
+					t.Errorf("tier %d slot %d: SQL (snr %d, ge %d), Go (snr %d, ge %d)", tier, slot, snr, ge, w[0], w[1])
+				}
+			})
+		_ = tx.tx.Rollback(ctx)
+		if err != nil {
+			t.Fatalf("tier %d: %v", tier, err)
+		}
+		if seen != len(want) {
+			t.Fatalf("tier %d: %d groups, want %d", tier, seen, len(want))
+		}
 	}
 }

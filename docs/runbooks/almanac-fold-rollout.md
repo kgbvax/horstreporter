@@ -124,9 +124,10 @@ Run this before enabling the fold. It needs no new tables.
    (`rows_over_toast`) get Postgres' default compression on top.
 
 4. SNR histograms (encoding v2, plan KTD13; target ≤ 3.5 GB/year). Since the
-   SNR share release every cell also stores a mask byte plus one saturating
-   byte per non-empty SNR bin ([<−20], [−20,−15), [−15,−10), [−10,−5),
-   [−5,0), [≥0] dB), so `bytes/cell ≈ varint(gap) + 2 + bins`. Unit-test
+   SNR share release every cell also stores a mask byte plus one byte per
+   non-empty SNR bin ([<−20], [−20,−15), [−15,−10), [−10,−5), [−5,0),
+   [≥0] dB; a cell with a bin above 255 stores all six scaled by 255/max,
+   so the shares between the bins stay right), so `bytes/cell ≈ varint(gap) + 2 + bins`. Unit-test
    estimate (`TestAlmanacSparseV2SizingEstimate`, 95-cell row, 2.5 bins/cell
    avg): +308 B/row (3.24 B/cell) → ≈2.9 GB/year incl. the v1 baseline above.
    Cells before the SNR start (and DX-cluster-only cells) cost +1 B (mask 0).

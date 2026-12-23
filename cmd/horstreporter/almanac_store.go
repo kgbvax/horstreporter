@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -130,15 +132,45 @@ const (
 		SELECT day_index FROM almanac_lost_days WHERE day_index BETWEEN $1 AND $2`
 )
 
-// almanacTailCountsSQLFor is almanacTailCountsSQL summing snr_spots and the
-// tier's snr_ge_* column (a fixed whitelist, never user text) when tier ≥ 0
-// and the SNR columns exist; otherwise the SNR sums stay 0.
+// almanacTailCountsSQLFor is almanacTailCountsSQL summing the SNR-carrying
+// spots and the spots at or above the tier's floor (the snr_* counter
+// columns: a fixed whitelist, never user text) when tier ≥ 0 and the SNR
+// columns exist; otherwise the SNR sums stay 0. Each daily row is scaled like
+// a folded cell (almanacTailSNRExprs) before the ring sum, so tail days and
+// folded days weigh the same in a pooled share.
 func almanacTailCountsSQLFor(tier int, snrColumns bool) string {
 	if tier < 0 || tier >= almanacSNRTiers || !snrColumns {
 		return almanacTailCountsSQL
 	}
-	return strings.Replace(almanacTailCountsSQL, "0::bigint, 0::bigint",
-		"SUM(d.snr_spots)::bigint, SUM(d."+regionSNRColumnNames[1+tier]+")::bigint", 1)
+	lateral, total, atLeast := almanacTailSNRExprs(tier)
+	s := strings.Replace(almanacTailCountsSQL, "0::bigint, 0::bigint",
+		"SUM("+total+")::bigint, SUM("+atLeast+")::bigint", 1)
+	return strings.Replace(s, "WHERE d.band", lateral+"\n\t\tWHERE d.band", 1)
+}
+
+// almanacTailSNRExprs is almanacSNRHistFromCounts in SQL for one daily row d:
+// the LATERAL joins yielding the six disjoint bins (h.b0..h.b5, negative = 0)
+// and their scale divisor x.mx = max(bins, 255), then the row's scaled bin
+// total and the scaled bins at or above the tier's floor.
+func almanacTailSNRExprs(tier int) (lateral, total, atLeast string) {
+	var bins, names, all, ge []string
+	for b := 0; b < almanacSNRBins; b++ {
+		diff := "d." + regionSNRColumnNames[b]
+		if b+1 < almanacSNRBins {
+			diff += " - d." + regionSNRColumnNames[b+1]
+		}
+		name := "h.b" + strconv.Itoa(b)
+		bins = append(bins, "GREATEST("+diff+", 0)::bigint AS b"+strconv.Itoa(b))
+		names = append(names, name)
+		scaled := fmt.Sprintf("GREATEST((%s * 255 + x.mx / 2) / x.mx, LEAST(%s, %d))", name, name, almanacSNRHistKeep)
+		all = append(all, scaled)
+		if b > tier {
+			ge = append(ge, scaled)
+		}
+	}
+	lateral = "CROSS JOIN LATERAL (SELECT " + strings.Join(bins, ", ") + ") h\n" +
+		"\t\tCROSS JOIN LATERAL (SELECT GREATEST(" + strings.Join(names, ", ") + ", 255) AS mx) x"
+	return lateral, strings.Join(all, " + "), strings.Join(ge, " + ")
 }
 
 // pgAlmanacReadStore is the Postgres almanacReadStore. snrColumns reports

@@ -498,21 +498,22 @@ func (s *almanacService) seasonValid(e *almanacSeasonEntry, now time.Time, today
 
 // getSeason returns the drill-down for (grid4, band, region) at SNR tier
 // (-1 = any SNR) and the landing view's radius, reading Postgres only when
-// the cache can't serve it.
-func (s *almanacService) getSeason(grid4, band, region string, tier int) (*almanacSeason, error) {
+// the cache can't serve it. ctx only bounds the wait for the slow path.
+func (s *almanacService) getSeason(ctx context.Context, grid4, band, region string, tier int) (*almanacSeason, error) {
 	if s == nil || s.store == nil || s.season == nil {
 		return nil, errAlmanacUnavailable
 	}
-	radius, err := s.typicalRadius(grid4) // landing typical part → radius (cached)
+	radius, err := s.typicalRadius(ctx, grid4) // landing typical part → radius (cached)
 	if err != nil {
 		return nil, err
 	}
-	now := s.now()
-	today := utcDayIndex(now.Unix())
 	key := almanacCacheKey(grid4, tier) + "|" + band + "|" + region
 	c := s.season
 
+	var now time.Time
 	check := func() (*almanacSeason, bool, error) {
+		now = s.now()
+		today := utcDayIndex(now.Unix())
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		e := c.entry(key)
@@ -524,18 +525,26 @@ func (s *almanacService) getSeason(grid4, band, region string, tier int) (*alman
 		}
 		return nil, false, nil
 	}
-	if res, done, err := check(); done {
-		return res, err
+	var release func()
+	for release == nil {
+		if res, done, err := check(); done {
+			return res, err
+		}
+		var st almanacSlowState
+		// "season|": apart from the /api/almanac keys of the same area.
+		if release, st = s.acquireSlow(ctx, "season|"+key, false); st == almanacSlowCancelled {
+			return nil, errAlmanacUnavailable
+		}
 	}
-	s.slow.Lock()
-	defer s.slow.Unlock()
+	defer release()
+	// Re-check with the clock read after the wait (as get).
 	if res, done, err := check(); done {
 		return res, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.queryTimeout)
+	qctx, cancel := context.WithTimeout(context.Background(), s.queryTimeout)
 	defer cancel()
-	res, err := readAlmanacSeason(ctx, s.store, grid4, radius, band, region, now, s.wsprCoverage, tier)
+	res, err := readAlmanacSeason(qctx, s.store, grid4, radius, band, region, now, s.wsprCoverage, tier)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -682,7 +691,7 @@ func (s *almanacService) ServeSeason(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := s.getSeason(area.Grid4, band, region, tier)
+	res, err := s.getSeason(r.Context(), area.Grid4, band, region, tier)
 	if err != nil {
 		writeAlmanacUnavailable(w, err)
 		return

@@ -35,6 +35,13 @@ const historyMaxSpanSeconds = int64(24 * 60 * 60)
 // client its bundle is partial.
 const historyMaxSpotCount = 50_000
 
+// historyArchiveRowLimit bounds the rows one archive query reads (newest
+// first). The query's target filter is a superset of the spot match and the
+// client's band / SNR filters apply afterwards, so it is twice the payload
+// ceiling. Without it a 24h window of a busy square put every matching row
+// (hundreds of MB) in memory before the bundle was cut to historyMaxSpotCount.
+const historyArchiveRowLimit = 2 * historyMaxSpotCount
+
 // historyRatePerHour bounds /api/history requests per client IP. A 24h
 // animated session legitimately walks ~24 one-hour chunks (plus prefetch);
 // 120/h keeps well ahead of that while still bounding abuse. Bundles are far
@@ -45,7 +52,8 @@ const historyRatePerHour = 120
 // historyMaxConcurrent caps simultaneous in-flight /api/history requests
 // globally. Each holds a Postgres connection (archive path) for up to
 // historyQueryTimeout; the ceiling keeps a stampede of parallel fetches from
-// starving the ingest/baseline flush paths on the memory-constrained prod box.
+// starving the ingest/baseline flush paths on the memory-constrained prod box
+// (the pool keeps dxPoolMinConns − historyMaxConcurrent connections for them).
 // 4 covers a scrubbing session (rapid slider steps overlap ~2 queries) plus a
 // prefetch, with headroom for a second operator.
 const historyMaxConcurrent = 4
@@ -261,15 +269,15 @@ func historyMessagesFromHub(t0, t1 int64) []MQTTMessage {
 	// hub.history is appended in ingest order, which for backfilled rows is
 	// not necessarily time order — copy the window, then sort by T so the
 	// bundle is chronological (the frontend timeline slices it by time).
-	idx := sort.Search(len(hub.history), func(i int) bool {
-		return hub.history[i].T >= t0
-	})
+	// The view may start before t0 (historyWindowStartLocked), so filter on
+	// T at both ends.
+	idx := historyWindowStartLocked(t0)
 	window := hub.windowFromLocked(idx)
 	hub.RUnlock()
 
 	out := make([]MQTTMessage, 0, len(window))
 	for _, m := range window {
-		if m.T <= t1 {
+		if m.T >= t0 && m.T <= t1 {
 			out = append(out, m)
 		}
 	}
@@ -325,9 +333,12 @@ func resolveHistoryRange(r *http.Request, now int64) (t0, t1 int64) {
 
 // historyCacheKey canonicalizes the effective request (post-validation) so
 // equivalent spellings share cache entries.
-func historyCacheKey(qth string, t0, t1 int64, filter streamClientFilter, rings int) string {
+func historyCacheKey(qth string, surroundings bool, t0, t1 int64, filter streamClientFilter, rings int) string {
 	var b strings.Builder
 	b.WriteString(qth)
+	b.WriteByte('|')
+	// surroundings widens the matched square set (historyClientFilter).
+	b.WriteString(strconv.FormatBool(surroundings))
 	b.WriteByte('|')
 	b.WriteString(strconv.FormatInt(t0, 10))
 	b.WriteByte('|')
@@ -370,7 +381,8 @@ func encodeHistoryBody(resp *historyResponse) ([]byte, error) {
 
 // loadHistoryMessages prefers the Postgres archive (token pushdown); a nil
 // store returns (nil, nil) and the handler falls back to hub.history.
-func loadHistoryMessages(t0, t1 int64, tokens []string) ([]MQTTMessage, error) {
+// A package variable so tests can stand in for the archive.
+var loadHistoryMessages = func(t0, t1 int64, tokens []string) ([]MQTTMessage, error) {
 	if dxBaseline != nil && dxBaseline.HasSpotStore() {
 		return dxBaseline.LoadSpotsRangeForTargets(t0, t1, tokens)
 	}
@@ -391,7 +403,7 @@ func historyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().Unix()
-	qth, _ := resolveQTHQuery(r)
+	qth, surroundings := resolveQTHQuery(r)
 	if qth == "" {
 		http.Error(w, "qth required", http.StatusBadRequest)
 		return
@@ -413,7 +425,7 @@ func historyHandler(w http.ResponseWriter, r *http.Request) {
 	if client.areaActive {
 		rings = client.areaRings
 	}
-	cacheKey := historyCacheKey(qth, t0, t1, filter, rings)
+	cacheKey := historyCacheKey(qth, surroundings, t0, t1, filter, rings)
 	if body, ok := historyBundleCache.get(cacheKey); ok {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Encoding", "gzip")
@@ -437,6 +449,7 @@ func historyHandler(w http.ResponseWriter, r *http.Request) {
 		logInfo("history: archive load failed (%v), falling back to hub.history", err)
 		msgs = nil
 	}
+	archive := msgs != nil
 	if msgs == nil {
 		// No Postgres store (nil, nil) or archive error: fall back to the
 		// in-memory window. hub.history only retains its rolling window, so
@@ -469,7 +482,8 @@ func historyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	spots := historySpotsFromMessages(client, filter, msgs)
-	truncated := false
+	// An archive result at the row limit lost its oldest rows.
+	truncated := archive && len(msgs) >= historyArchiveRowLimit
 	if len(spots) > historyMaxSpotCount {
 		// Truncate oldest-first: keep the newest spots (chronology preserved,
 		// live edge intact), flag it to the client.

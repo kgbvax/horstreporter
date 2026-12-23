@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -652,24 +651,40 @@ func main() {
 			Prompt:     autocert.AcceptTOS,
 			HostPolicy: autocert.HostWhitelist(*domain),
 		}
-		server := &http.Server{
-			Addr:      ":" + *port,
-			TLSConfig: m.TLSConfig(),
-			Handler:   appHandler,
-		}
+		server := newHTTPServer(":"+*port, appHandler)
+		server.TLSConfig = m.TLSConfig()
 		if err := server.ListenAndServeTLS("", ""); err != nil {
 			logFatal("HTTPS server failed: %v", err)
 		}
 	} else if *certFile != "" && *keyFile != "" {
 		logInfo("HorstReporter starting HTTPS server with provided certs on port %s...", *port)
-		if err := http.ListenAndServeTLS(":"+*port, *certFile, *keyFile, appHandler); err != nil {
+		if err := newHTTPServer(":"+*port, appHandler).ListenAndServeTLS(*certFile, *keyFile); err != nil {
 			logFatal("HTTPS server failed: %v", err)
 		}
 	} else {
 		logInfo("HorstReporter starting HTTP server on port %s...", *port)
-		if err := http.ListenAndServe(":"+*port, appHandler); err != nil {
+		if err := newHTTPServer(":"+*port, appHandler).ListenAndServe(); err != nil {
 			logFatal("HTTP server failed: %v", err)
 		}
+	}
+}
+
+// Read-side limits for the public listeners: they bound slow-header
+// (slowloris) and idle keep-alive connections. There is deliberately no
+// ReadTimeout / WriteTimeout — those cover the whole request and would cut
+// the long-lived /api/stream response; the stream sets its own per-write
+// deadline (streamWriteTimeout).
+const (
+	httpReadHeaderTimeout = 10 * time.Second
+	httpIdleTimeout       = 120 * time.Second
+)
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		IdleTimeout:       httpIdleTimeout,
 	}
 }
 
@@ -682,9 +697,10 @@ func pruneLiveHistory(now int64, retentionMinutes int) {
 	hub.Lock()
 	defer hub.Unlock()
 
-	keepIdx := sort.Search(len(hub.history), func(i int) bool {
-		return hub.history[i].T >= cutoff
-	})
+	// History is in arrival order, not T order: prune at cutoff minus the
+	// ordering slack so a late-arriving old report cannot hide in-retention
+	// spots that arrived before it (see historyWindowStartLocked).
+	keepIdx := historyWindowStartLocked(cutoff)
 
 	if keepIdx == len(hub.history) {
 		if len(hub.history) > 0 {

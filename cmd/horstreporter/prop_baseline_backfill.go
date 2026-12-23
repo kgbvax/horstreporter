@@ -26,8 +26,9 @@ import (
 //   - 30s statement timeout per chunk + inter-chunk sleep;
 //   - resumable via dx_meta cursor; INSERT ... ON CONFLICT DO NOTHING so a
 //     restart is idempotent and the ensure-time WSPR seed always wins;
-//   - aborts after 2 consecutive chunk failures, leaving the cursor for the
-//     next restart.
+//   - a failed chunk is retried; after 2 failures in a row the job aborts with
+//     the cursor still before that day, so the next restart repeats the day
+//     and no (source × day) is skipped.
 
 const (
 	propBaselineBackfillDays          = 45
@@ -85,32 +86,55 @@ func (s *dxPostgresStore) runPropBaselineBackfill(ctx context.Context) error {
 		sources = append(sources, p)
 	}
 
-	consecutiveFailures := 0
+	err = walkPropBaselineBackfillDays(startDay, today, sources, propBaselineChunkSleep,
+		func(prof propIntelSourceProfile, dayStart, dayEnd int64) error {
+			return s.backfillPropBaselineChunk(ctx, prof, dayStart, dayEnd)
+		},
+		func(day int64) error {
+			_, err := s.pool.Exec(ctx, `
+				INSERT INTO dx_meta (k, v) VALUES ($1, $2)
+				ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v
+			`, propBaselineMetaCursorKey, strconv.FormatInt(day, 10))
+			return err
+		})
+	if err != nil {
+		return err
+	}
+	return s.markPropBaselineBackfillDone(ctx)
+}
+
+// walkPropBaselineBackfillDays runs chunk for every (day × source) from
+// startDay to today and saves the cursor after each day whose chunks all
+// succeeded. A failed chunk is retried (chunks are idempotent); when it fails
+// propBaselineMaxChunkFailures times in a row the walk stops with an error
+// before the cursor reaches that day, so the caller must not mark the job
+// done. The chunk and cursor writers are injected for tests.
+func walkPropBaselineBackfillDays(startDay, today int64, sources []propIntelSourceProfile, pause time.Duration,
+	chunk func(prof propIntelSourceProfile, dayStart, dayEnd int64) error, saveCursor func(day int64) error) error {
 	for day := startDay; day <= today; day++ {
 		dayStart := day * 86400
 		dayEnd := dayStart + 86400
 		for _, prof := range sources {
-			if err := s.backfillPropBaselineChunk(ctx, prof, dayStart, dayEnd); err != nil {
-				consecutiveFailures++
-				logInfo("prop baseline backfill chunk failed (source=%s day=%d, failures=%d): %v",
-					prof.PublicName, day, consecutiveFailures, err)
-				if consecutiveFailures >= propBaselineMaxChunkFailures {
-					return fmt.Errorf("aborting after %d consecutive chunk failures (cursor day retained)", consecutiveFailures)
+			for failures := 0; ; {
+				err := chunk(prof, dayStart, dayEnd)
+				time.Sleep(pause)
+				if err == nil {
+					break
 				}
-			} else {
-				consecutiveFailures = 0
+				failures++
+				logInfo("prop baseline backfill chunk failed (source=%s day=%d, failures=%d): %v",
+					prof.PublicName, day, failures, err)
+				if failures >= propBaselineMaxChunkFailures {
+					return fmt.Errorf("aborting after %d consecutive chunk failures (cursor day retained)", failures)
+				}
 			}
-			time.Sleep(propBaselineChunkSleep)
 		}
-		if _, err := s.pool.Exec(ctx, `
-			INSERT INTO dx_meta (k, v) VALUES ($1, $2)
-			ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v
-		`, propBaselineMetaCursorKey, strconv.FormatInt(day, 10)); err != nil {
+		if err := saveCursor(day); err != nil {
 			return fmt.Errorf("cursor update: %w", err)
 		}
 		logDebug("prop baseline backfill completed day %d", day)
 	}
-	return s.markPropBaselineBackfillDone(ctx)
+	return nil
 }
 
 func (s *dxPostgresStore) markPropBaselineBackfillDone(ctx context.Context) error {

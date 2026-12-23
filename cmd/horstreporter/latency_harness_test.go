@@ -188,12 +188,12 @@ func TestPropLatencyHarness(t *testing.T) {
 	qths := []string{"JO62QM", "JO31AB"}
 
 	type endpointStat struct {
-		Endpoint    string   `json:"endpoint"`
-		P50Ms       float64  `json:"p50_ms"`
-		P95Ms       float64  `json:"p95_ms"`
-		MaxMs       float64  `json:"max_ms"`
-		MeanMs      float64  `json:"mean_ms"`
-		Samples     int      `json:"samples"`
+		Endpoint    string      `json:"endpoint"`
+		P50Ms       float64     `json:"p50_ms"`
+		P95Ms       float64     `json:"p95_ms"`
+		MaxMs       float64     `json:"max_ms"`
+		MeanMs      float64     `json:"mean_ms"`
+		Samples     int         `json:"samples"`
 		StatusCodes map[int]int `json:"status_codes"`
 	}
 
@@ -254,9 +254,9 @@ func TestPropLatencyHarness(t *testing.T) {
 	}
 
 	payload := map[string]interface{}{
-		"history_size": out["history_size"],
+		"history_size":    out["history_size"],
 		"requests_per_ep": out["requests_per_ep"],
-		"endpoints":    out["endpoints"],
+		"endpoints":       out["endpoints"],
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {

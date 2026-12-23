@@ -23,11 +23,12 @@ import (
 //	  uvarint(gap)   gap = pos − prevPos − 1, prevPos starts at −1
 //	  count byte     1..255 (all spots; saturates at 255, see satAdd8)
 //	  mask byte      bit b set ⇔ SNR bin b is non-zero (bits 6, 7 unused)
-//	  bin bytes      one saturating byte (1..255) per set bit, ascending b
+//	  bin bytes      one byte (1..255) per set bit, ascending b
 //
 // The six disjoint SNR bins (almanacSNRBinFloors) are
 // [<−20], [−20,−15), [−15,−10), [−10,−5), [−5,0), [≥0] dB; they sum to the
-// cell's SNR-carrying spots (n_snr, each bin saturating). mask 0 = no SNR
+// cell's SNR-carrying spots (n_snr) while every bin is ≤ 255; a busier cell
+// stores all six scaled by 255/max (almanacSNRHistScale). mask 0 = no SNR
 // data (before the SNR collection start, or cells holding only
 // spots from the since-removed DX-cluster ingest).
 //
@@ -62,10 +63,11 @@ var errAlmanacSparseMalformed = errors.New("almanac sparse counts malformed")
 // bin 0 holds SNR < −20 dB.
 var almanacSNRTierFloors = [almanacSNRTiers]int{-20, -15, -10, -5, 0}
 
-// almanacSNRHist is one cell's SNR histogram (saturating bin counts).
+// almanacSNRHist is one cell's SNR histogram (bin counts, scaled to fit a
+// byte each: almanacSNRHistScale).
 type almanacSNRHist [almanacSNRBins]byte
 
-// total is the cell's SNR-carrying spot count (saturated bins summed).
+// total is the cell's SNR-carrying spot count (the stored bins summed).
 func (h *almanacSNRHist) total() int {
 	n := 0
 	for _, v := range h {
@@ -84,19 +86,42 @@ func (h *almanacSNRHist) atLeast(tier int) int {
 }
 
 // almanacSNRHistFromCounts builds the disjoint bins from the cumulative
-// counters (n_snr and the per-tier "SNR ≥ floor" counts), saturating each
-// bin at 255. Inconsistent input (a cumulative count above the previous one)
-// is clamped to 0 for that bin.
+// counters (n_snr and the per-tier "SNR ≥ floor" counts), fitted to one byte
+// per bin by almanacSNRHistScale. Inconsistent input (a cumulative count
+// above the previous one) is clamped to 0 for that bin.
 func almanacSNRHistFromCounts(nSNR int64, ge [almanacSNRTiers]int64) almanacSNRHist {
-	var h almanacSNRHist
+	var bins [almanacSNRBins]int64
 	prev := nSNR
 	for b := 0; b < almanacSNRBins; b++ {
 		next := int64(0)
 		if b < almanacSNRTiers {
 			next = ge[b]
 		}
-		satAdd8(&h[b], prev-next)
+		bins[b] = prev - next
 		prev = next
+	}
+	return almanacSNRHistScale(&bins)
+}
+
+// almanacSNRHistKeep: a scaled bin keeps min(count, this), so the open test
+// (≥ k, k ≤ almanacOpenMinSpotsPSKR) reads the same from a scaled cell.
+const almanacSNRHistKeep = almanacOpenMinSpotsPSKR
+
+// almanacSNRHistScale fits the bin counts to one byte each. When a bin
+// exceeds 255 all six are scaled by 255/max (rounded), so the shares between
+// the bins survive; clamping each bin on its own would flatten them. Negative
+// bins read 0. almanacTailSNRExprs is the same arithmetic in SQL.
+func almanacSNRHistScale(bins *[almanacSNRBins]int64) almanacSNRHist {
+	const limit = int64(1) << 48 // keeps v*255 inside int64
+	var v [almanacSNRBins]int64
+	mx := int64(0xFF)
+	for b, n := range bins {
+		v[b] = min(max(n, 0), limit)
+		mx = max(mx, v[b])
+	}
+	var h almanacSNRHist
+	for b, n := range v {
+		h[b] = uint8(max((n*0xFF+mx/2)/mx, min(n, almanacSNRHistKeep)))
 	}
 	return h
 }

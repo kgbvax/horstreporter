@@ -25,7 +25,8 @@ import (
 //   - today overlay (KTD11): 120 s; refreshed with a tail-only read.
 //
 // prop_intel guards: 1.5 s per read transaction, 30 s negative cache per
-// key, one serialized slow path, LRU of 256 entries.
+// key, a bounded slow path (one read per key, almanacSlowReads in all), LRU
+// of 256 entries.
 
 // errAlmanacUnavailable: the read failed or timed out (or is negative-cached).
 var errAlmanacUnavailable = errors.New("almanac: data temporarily unavailable")
@@ -50,7 +51,13 @@ type almanacService struct {
 	mu  sync.Mutex
 	lru *almanacLRU[almanacCacheEntry]
 
-	slow sync.Mutex // serializes Postgres reads
+	// Slow path: slow is a semaphore bounding the concurrent Postgres reads,
+	// flights holds one channel per key with a read in flight (closed when
+	// it ends). purgeMu admits one purge at a time (it takes every slot).
+	slow     chan struct{}
+	flightMu sync.Mutex
+	flights  map[string]chan struct{}
+	purgeMu  sync.Mutex
 
 	season *almanacSeasonCache // /api/almanac/season entries (almanac_season.go)
 
@@ -72,6 +79,8 @@ func newAlmanacService(st almanacReadStore, resolve func(string) (almanacArea, e
 		now:          time.Now,
 		queryTimeout: almanacQueryTimeout,
 		lru:          newAlmanacLRU[almanacCacheEntry](almanacCacheMaxEntries),
+		slow:         make(chan struct{}, almanacSlowReads),
+		flights:      map[string]chan struct{}{},
 		season:       newAlmanacSeasonCache(),
 	}
 }
@@ -154,10 +163,18 @@ func (s *almanacService) purgeCaches() {
 	if s == nil {
 		return
 	}
-	// Wait out an in-flight Postgres read so it can't refill the new cache
-	// with a result read under the old SNR start.
-	s.slow.Lock()
-	defer s.slow.Unlock()
+	// Wait out the in-flight Postgres reads so they can't refill the new
+	// cache with a result read under the old SNR start.
+	s.purgeMu.Lock()
+	defer s.purgeMu.Unlock()
+	for i := 0; i < cap(s.slow); i++ {
+		s.slow <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < cap(s.slow); i++ {
+			<-s.slow
+		}
+	}()
 	s.mu.Lock()
 	s.lru = newAlmanacLRU[almanacCacheEntry](almanacCacheMaxEntries)
 	s.mu.Unlock()
@@ -214,36 +231,110 @@ func almanacCacheKey(grid4 string, tier int) string {
 	return grid4 + "|snr" + strconv.Itoa(almanacSNRTierFloors[tier])
 }
 
+// almanacSlowState is the outcome of acquireSlow.
+type almanacSlowState int
+
+const (
+	almanacSlowAcquired  almanacSlowState = iota // the caller reads; call release
+	almanacSlowRetry                             // key's read ended: check the cache again
+	almanacSlowBusy                              // try only: would have had to wait
+	almanacSlowCancelled                         // ctx ended while waiting
+)
+
+// acquireSlow claims the Postgres read for key: one read per key at a time
+// and at most cap(s.slow) reads in all. It waits for both until ctx ends;
+// with try it never waits. Only almanacSlowAcquired returns a release func.
+func (s *almanacService) acquireSlow(ctx context.Context, key string, try bool) (func(), almanacSlowState) {
+	s.flightMu.Lock()
+	if ch := s.flights[key]; ch != nil {
+		s.flightMu.Unlock()
+		if try {
+			return nil, almanacSlowBusy
+		}
+		select {
+		case <-ch:
+			return nil, almanacSlowRetry
+		case <-ctx.Done():
+			return nil, almanacSlowCancelled
+		}
+	}
+	done := make(chan struct{})
+	s.flights[key] = done
+	s.flightMu.Unlock()
+	end := func() {
+		s.flightMu.Lock()
+		delete(s.flights, key)
+		s.flightMu.Unlock()
+		close(done)
+	}
+	if try {
+		select {
+		case s.slow <- struct{}{}:
+		default:
+			end()
+			return nil, almanacSlowBusy
+		}
+	} else {
+		select {
+		case s.slow <- struct{}{}:
+		case <-ctx.Done():
+			end()
+			return nil, almanacSlowCancelled
+		}
+	}
+	return func() {
+		<-s.slow
+		end()
+	}, almanacSlowAcquired
+}
+
 // get returns the lanes and today overlay for grid4 at SNR tier (-1 = any
-// SNR), reading Postgres only when the cache can't serve it.
-func (s *almanacService) get(grid4 string, tier int) (almanacSnapshot, error) {
+// SNR), reading Postgres only when the cache can't serve it. ctx only bounds
+// the wait for the slow path (a client hang-up leaves the queue).
+func (s *almanacService) get(ctx context.Context, grid4 string, tier int) (almanacSnapshot, error) {
 	if s == nil || s.store == nil {
 		return almanacSnapshot{}, errAlmanacUnavailable
 	}
-	now := s.now()
-	win := almanacWindowFor(now.Unix())
 	key := almanacCacheKey(grid4, tier)
 
+	var release func()
+	for release == nil {
+		now := s.now()
+		win := almanacWindowFor(now.Unix())
+		s.mu.Lock()
+		e := s.entry(key, false)
+		snap, typOK, todayOK := s.fresh(e, now, win)
+		if typOK && todayOK {
+			s.mu.Unlock()
+			return snap, nil
+		}
+		if e != nil && !typOK && now.Sub(e.errAt) < almanacNegCacheTTL {
+			s.mu.Unlock()
+			return almanacSnapshot{}, errAlmanacUnavailable
+		}
+		s.mu.Unlock()
+
+		// An overlay-only refresh never queues: when the slow path is
+		// busy the old overlay is served (see today_as_of).
+		var st almanacSlowState
+		release, st = s.acquireSlow(ctx, key, typOK)
+		switch st {
+		case almanacSlowBusy:
+			return snap, nil
+		case almanacSlowCancelled:
+			return almanacSnapshot{}, errAlmanacUnavailable
+		}
+	}
+	defer release()
+
+	// Re-check: a read that ran while we waited may have filled the entry.
+	// The clock is read again after the wait, so the cache stamps (and the
+	// negative cache) start now, not when the request joined the queue.
+	now := s.now()
+	win := almanacWindowFor(now.Unix())
 	s.mu.Lock()
-	e := s.entry(key, false)
+	e := s.entry(key, true)
 	snap, typOK, todayOK := s.fresh(e, now, win)
-	if typOK && todayOK {
-		s.mu.Unlock()
-		return snap, nil
-	}
-	if e != nil && !typOK && now.Sub(e.errAt) < almanacNegCacheTTL {
-		s.mu.Unlock()
-		return almanacSnapshot{}, errAlmanacUnavailable
-	}
-	s.mu.Unlock()
-
-	s.slow.Lock()
-	defer s.slow.Unlock()
-
-	// Re-check: a request queued ahead of us may have filled the entry.
-	s.mu.Lock()
-	e = s.entry(key, true)
-	snap, typOK, todayOK = s.fresh(e, now, win)
 	if typOK && todayOK {
 		s.mu.Unlock()
 		return snap, nil
@@ -260,9 +351,9 @@ func (s *almanacService) get(grid4 string, tier int) (almanacSnapshot, error) {
 
 	// Detached from the request context: a client hang-up must not poison
 	// the negative cache.
-	ctx, cancel := context.WithTimeout(context.Background(), s.queryTimeout)
+	qctx, cancel := context.WithTimeout(context.Background(), s.queryTimeout)
 	defer cancel()
-	acc, err := readAlmanacAccum(ctx, s.store, grid4, win, typOK, tier)
+	acc, err := readAlmanacAccum(qctx, s.store, grid4, win, typOK, tier)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -293,7 +384,7 @@ func (s *almanacService) get(grid4 string, tier int) (almanacSnapshot, error) {
 // typical part is served as is (marking the entry recent, like get) without
 // forcing a today-overlay refresh; only otherwise does it take get()'s full
 // read path.
-func (s *almanacService) typicalRadius(grid4 string) (int, error) {
+func (s *almanacService) typicalRadius(ctx context.Context, grid4 string) (int, error) {
 	now := s.now()
 	win := almanacWindowFor(now.Unix())
 	s.mu.Lock()
@@ -303,7 +394,7 @@ func (s *almanacService) typicalRadius(grid4 string) (int, error) {
 		return radius, nil
 	}
 	s.mu.Unlock()
-	snap, err := s.get(grid4, -1)
+	snap, err := s.get(ctx, grid4, -1)
 	if err != nil {
 		return 0, err
 	}
@@ -492,7 +583,7 @@ func (s *almanacService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	snap, err := s.get(area.Grid4, tier)
+	snap, err := s.get(r.Context(), area.Grid4, tier)
 	if err != nil {
 		writeAlmanacUnavailable(w, err)
 		return

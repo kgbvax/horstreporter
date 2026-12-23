@@ -139,6 +139,7 @@ func TestHubBroadcastMsg(t *testing.T) {
 		t.Errorf("non-matching client received %d spots, want 0", len(other.send))
 	}
 }
+
 // TestLiveWSPRIsAreaScoped: live WSPR reaches only clients whose QTH covers
 // the receiver or transmitter square, and reporterLocator is the receiver's.
 func TestLiveWSPRIsAreaScoped(t *testing.T) {
@@ -158,7 +159,7 @@ func TestLiveWSPRIsAreaScoped(t *testing.T) {
 	ingestWSPRMessage(MQTTMessage{
 		T: time.Now().Unix() - 5, SC: "DL1ABC", SL: "JO31", RC: "K1XYZ", RL: "EM12",
 		B: "20m", MD: "WSPR", RP: -20, Source: "wspr",
-	})
+	}, true)
 
 	if len(farClient.send) != 0 {
 		t.Errorf("distant client received %d WSPR spots, want 0", len(farClient.send))

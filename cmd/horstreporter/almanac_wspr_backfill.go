@@ -234,11 +234,10 @@ type almanacWSPRAggRow struct {
 	H    []almanacWSPRInt `json:"h"`
 }
 
-// hist is the row's SNR histogram (saturating; all-zero when absent).
-func (r *almanacWSPRAggRow) hist() almanacSNRHist {
-	var h almanacSNRHist
+// hist is the row's SNR bin counts (all-zero when absent).
+func (r *almanacWSPRAggRow) hist() (h [almanacSNRBins]int64) {
 	for b := 0; b < almanacSNRBins && b < len(r.H); b++ {
-		satAdd8(&h[b], int64(r.H[b]))
+		h[b] = max(int64(r.H[b]), 0)
 	}
 	return h
 }
@@ -366,9 +365,10 @@ type almanacWSPRMonth struct {
 	// Ring is the area's r=2 grid4 set: the DELETE scope of the commit.
 	Ring []string
 	// Counts is the dense month grid per key, sparse-encoded on commit; Hist
-	// the matching SNR histograms (KTD13; absent key = no SNR data).
+	// the matching SNR bin sums (KTD13; absent key = no SNR data), kept wide
+	// so a cell is scaled once, from its full sums (hist).
 	Counts   map[almanacSegKey]*[almanacSeasonCountsLen]byte
-	Hist     map[almanacSegKey]*[almanacSeasonCountsLen]almanacSNRHist
+	Hist     map[almanacSegKey]*[almanacSeasonCountsLen][almanacSNRBins]uint16
 	Activity map[almanacGridBand]uint32
 	// IngestTotals is nil when this month's WSPR ingest totals were already
 	// committed (by another area); otherwise it replaces the month's totals.
@@ -388,7 +388,7 @@ func newAlmanacWSPRMonth(area string, ring []string, ym int, withIngest bool) *a
 		LastDay:       last,
 		Ring:          ring,
 		Counts:        make(map[almanacSegKey]*[almanacSeasonCountsLen]byte, 256),
-		Hist:          make(map[almanacSegKey]*[almanacSeasonCountsLen]almanacSNRHist, 256),
+		Hist:          make(map[almanacSegKey]*[almanacSeasonCountsLen][almanacSNRBins]uint16, 256),
 		Activity:      make(map[almanacGridBand]uint32, 64),
 		DoneKey:       almanacWSPRMonthDoneKey(area, ym),
 		IngestDoneKey: almanacWSPRIngestDoneKey(ym),
@@ -424,7 +424,7 @@ func (m *almanacWSPRMonth) addRing(day int64, r almanacWSPRAggRow) {
 	}
 }
 
-func (m *almanacWSPRMonth) emit(day int64, slot int, band, near4, far4 string, c int64, h *almanacSNRHist) {
+func (m *almanacWSPRMonth) emit(day int64, slot int, band, near4, far4 string, c int64, h *[almanacSNRBins]int64) {
 	if !m.ringSet[near4] {
 		return
 	}
@@ -440,15 +440,36 @@ func (m *almanacWSPRMonth) emit(day int64, slot int, band, near4, far4 string, c
 		m.Counts[k] = counts
 	}
 	satAdd8(&counts[almanacSegmentOffset(dom)+slot], c)
-	if h.total() > 0 {
+	if *h != ([almanacSNRBins]int64{}) {
 		hist := m.Hist[k]
 		if hist == nil {
-			hist = new([almanacSeasonCountsLen]almanacSNRHist)
+			hist = new([almanacSeasonCountsLen][almanacSNRBins]uint16)
 			m.Hist[k] = hist
 		}
-		hist[almanacSegmentOffset(dom)+slot].add(h)
+		cell := &hist[almanacSegmentOffset(dom)+slot]
+		for b, n := range h {
+			satAdd16(&cell[b], n)
+		}
 	}
 	m.Activity[almanacGridBand{Grid: near4, Band: band}] |= 1 << uint(dom-1)
+}
+
+// hist is key k's SNR histograms as stored (each cell scaled from its bin
+// sums by almanacSNRHistScale); nil without SNR data.
+func (m *almanacWSPRMonth) hist(k almanacSegKey) *[almanacSeasonCountsLen]almanacSNRHist {
+	wide := m.Hist[k]
+	if wide == nil {
+		return nil
+	}
+	out := new([almanacSeasonCountsLen]almanacSNRHist)
+	for pos := range wide {
+		var bins [almanacSNRBins]int64
+		for b, n := range wide[pos] {
+			bins[b] = int64(n)
+		}
+		out[pos] = almanacSNRHistScale(&bins)
+	}
+	return out
 }
 
 // addIngest adds a global per-slot count in the region-key unit: a spot with
@@ -761,7 +782,7 @@ func (p *pgAlmanacWSPRBackfillStore) commitMonth(ctx context.Context, m *almanac
 	if len(m.Counts) > 0 {
 		rows := make([][]any, 0, len(m.Counts))
 		for k, c := range m.Counts {
-			rows = append(rows, []any{k.Grid4, k.Band, k.Region, int32(m.YearMonth), almanacSeasonLayerWSPR, almanacSparseEncode(c, m.Hist[k])})
+			rows = append(rows, []any{k.Grid4, k.Band, k.Region, int32(m.YearMonth), almanacSeasonLayerWSPR, almanacSparseEncode(c, m.hist(k))})
 		}
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"almanac_season_counts"},
 			[]string{"grid4", "band", "region", "year_month", "layer", "counts"}, pgx.CopyFromRows(rows)); err != nil {

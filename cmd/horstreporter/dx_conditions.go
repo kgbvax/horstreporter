@@ -572,6 +572,17 @@ func (e *DxBaselineEngine) Observe(m MQTTMessage) {
 	distTier := distanceTierForLocators(sl, rl)
 	snrTier := snrTierFromDb(m.RP)
 
+	// With a store, nothing reads the in-memory buckets, the event span or the
+	// event ring (Stats and Evaluate use Postgres and hub.history), so the spot
+	// goes straight to the store without the exclusive lock.
+	e.mu.RLock()
+	st := e.store
+	e.mu.RUnlock()
+	if st != nil {
+		_ = st.observe(m, band, hour, distTier, snrTier)
+		return
+	}
+
 	e.mu.Lock()
 	if ts > 0 {
 		if e.firstEventAt == 0 || ts < e.firstEventAt {
@@ -638,28 +649,22 @@ func (e *DxBaselineEngine) Observe(m MQTTMessage) {
 			}
 		}
 	}
-
-	st := e.store
 	e.mu.Unlock()
-	if st != nil {
-		_ = st.observe(m, band, hour, distTier, snrTier)
-	}
 }
 
-func (e *DxBaselineEngine) PersistRawSpot(m MQTTMessage, sourceType, spotter string, frequencyKHz *float64, comment string) {
+// PersistRawSpot queues an RBN / WSPR spot for dx_raw_spots (reporter m.SC as
+// spotter, m.F as frequency) and reports whether a store took it. The row is
+// written by the batched raw-spot flush, so the ingest loops never wait on
+// Postgres.
+func (e *DxBaselineEngine) PersistRawSpot(m MQTTMessage, sourceType string) bool {
 	e.mu.RLock()
 	st := e.store
 	e.mu.RUnlock()
 	if st == nil {
-		return
+		return false
 	}
-
-	band := normalizeBand(m.B)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := st.insertRawSpot(ctx, m, band, sourceType, spotter, frequencyKHz, comment); err != nil {
-		logDebug("DX raw spot persistence failed (source=%s): %v", sourceType, err)
-	}
+	st.observeRawSource(m, normalizeBand(m.B), sourceType)
+	return true
 }
 
 // observeBucket looks up a bucket by key and increments it. key may be a
@@ -982,11 +987,8 @@ func (e *DxBaselineEngine) evaluateAreaWindow(qth string, surroundings bool, min
 	st := e.store
 	// In-memory (dev/no-store) path: clone the baseline bucket maps and snapshot
 	// the event ring for the per-band baseline calls + activity fallback below.
-	// The store path skips these — the bucket clones are unused there, and the
-	// event snapshot is only needed if the Postgres aggregate fails (deferred to
-	// that case) — avoiding a full bucket-map + ~1M-event ring copy per request
-	// and not holding the RLock through the copy (which blocks the 20k/min
-	// ingest Observe path).
+	// The store path skips these: Observe keeps neither the buckets nor the
+	// ring there, and the activity fallback bins hub.history instead.
 	var globalBuckets, clusterBuckets map[string]*baselineBucket
 	var events []dxObservedEvent
 	var firstEventAt, lastEventAt int64
@@ -1044,9 +1046,13 @@ func (e *DxBaselineEngine) evaluateAreaWindow(qth string, surroundings bool, min
 	// once for all bands via one bounded GROUP BY query so a high-volume
 	// dx_raw_spots table can't truncate it (the old recentEvents row-
 	// materialisation path did). nil when there's no store, the query fails,
-	// or zero rows matched; the per-band loop then lazily snapshots the
-	// in-memory event ring and falls back to in-memory binning (see the loop).
+	// or zero rows matched; the per-band loop then falls back to the event
+	// ring (no store) or to hub.history (see the loop).
 	var activityByBinMap map[string][]float64
+	// hubSeries is the store-mode fallback series, built from hub.history at
+	// most once per request (hubSeriesBuilt).
+	var hubSeries map[string][]float64
+	hubSeriesBuilt := false
 	// trendFromBin is the first activity bin the trend may read. A widened
 	// area bins from hub.history only (no Postgres fallback), so bins before
 	// the hub's coverage (retention, or the restart backfill) read zero and
@@ -1058,10 +1064,11 @@ func (e *DxBaselineEngine) evaluateAreaWindow(qth string, surroundings bool, min
 	} else if st != nil {
 		if m, ok := hubActivityByBin(qth, surroundings, history, pos, usePos, cwMinDb, minutes, now); ok {
 			activityByBinMap = m
+			hubSeries, hubSeriesBuilt = m, true
 		} else if m, err := st.activityByBinForTargets(qthSet, cwMinDb, minutes, now); err == nil {
 			activityByBinMap = m
 		} else {
-			logDebug("dx activityByBinForTargets failed (falling back to in-memory binning): %v", err)
+			logDebug("dx activityByBinForTargets failed (falling back to hub.history binning): %v", err)
 		}
 	}
 
@@ -1345,23 +1352,32 @@ func (e *DxBaselineEngine) evaluateAreaWindow(qth string, surroundings bool, min
 			reachLevel = classifyReachLevel(reachRatio)
 		}
 
-		// Prefer the Postgres aggregate; fall back to in-memory binning from
-		// `events` when the map has no series for this band (no store, query
-		// failed/returned nothing, or the band's only spots are newer than the
-		// last raw-spot flush). The ring snapshot is taken lazily here (once)
-		// so the common all-bands-present path never pays the ~ring-size copy.
+		// Prefer the Postgres aggregate. When the map has no series for this
+		// band (query failed/returned nothing, or the band's only spots are
+		// newer than the last raw-spot flush), a store-backed engine bins the
+		// hub.history window it was given: bins before the hub's coverage read
+		// zero and the trend skips them, and a callsign qth (no square to
+		// match) reads zero. Without a store the series comes from `events`.
 		activityByBin := activityByBinMap[band]
+		bandTrendFromBin := trendFromBin
 		if activityByBin == nil && matchArea != nil {
 			// The area series came from this same history, so a band without
 			// one had nothing in the window: never copy the event ring for it.
 			activityByBin = make([]float64, activityBins)
 		}
-		if activityByBin == nil {
-			if st != nil && events == nil {
-				e.mu.RLock()
-				events = e.snapshotEventsLocked()
-				e.mu.RUnlock()
+		if activityByBin == nil && st != nil {
+			if !hubSeriesBuilt {
+				hubSeriesBuilt = true
+				if maidenhead.IsLocator(qth) {
+					hubSeries = buildActivityByBinFromHistoryAt(history, pos, usePos, ownSquareArea(qth, surroundings), cwMinDb, minutes, now)
+				}
 			}
+			if activityByBin = hubSeries[band]; activityByBin == nil {
+				activityByBin = make([]float64, activityBins)
+			}
+			bandTrendFromBin = max(bandTrendFromBin, hubCoveredFromBin(now, minutes))
+		}
+		if activityByBin == nil {
 			activityByBin = buildBandActivityByBin(events, qthSet, band, cwMinDb, minutes, now)
 		}
 		// Sparkline = the activity series normalised to 0..100 (max-scaling),
@@ -1369,7 +1385,7 @@ func (e *DxBaselineEngine) evaluateAreaWindow(qth string, surroundings bool, min
 		// meaningful. Backed by the full-window activity series now, not the old
 		// recentEvents path that only ever populated the newest bins.
 		historicalBandSeries := normalizeSeriesTo100(activityByBin)
-		trend, trendDelta := computeTrend(historicalBandSeries[min(trendFromBin, len(historicalBandSeries)):])
+		trend, trendDelta := computeTrend(historicalBandSeries[min(bandTrendFromBin, len(historicalBandSeries)):])
 
 		uniqueCount := len(acc.uniqueLinks)
 		repeatRatio := 0.0
@@ -2058,8 +2074,8 @@ func hubCoveredFromBin(now int64, minutes int) int {
 // process already holds. ok is false when the series has to come from
 // Postgres: callsign targets (the table matches those by exact equality,
 // history matching is by pattern), or a window the hub does not fully cover.
-// Like the Postgres version it returns nil when nothing matched, which tells
-// the caller to fall back to the in-memory event ring.
+// Like the Postgres version it returns nil when nothing matched; the caller
+// then reads zero bins for every band.
 func hubActivityByBin(qth string, surroundings bool, history []MQTTMessage, pos []uint32, usePos bool, cwMinDb, minutes int, now int64) (map[string][]float64, bool) {
 	if !maidenhead.IsLocator(qth) || !hubCoversWindow(now, minutes) {
 		return nil, false

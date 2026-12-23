@@ -3,10 +3,10 @@ package main
 import (
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +30,10 @@ var (
 	// client's last seen id: ingest goroutines can deliver slightly out of
 	// sequence order. The client dedups the overlap.
 	streamResumeOverlap uint64 = 512
+	// streamWriteTimeout bounds how long a write may wait for a peer that
+	// keeps the connection open but stops reading. Without it such a client
+	// blocks its handler for ever and keeps a max-clients slot.
+	streamWriteTimeout = 30 * time.Second
 )
 
 // streamRequest is the parsed /api/stream query.
@@ -100,20 +104,37 @@ func parseOptInFlag(raw string) bool {
 // response and tracks flush accounting.
 type streamWriter struct {
 	cw        *countingResponseWriter
+	rc        *http.ResponseController
 	gz        *gzip.Writer
 	w         io.Writer
 	buf       []byte
 	lastWrite time.Time
-	err       error
-	calls     bool // v1 frames use toStreamSpotCalls
+	// deadlineSet is when the write deadline was last pushed forward.
+	deadlineSet time.Time
+	err         error
+	calls       bool // v1 frames use toStreamSpotCalls
 }
 
 func newStreamWriter(cw *countingResponseWriter, gz *gzip.Writer) *streamWriter {
-	sw := &streamWriter{cw: cw, gz: gz, w: cw, lastWrite: time.Now()}
+	sw := &streamWriter{cw: cw, rc: http.NewResponseController(cw), gz: gz, w: cw, lastWrite: time.Now()}
 	if gz != nil {
 		sw.w = gz
 	}
 	return sw
+}
+
+// armDeadline pushes the connection's write deadline streamWriteTimeout ahead.
+// A long dump calls write once per frame, so the deadline is only renewed
+// after a quarter of the timeout has passed. Writers that cannot take a
+// deadline (tests) are left alone. The deadline covers pending writes only:
+// flush clears it, because on HTTP/2 an expired deadline resets the stream
+// even when nothing is being written.
+func (s *streamWriter) armDeadline(now time.Time) {
+	if now.Sub(s.deadlineSet) < streamWriteTimeout/4 {
+		return
+	}
+	s.deadlineSet = now
+	_ = s.rc.SetWriteDeadline(now.Add(streamWriteTimeout))
 }
 
 // write appends raw frame bytes (already terminated by a blank line).
@@ -121,6 +142,7 @@ func (s *streamWriter) write(p []byte) {
 	if s.err != nil {
 		return
 	}
+	s.armDeadline(time.Now())
 	_, s.err = s.w.Write(p)
 	s.lastWrite = time.Now()
 }
@@ -129,11 +151,22 @@ func (s *streamWriter) writeString(str string) { s.write([]byte(str)) }
 
 // flush pushes buffered bytes to the client; the first error is sticky.
 func (s *streamWriter) flush() error {
+	if s.err == nil {
+		s.armDeadline(time.Now())
+	}
 	if s.err == nil && s.gz != nil {
 		s.err = s.gz.Flush()
 	}
 	if s.err == nil {
-		s.cw.Flush()
+		// The controller's Flush reports a failed (or timed-out) write.
+		if err := s.rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			s.err = err
+		}
+	}
+	if s.err == nil {
+		// Everything is on the wire: an idle stream carries no deadline.
+		_ = s.rc.SetWriteDeadline(time.Time{})
+		s.deadlineSet = time.Time{}
 		streamAccounting.framesFlushed.Add(1)
 	}
 	return s.err
@@ -236,9 +269,8 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Resume: decide the mode before copying so the copy can start late.
 	resumeMode, resumeReason, sinceSeq := decideResume(req, areaRadius, hub.highSeqLocked())
-	startIdx := sort.Search(len(hub.history), func(i int) bool {
-		return hub.history[i].T >= cutoff
-	})
+	// The view may start before cutoff; the dump below filters on T.
+	startIdx := historyWindowStartLocked(cutoff)
 	if resumeMode == resumeDelta && !req.prev {
 		// Plain resume: nothing before the overlap can be new.
 		if from := sinceSeq - minU64(sinceSeq, streamResumeOverlap); from > hub.baseSeq {
@@ -254,26 +286,6 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		ok:      true,
 	}
 	hub.Unlock()
-
-	var historySpots []Spot
-	overlapFloor := uint64(0)
-	if sinceSeq > streamResumeOverlap {
-		overlapFloor = sinceSeq - streamResumeOverlap
-	}
-	for i, msg := range snap.window {
-		spot, ok := matchAndCreateSpot(client, msg, now)
-		if !ok || !req.filter.spotAllowed(spot) {
-			continue
-		}
-		if resumeMode == resumeDelta && req.prev {
-			seq := snap.baseSeq + uint64(i) + 1
-			if seq <= overlapFloor && req.prevFilter.spotAllowed(spot) {
-				continue // the client already holds this spot
-			}
-		}
-		spot.Seq = snap.baseSeq + uint64(i) + 1
-		historySpots = append(historySpots, spot)
-	}
 
 	var cw *countingResponseWriter
 	defer func() {
@@ -309,20 +321,68 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(area)
 		sw.writeString(fmt.Sprintf("event: area\ndata: %s\n\n", string(b)))
 	}
-	if req.v2 {
-		if resumeMode != resumeNone {
-			streamAccounting.noteResume(resumeMode)
-			b, _ := json.Marshal(map[string]string{"mode": resumeMode.String(), "reason": resumeReason})
-			if resumeReason == "" {
-				b = []byte(`{"mode":"` + resumeMode.String() + `"}`)
-			}
-			sw.writeString("event: resume\ndata: " + string(b) + "\n\n")
+	if req.v2 && resumeMode != resumeNone {
+		streamAccounting.noteResume(resumeMode)
+		b, _ := json.Marshal(map[string]string{"mode": resumeMode.String(), "reason": resumeReason})
+		if resumeReason == "" {
+			b = []byte(`{"mode":"` + resumeMode.String() + `"}`)
 		}
-		sw.writeSpotsV2(historySpots, now, streamHistoryChunk, "")
+		sw.writeString("event: resume\ndata: " + string(b) + "\n\n")
+	}
+
+	// The history dump is written chunk by chunk while the window is walked,
+	// so a connection holds one chunk of Spots, not every match of the window.
+	overlapFloor := uint64(0)
+	if sinceSeq > streamResumeOverlap {
+		overlapFloor = sinceSeq - streamResumeOverlap
+	}
+	chunkCap := streamHistoryChunk
+	if chunkCap <= 0 {
+		chunkCap = 1000
+	}
+	chunk := make([]Spot, 0, chunkCap)
+	historyCount := 0
+	writeChunk := func() {
+		if req.v2 {
+			sw.writeSpotsV2(chunk, now, 0, "")
+		} else {
+			sw.writeSpotsV1(chunk)
+		}
+		historyCount += len(chunk)
+		chunk = chunk[:0]
+	}
+	for i, msg := range snap.window {
+		if msg.T < cutoff {
+			continue // slack before the window, see historyWindowStartLocked
+		}
+		spot, ok := matchAndCreateSpot(client, msg, now)
+		if !ok || !req.filter.spotAllowed(spot) {
+			continue
+		}
+		if resumeMode == resumeDelta && req.prev {
+			seq := snap.baseSeq + uint64(i) + 1
+			if seq <= overlapFloor && req.prevFilter.spotAllowed(spot) {
+				continue // the client already holds this spot
+			}
+		}
+		spot.Seq = snap.baseSeq + uint64(i) + 1
+		chunk = append(chunk, spot)
+		if len(chunk) >= chunkCap {
+			writeChunk()
+			if sw.err != nil {
+				return // peer gone or stalled: stop walking the window
+			}
+		}
+	}
+	if len(chunk) > 0 {
+		writeChunk()
+	}
+	chunk, snap.window = nil, nil // release the chunk and the pinned history view
+
+	if req.v2 {
 		sw.writeString(fmt.Sprintf("event: history_end\nid: %s\ndata: {\"n\":%d,\"count\":%d}\n\n",
-			streamEventID(snap.highSeq), now, len(historySpots)))
+			streamEventID(snap.highSeq), now, historyCount))
 	} else {
-		sw.writeSpotsV1(historySpots)
 		sw.writeString("event: history_end\ndata: {}\n\n")
 	}
 	if sw.flush() != nil {

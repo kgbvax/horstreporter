@@ -94,10 +94,19 @@ func (w *countingResponseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Unwrap lets http.ResponseController reach the connection (write deadlines).
+func (w *countingResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w *countingResponseWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// FlushError is what http.ResponseController calls first: unlike Flush it
+// returns the error of a failed or timed-out write.
+func (w *countingResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 type streamSpot struct {
@@ -163,9 +172,7 @@ func squareDetailsHandler(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().Unix()
 	cutoff := now - int64(minutes*60)
 	hub.RLock()
-	idx := sort.Search(len(hub.history), func(i int) bool {
-		return hub.history[i].T >= cutoff
-	})
+	idx := historyWindowStartLocked(cutoff)
 	historyCopy := hub.windowFromLocked(idx)
 	hub.RUnlock()
 
@@ -682,6 +689,9 @@ type almanacFoldStatsBlock struct {
 	// LateRegionDrops counts live spots whose region-baseline keys were
 	// dropped by the 24 h / +10 min timestamp clamp since start.
 	LateRegionDrops int64 `json:"late_region_drops"`
+	// OverflowRegionDrops counts region-baseline keys dropped since start
+	// because the unflushed backlog was full (dxPendingRegionMaxKeys).
+	OverflowRegionDrops int64 `json:"overflow_region_drops"`
 	// PruneGateFailStreak counts consecutive daily prunes that skipped
 	// dx_region_baseline_daily because the fold gate could not be evaluated.
 	PruneGateFailStreak int64 `json:"prune_gate_fail_streak"`
@@ -691,7 +701,7 @@ func almanacFoldStats(st *dxPostgresStore) *almanacFoldStatsBlock {
 	if st == nil {
 		return nil
 	}
-	b := &almanacFoldStatsBlock{WatermarkDay: -1, LateRegionDrops: st.RegionLateDrops(), PruneGateFailStreak: st.PruneGateFailStreak()}
+	b := &almanacFoldStatsBlock{WatermarkDay: -1, LateRegionDrops: st.RegionLateDrops(), OverflowRegionDrops: st.RegionOverflowDrops(), PruneGateFailStreak: st.PruneGateFailStreak()}
 	if f := st.AlmanacFolder(); f != nil {
 		h := f.health()
 		b.Enabled = true
