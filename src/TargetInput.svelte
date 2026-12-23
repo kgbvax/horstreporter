@@ -13,6 +13,5 @@
 </script>
 
 <input type="text" id="qth" class="form-control" bind:value={$uiStore.qth} on:input={onInput}
-       placeholder="Locator or callsign"
-       aria-label="Locator or callsign"
+       placeholder="e.g. JO32"
        title="Maidenhead locator (JO32 or JO32WE) or callsign" />

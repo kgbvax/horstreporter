@@ -13,7 +13,10 @@ export function initInfoDialog({ trigger, storage = window.localStorage } = {}) 
     overlay.id = 'info-overlay';
     overlay.innerHTML = `
         <div class="info-content" role="dialog" aria-modal="true" aria-label="HorstReporter help">
-            <button type="button" id="close-info" title="Close help" aria-label="Close help"><span aria-hidden="true">&times;</span></button>
+            <div class="info-head">
+                <span>Help</span>
+                <button type="button" id="close-info" class="btn btn-outline-secondary btn-sm" title="Close help" aria-label="Close help"><span aria-hidden="true">&times;</span></button>
+            </div>
             <iframe src="info.html" title="HorstReporter help"></iframe>
         </div>
     `;

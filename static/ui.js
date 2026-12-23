@@ -207,7 +207,7 @@ export function attachUITooltipEvents() {
         let reportsHtml = '';
         if (topReports.length > 0) {
             reportsHtml = `<hr style="margin: 5px 0; border: 0; border-top: 1px solid var(--tooltip-border);">` +
-                `<span style="font-size: 11px;"><b>Top reports</b><br>` +
+                `<span style="font-size: 12px;"><b>Top reports</b><br>` +
                 topReports.map((r) => {
                     const sender = escapeHtml(r.sender || '—');
                     const receiver = escapeHtml(r.receiver || '—');
