@@ -491,11 +491,13 @@ body #band-lab-time-range {
     line-height: 20px;
 }
 /* The ring lies on the border instead of 2px outside it, so focus does not
-   make the select look taller than the row; a mouse click leaves none. */
+   make the select look taller than the row. A mouse click leaves none:
+   browsers match :focus-visible on a clicked select, so cond-dock.js marks
+   pointer focus with a class. */
 body #band-lab-time-range:focus {
     outline-offset: -1px;
 }
-body #band-lab-time-range:focus:not(:focus-visible) {
+body #band-lab-time-range.is-pointer-focus:focus {
     outline: none;
 }
 

@@ -38,7 +38,7 @@ function mountDom() {
                     <input type="radio" name="cond-horizon" value="now" checked>
                     <input type="radio" name="cond-horizon" value="usual">
                 </div>
-                <div id="cond-now"></div>
+                <div id="cond-now"><select id="band-lab-time-range"></select></div>
                 <div id="cond-typical" class="is-hidden"></div>
             </div>
         </aside>`;
@@ -170,4 +170,18 @@ describe('cond dock', () => {
         state.streamQth = '';
     });
 
+    it('marks pointer focus on the time selector until a key press or blur', () => {
+        initCondDock();
+        const select = document.getElementById('band-lab-time-range');
+        const marked = () => select.classList.contains('is-pointer-focus');
+        const fire = (type) => select.dispatchEvent(new Event(type));
+        expect(marked()).toBe(false);
+        fire('pointerdown');
+        expect(marked()).toBe(true);
+        fire('keydown');
+        expect(marked()).toBe(false);
+        fire('pointerdown');
+        fire('blur');
+        expect(marked()).toBe(false);
+    });
 });

@@ -73,12 +73,23 @@ export function initCondDock({ onLayoutChange } = {}) {
         // The label names the qth the panels describe (panelQth: the one the
         // stream runs for), so it changes when the stream does, not per keystroke.
         window.addEventListener(STREAM_QTH_EVENT, syncQthLabel);
+        setupPointerFocus(document.getElementById('band-lab-time-range'));
         setupResize(dock);
         runtime.initialized = true;
     }
 
     apply();
     return { setOpen, setHorizon, setTab };
+}
+
+// Marks focus that came from a pointer, so the focus ring shows for keyboard
+// use only. :focus-visible cannot tell: browsers match it on a clicked select.
+function setupPointerFocus(el) {
+    if (!el) return;
+    const mark = (on) => el.classList.toggle('is-pointer-focus', on);
+    el.addEventListener('pointerdown', () => mark(true));
+    el.addEventListener('keydown', () => mark(false));
+    el.addEventListener('blur', () => mark(false));
 }
 
 function currentQth() {
