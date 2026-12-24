@@ -130,6 +130,9 @@ function apply() {
     document.getElementById('cond-now')?.classList.toggle('is-hidden', horizon !== 'now');
     document.getElementById('cond-typical')?.classList.toggle('is-hidden', horizon !== 'usual');
 
+    // The legend explains the Now view only.
+    document.getElementById('band-lab-legend-help-toggle')?.classList.toggle('is-hidden', tab !== 'conditions' || horizon !== 'now');
+
     const showConditions = open && tab === 'conditions';
     setBandLabVisible(showConditions && horizon === 'now');
     setWsprMatrixVisible(showConditions && horizon === 'now');

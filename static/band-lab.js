@@ -925,6 +925,8 @@ function setLegendHelpVisible(helpToggle, helpPanel, visible) {
     if (!helpToggle || !helpPanel) return;
     helpPanel.style.display = visible ? 'block' : 'none';
     helpToggle.setAttribute('aria-expanded', visible ? 'true' : 'false');
+    // The button is in the dock's title bar, so the view may be scrolled past the legend.
+    if (visible) helpPanel.scrollIntoView?.({ block: 'nearest' });
 }
 
 function escapeHtml(value) {

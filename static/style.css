@@ -1060,11 +1060,9 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
 
 /* Chip row: source multi-select (WSPR / PSKR / RBN) and the look
    (vs Normal / Day / Trend), each its own labelled group. */
+/* The chip groups are items of .cond-now-bar, so they wrap one by one. */
 .wspr-src-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-bottom: 6px;
+    display: contents;
 }
 .wspr-chip-group {
     display: flex;
@@ -1194,11 +1192,17 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     overflow: auto;
     padding: 8px 10px 20px;
 }
-.cond-now-controls {
+/* Time range select and the source / look / heat chips above the matrix. */
+.cond-now-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     margin-bottom: 6px;
+}
+/* The legend button sits next to the close button, not mid-header. */
+#band-lab-legend-help-toggle {
+    margin-left: auto;
 }
 .cond-now-summary {
     margin-bottom: 8px;
