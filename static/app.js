@@ -1904,7 +1904,7 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
     // timeline stays active — the ring still serves every covered moment
     // (KTD-7), only uncovered windows fall through to /api/history.
     function surfaceTimelineCoverageEnded() {
-        setStreamStatus({ message: STREAM_STATUS_TEXT.ended, tone: 'danger' });
+        setStreamStatus({ message: STREAM_STATUS_TEXT.ended, tone: 'alarm' });
         setFaviconColor(FAVICON.error);
         if (btnSubmit) setSubmitMode(btnSubmit, 'go');
     }
@@ -1941,7 +1941,7 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
             return;
         }
         state.streamedFilter = null;
-        setStreamStatus({ message: serverErrorText(e.data), tone: 'danger' });
+        setStreamStatus({ message: serverErrorText(e.data), tone: 'alarm' });
         setFaviconColor(FAVICON.error);
         if (btnSubmit) setSubmitMode(btnSubmit, 'go');
     });
@@ -2106,7 +2106,7 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
             }
             historyLoading = false;
             state.streamedFilter = null;
-            setStreamStatus({ message: STREAM_STATUS_TEXT.disconnected, tone: 'danger' });
+            setStreamStatus({ message: STREAM_STATUS_TEXT.disconnected, tone: 'alarm' });
             setFaviconColor(FAVICON.error);
             if (btnSubmit) setSubmitMode(btnSubmit, 'go');
             return;

@@ -82,9 +82,10 @@ describe('renderStreamStatus', () => {
 
     it('replaces the previous state and tolerates a missing element', () => {
         renderStreamStatus(el, { title: 'Live for JO32', message: '5 spots', tone: 'ok' });
-        renderStreamStatus(el, { message: 'Disconnected. Press Go to reconnect.', tone: 'danger' });
+        renderStreamStatus(el, { message: 'Disconnected. Press Go to reconnect.', tone: 'alarm' });
         expect(el.textContent).toBe('Disconnected. Press Go to reconnect.');
         expect(el.querySelector('.status-ok')).toBeNull();
+        expect(el.querySelector('.status-alarm')).not.toBeNull();
         expect(() => renderStreamStatus(null, { message: 'x' })).not.toThrow();
     });
 

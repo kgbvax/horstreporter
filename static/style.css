@@ -18,8 +18,9 @@ body {
     /* Stil F (opsotter docs/DESIGN.md): flat blue-gray panels, navy ink, 1px
        ink borders, no shadows or blur. Panels are --bg-color, buttons
        --control-bg, inputs and data tables --field-bg. The one edge effect is
-       a 1px inset line: --edge-light at the top and left of a button,
-       --field-inset in a field, --title-edge at the top of a title bar.
+       an inset line: --edge-light at the top and left of a button,
+       --field-inset in a field, --title-edge at the top of a title bar, and
+       --selected-edge in a toggle that is on, so it looks held down.
        Text is 12, 13 or 14px, in weight 400 or 700. Data (locators, times,
        counts) uses --font-mono. */
     --bg-color: #cfd6e2;
@@ -28,11 +29,20 @@ body {
     --status-color: #2c3d63;
     --title-bg: #a9b8d3;
     --control-bg: #e6ebf4;
-    --control-hover: #f2f5fa;
+    --control-hover: #cbd6ea;
+    --control-pressed: #b3c1db;
     --field-bg: #ffffff;
     --edge-light: #ffffff;
-    --field-inset: #8496ba;
+    --field-inset: #7385ad;
     --title-edge: #d6deec;
+    /* Softer border for boxes and separators inside a panel. */
+    --border-soft: #7385ad;
+    /* Controls that are off: fixed colors, no opacity, so labels stay
+       readable. --selected-off-* is for a toggle that is on and for Go. */
+    --off-bg: #d6dce8;
+    --off-text: #4a587a;
+    --selected-off-bg: #b7c2d7;
+    --selected-off-text: #3d4c70;
     --tooltip-bg: #e6ebf4;
     --tooltip-border: #14213a;
     --coachmark-bg: #e6ebf4;
@@ -46,21 +56,30 @@ body {
     --status-ok: #134b28;
     --status-warn: #6b3900;
     --status-danger: #84190f;
+    /* The strong fill of a real alarm: the live stream failed. */
+    --alarm-fill: #c62828;
+    --alarm-fill-text: #ffffff;
 
-    /* Accent: navy, the "on" and primary color. Kept dark and dull so it does
-       not read as a band color (40m is a pure #0000FF). --accent is for
-       borders and rings, --accent-strong for text on hover fills.
-       --selected-bg / --selected-text are every "on" state, --accent-fill /
-       --accent-contrast every solid button. */
+    /* Accent: navy, the primary color. Kept dark and dull so it does not read
+       as a band color (40m is a pure #0000FF). --accent is for links and
+       marks, --focus for every focus ring, --accent-strong for text on hover
+       fills. --accent-fill / --accent-contrast mean only the primary action
+       (Go). --selected-* is every "on" state: the fill of a button that is
+       held down. */
     --accent: #2c4a7a;
     --accent-rgb: 44, 74, 122;
     --accent-strong: #14213a;
     --accent-contrast: #ffffff;
     --accent-fill: #2c4a7a;
     --accent-fill-strong: #3a5c93;
+    --accent-fill-pressed: #1f3860;
+    --accent-edge: #5b7bb0;
     --accent-tint: var(--control-hover);
-    --selected-bg: #2c4a7a;
-    --selected-text: #ffffff;
+    --focus: #2c4a7a;
+    --selected-bg: #b3c1db;
+    --selected-hover: #a3b4d2;
+    --selected-edge: #94a5c6;
+    --selected-text: #14213a;
     /* Raised surfaces: --surface-0 for cards inside panels (same step in both
        themes), --surface-1 for headers, badges and hover fills (lifted a
        step further in dark mode below). */
@@ -104,10 +123,16 @@ body[data-theme="dark"] {
     --title-bg: #2a3850;
     --control-bg: #253248;
     --control-hover: #324260;
+    --control-pressed: #364565;
     --field-bg: #101722;
     --edge-light: #3b4b69;
     --field-inset: #05080d;
     --title-edge: #3b4b69;
+    --border-soft: #5f7096;
+    --off-bg: #1f2a3c;
+    --off-text: #8d9cba;
+    --selected-off-bg: #35435f;
+    --selected-off-text: #b4c1da;
     --tooltip-bg: #253248;
     --tooltip-border: #7e90b4;
     --coachmark-bg: #253248;
@@ -128,6 +153,7 @@ body[data-theme="dark"] {
     --status-ok: #8fd3a6;
     --status-warn: #f5c451;
     --status-danger: #ff9a91;
+    --alarm-fill: #d32f2f;
 
     /* The accent flips to a light blue-gray with dark ink on it. */
     --accent: #a9bde3;
@@ -136,8 +162,15 @@ body[data-theme="dark"] {
     --accent-contrast: #14213a;
     --accent-fill: #a9bde3;
     --accent-fill-strong: #c3d1ec;
-    --selected-bg: #a9bde3;
-    --selected-text: #14213a;
+    --accent-fill-pressed: #8ea5d1;
+    --accent-edge: #dbe4f5;
+    --focus: #a9bde3;
+    /* "On" is a lighter fill with a dark inset line, so it still looks held
+       down beside the resting buttons. */
+    --selected-bg: #465a82;
+    --selected-hover: #506590;
+    --selected-edge: #384a6e;
+    --selected-text: #ffffff;
     --surface-1: color-mix(in srgb, var(--bg-color) 88%, var(--text-color) 12%);
     --control-border: #7e90b4;
 }
@@ -244,10 +277,14 @@ body {
     background-color: var(--accent-tint);
     color: var(--accent-strong);
 }
+.leaflet-container .leaflet-control-zoom a:active,
+#azimuth-zoom-controls button:active:not(:disabled) {
+    background-color: var(--control-pressed);
+}
 .leaflet-container .leaflet-control-zoom a.leaflet-disabled,
 #azimuth-zoom-controls button:disabled {
-    background-color: var(--bg-color);
-    color: var(--status-color);
+    background-color: var(--off-bg);
+    color: var(--off-text);
     cursor: default;
 }
 
@@ -282,7 +319,7 @@ body[data-theme="dark"] .leaflet-control-attribution a {
     display: inline-block;
     transform: translate(-50%, -50%);
     padding: 1px 5px;
-    border-radius: 2px;
+    border-radius: 0;
     background: var(--dxcc-label-bg);
     color: var(--dxcc-label-text);
     border: 1px solid var(--dxcc-label-border);
@@ -317,6 +354,17 @@ body[data-theme="dark"] .leaflet-control-attribution a {
 .status-ok { color: var(--status-ok); }
 .status-warn { color: var(--status-warn); }
 .status-danger { color: var(--status-danger); }
+/* The live stream is lost: a real alarm, so it stands out more than an error
+   in the input. */
+.status-alarm {
+    display: inline-block;
+    padding: 1px 8px;
+    border: 1px solid var(--status-danger);
+    background: var(--alarm-fill);
+    color: var(--alarm-fill-text);
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
 
 #tooltip {
     display: none;
@@ -441,8 +489,8 @@ body[data-theme="dark"] .leaflet-control-attribution a {
 }
 
 .band-lab-summary {
-    border: 1px solid var(--control-border);
-        padding: 8px 10px;
+    border: 1px solid var(--border-soft);
+    padding: 8px 10px;
     background: var(--control-bg);
 }
 
@@ -504,7 +552,7 @@ body #band-lab-time-range.is-pointer-focus:focus {
 .band-lab-legend-help {
     margin: 8px 10px 0;
     padding: 8px 10px;
-    border: 1px solid var(--control-border);
+    border: 1px solid var(--border-soft);
     background: var(--control-bg);
     font-size: 13px;
     line-height: 1.35;
@@ -581,7 +629,7 @@ body #band-lab-time-range.is-pointer-focus:focus {
 }
 .wspr-matrix-cell:focus-visible::after {
     inset: -5px;
-    border: 2px solid var(--text-color);
+    border: 2px solid var(--focus);
     box-shadow: 0 0 0 1px var(--bg-color), inset 0 0 0 1px var(--bg-color);
 }
 
@@ -802,7 +850,7 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
 .almanac-approx {
     margin-top: 2px;
     padding: 2px 6px;
-    border: 1px solid var(--control-border);
+    border: 1px solid var(--border-soft);
     background: var(--control-bg);
 }
 .almanac-status:empty { display: none; }
@@ -939,7 +987,7 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-color) 45%, transparent);
 }
 .almanac-lane:focus-visible {
-    outline: 2px solid var(--text-color);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
 }
 /* Shared by lane rows and drill-down month rows. */
@@ -1031,13 +1079,15 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     border: 1px solid var(--control-border);
     border-radius: var(--btn-radius-sm);
     background: var(--control-bg);
+    box-shadow: inset 1px 1px 0 var(--edge-light);
     color: var(--text-color);
     font-size: 12px;
     cursor: pointer;
 }
-.almanac-drill-back:hover { background: color-mix(in srgb, var(--text-color) 8%, transparent); }
+.almanac-drill-back:hover { background: var(--control-hover); }
+.almanac-drill-back:active { background: var(--control-pressed); box-shadow: inset 1px 1px 0 var(--border-soft); }
 .almanac-drill-back:focus-visible {
-    outline: 2px solid var(--text-color);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
 }
 .almanac-drill-title {
@@ -1097,19 +1147,26 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     border-radius: var(--btn-radius-sm);
     border: 1px solid var(--control-border);
     background: var(--control-bg);
+    box-shadow: inset 1px 1px 0 var(--edge-light);
     color: var(--status-color);
     cursor: pointer;
 }
 .wspr-src-chip:hover {
     background: var(--accent-tint);
-    border-color: var(--accent);
     color: var(--accent-strong);
+}
+.wspr-src-chip:active {
+    background: var(--control-pressed);
+    box-shadow: inset 1px 1px 0 var(--border-soft);
 }
 .wspr-src-chip.is-on,
 .wspr-src-chip.is-on:hover {
     background: var(--selected-bg);
-    border-color: var(--control-border);
+    box-shadow: inset 1px 1px 0 var(--selected-edge);
     color: var(--selected-text);
+}
+.wspr-src-chip.is-on:not(.is-fixed):hover {
+    background: var(--selected-hover);
 }
 /* PSKR: always on (the looks compare it with the normal), not a toggle. */
 .wspr-src-chip.is-fixed {
@@ -1121,7 +1178,7 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     width: 1px;
     height: 12px;
     margin: 0 3px;
-    background: var(--control-border);
+    background: var(--border-soft);
 }
 .wspr-sr-only {
     position: absolute;
@@ -1417,8 +1474,6 @@ canvas.cond-mini {
 }
 .setting-check .form-check-input {
     flex: none;
-    width: 14px;
-    height: 14px;
     margin: 0;
 }
 /* One line per slider: name, track, value. */
@@ -1471,12 +1526,9 @@ body:has(#proj-azimuthal:checked) .setting-horizon {
         min-height: 44px;
     }
 
-    .band-enable {
-        width: 22px !important;
-        height: 22px !important;
-        min-width: 22px;
-        min-height: 22px;
-        flex-shrink: 0;
+    /* As specific as needed to win over the base check box rule. */
+    .band-rail .form-check-input.band-enable {
+        --check-size: 22px;
     }
 
 }
@@ -1561,19 +1613,18 @@ body[data-theme="dark"] .band-row {
     background: none;
 }
 .band-solo:focus-visible {
-    outline: 2px solid var(--text-color, #111);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
 }
 .band-row .band-enable {
     margin: 0;
-    width: 14px;
-    height: 14px;
 }
 .band-pill-name {
     white-space: nowrap;
     text-align: center;
     line-height: 20px;
-    border-radius: 3px;
+    /* Square, like every tag: it is a color key, not a button. */
+    border-radius: 0;
     background: var(--band);
     color: var(--band-on, #fff);
     box-shadow: inset 0 0 0 1px var(--band);
@@ -1631,7 +1682,7 @@ body[data-theme="dark"] .band-row {
 }
 .band-rail-time {
     display: grid;
-    grid-template-columns: 14px 1fr;
+    grid-template-columns: 16px 1fr;
     column-gap: 8px;
     padding: 2px 6px 0;
     font-size: 12px;
@@ -1726,7 +1777,7 @@ body[data-theme="dark"] .band-row {
 }
 
 .hot-band-pill:focus-visible {
-    outline: 2px solid var(--text-color);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
 }
 
@@ -1782,7 +1833,7 @@ body[data-theme="dark"] .band-row {
     transition: box-shadow 0.12s ease;
 }
 .hk-avatar.is-live:focus-visible { outline: none; }
-.hk-avatar.is-live:focus-visible img { outline: 2px solid var(--text-color); outline-offset: 2px; }
+.hk-avatar.is-live:focus-visible img { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Moods sit on the picture itself (the button keeps the plain picture's line
    box, so the flag-off layout is unchanged). Dormant = the plain picture. */
@@ -1793,7 +1844,6 @@ body[data-theme="dark"] .band-row {
 /* Bubble + panel, anchored by horst-kevin.js (positionLayer) just right of
    the sidebar picture, bottom-aligned with it. */
 .hk-layer {
-    --hk-accent: var(--accent-fill);
     position: fixed;
     left: var(--hk-left, 14px);
     bottom: var(--hk-bottom, 14px);
@@ -1840,13 +1890,15 @@ body[data-theme="dark"] .band-row {
     padding: 2px 10px;
     font-size: 12px;
     font-weight: 700;
-    color: var(--accent-contrast);
-    background: var(--hk-accent);
+    color: var(--text-color);
+    background: var(--control-bg);
     border: 1px solid var(--control-border);
     border-radius: var(--btn-radius-sm);
+    box-shadow: inset 1px 1px 0 var(--edge-light);
     cursor: pointer;
 }
-.hk-bubble-action:hover { filter: brightness(1.08); }
+.hk-bubble-action:hover { background: var(--control-hover); }
+.hk-bubble-action:active { background: var(--control-pressed); box-shadow: inset 1px 1px 0 var(--border-soft); }
 
 .hk-panel {
     pointer-events: auto;
@@ -1894,7 +1946,7 @@ body[data-theme="dark"] .band-row {
 .hk-swatch { width: 9px; height: 9px; border-radius: 2px; background: var(--hk-tag, #555); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-color) 25%, transparent); }
 .hk-time { opacity: 0.6; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hk-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.hk-chip { padding: 0 7px; border-radius: 2px; font-size: 12px; line-height: 1.6; white-space: nowrap; background: color-mix(in srgb, var(--hk-chip, var(--text-color)) 14%, transparent); }
+.hk-chip { padding: 0 7px; border-radius: 0; font-size: 12px; line-height: 1.6; white-space: nowrap; background: color-mix(in srgb, var(--hk-chip, var(--text-color)) 14%, transparent); }
 .hk-chip[title] { cursor: help; }
 .hk-chip.is-good { --hk-chip: var(--status-ok); }
 .hk-chip.is-bad { --hk-chip: var(--status-danger); }
@@ -1931,16 +1983,20 @@ body[data-theme="dark"] .band-row {
    states all flow from the tokens above.
 
    Resting  → --control-bg face, 1px ink border, a light inset edge.
-   Hover    → lighter face.
-   Active / checked (toggles, selected segment) → --selected-bg fill with
-     --selected-text. The same look carries every other "on" state: the map
-     panel toggles (.panel-toggle.is-active), the Propagation chips
-     (.wspr-src-chip.is-on), timeline speed / range / loop (.btn.active).
-   Primary  → solid accent fill. Go / Stop uses it only while the stream
-     runs, so it reads as "on" like the toggles. */
+   Hover    → --control-hover, a little darker. Pressed → --control-pressed.
+   On (toggles, selected segment) → --selected-bg fill, a 1px inset line and
+     bold text: the button looks held down. The same look carries every other
+     "on" state: the map panel toggles (.panel-toggle.is-active), the
+     Propagation chips (.wspr-src-chip.is-on), timeline speed / range / loop
+     (.btn.active) and Go / Stop while the stream runs.
+   Primary  → solid accent fill, for the primary action only: Go while the
+     stream is stopped.
+   Off      → --off-* colors at full opacity. */
 
 .btn {
     --bs-btn-box-shadow: inset 1px 1px 0 var(--edge-light);
+    --bs-btn-focus-box-shadow: var(--bs-btn-box-shadow);
+    --bs-btn-disabled-opacity: 1;
     box-shadow: var(--bs-btn-box-shadow);
     --bs-btn-border-radius: var(--btn-radius);
     --bs-btn-font-size: 14px;
@@ -1969,60 +2025,98 @@ body[data-theme="dark"] .band-row {
     --bs-btn-hover-color: var(--accent-strong);
     --bs-btn-hover-bg: var(--accent-tint);
     --bs-btn-hover-border-color: var(--control-border);
-    --bs-btn-active-color: var(--selected-text);
-    --bs-btn-active-bg: var(--selected-bg);
+    --bs-btn-active-color: var(--accent-strong);
+    --bs-btn-active-bg: var(--control-pressed);
     --bs-btn-active-border-color: var(--control-border);
     --bs-btn-active-shadow: none;
-    --bs-btn-disabled-color: var(--status-color);
-    --bs-btn-disabled-bg: var(--bg-color);
-    --bs-btn-disabled-border-color: var(--border-color);
+    --bs-btn-disabled-color: var(--off-text);
+    --bs-btn-disabled-bg: var(--off-bg);
+    --bs-btn-disabled-border-color: var(--border-soft);
 }
 
-/* "On" and solid buttons are bold and have no light edge. The segments of a
-   full-width group share its width equally, so bold text moves nothing. */
-.btn-primary,
-.btn.active,
-.btn-check:checked + .btn {
-    --bs-btn-box-shadow: none;
-    --bs-btn-font-weight: 700;
+.btn:active {
+    --bs-btn-box-shadow: inset 1px 1px 0 var(--border-soft);
 }
+/* Bold text is wider. A toggle of its own width has its label in data-label
+   too, and this copy, which nobody sees, keeps the room of the bold text. So
+   the button has the same width on and off. */
+.btn[data-label]::after {
+    content: attr(data-label);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 700;
+}
+/* The segments of a full-width group share its width equally. When every bold
+   label fits in its share, a selected segment moves nothing. */
 .btn-group.w-100 > .btn {
     flex: 1 1 0;
     padding-left: 4px;
     padding-right: 4px;
 }
-
-/* The single solid call-to-action (Go). Every toggle and chip uses the
-   --selected-* look above. */
-.btn-primary {
-    --bs-btn-bg: var(--accent-fill);
-    --bs-btn-border-color: var(--accent-fill);
-    --bs-btn-color: var(--accent-contrast);
-    --bs-btn-hover-bg: var(--accent-fill-strong);
-    --bs-btn-hover-border-color: var(--accent-fill-strong);
-    --bs-btn-hover-color: var(--accent-contrast);
-    --bs-btn-active-bg: var(--accent-fill-strong);
-    --bs-btn-active-border-color: var(--accent-fill-strong);
-    --bs-btn-active-color: var(--accent-contrast);
-    --bs-btn-disabled-bg: var(--accent-fill);
-    --bs-btn-disabled-border-color: var(--accent-fill);
-    --bs-btn-disabled-color: var(--accent-contrast);
+/* These three labels are too long for equal shares. They keep the room of the
+   bold text (data-label), and all three fit in the sidebar at 13px. */
+#min-snr-group > .btn {
+    --bs-btn-font-size: 13px;
+    padding-left: 2px;
+    padding-right: 2px;
 }
 
-/* Not playing (idle, before the first start or after Stop, incl. an error):
-   a resting button, so it does not read as "on". Red is kept for errors. */
-#btn-submit.not-streaming {
-    --bs-btn-bg: var(--control-bg);
+/* The primary action (Go while the stream is stopped): the only accent fill. */
+.btn-primary {
+    --bs-btn-box-shadow: inset 1px 1px 0 var(--accent-edge);
+    --bs-btn-font-weight: 700;
+    --bs-btn-bg: var(--accent-fill);
     --bs-btn-border-color: var(--control-border);
-    --bs-btn-color: var(--text-color);
-    --bs-btn-hover-bg: var(--control-hover);
+    --bs-btn-color: var(--accent-contrast);
+    --bs-btn-hover-bg: var(--accent-fill-strong);
     --bs-btn-hover-border-color: var(--control-border);
-    --bs-btn-hover-color: var(--text-color);
-    --bs-btn-active-bg: var(--control-hover);
+    --bs-btn-hover-color: var(--accent-contrast);
+    --bs-btn-active-bg: var(--accent-fill-pressed);
     --bs-btn-active-border-color: var(--control-border);
-    --bs-btn-active-color: var(--text-color);
-    --bs-btn-box-shadow: inset 1px 1px 0 var(--edge-light);
-    --bs-btn-font-weight: 400;
+    --bs-btn-active-color: var(--accent-contrast);
+    --bs-btn-disabled-bg: var(--selected-off-bg);
+    --bs-btn-disabled-border-color: var(--border-soft);
+    --bs-btn-disabled-color: var(--selected-off-text);
+}
+.btn-primary:active {
+    --bs-btn-box-shadow: none;
+}
+
+/* On: held down. Go / Stop has it while the stream runs, because it is then a
+   toggle that is on (its click stops the stream). Red is kept for errors. */
+.btn.active,
+.btn-check:checked + .btn,
+#btn-submit:not(.not-streaming) {
+    --bs-btn-box-shadow: inset 1px 1px 0 var(--selected-edge);
+    --bs-btn-font-weight: 700;
+    --bs-btn-bg: var(--selected-bg);
+    --bs-btn-color: var(--selected-text);
+    --bs-btn-hover-bg: var(--selected-hover);
+    --bs-btn-hover-color: var(--selected-text);
+    --bs-btn-active-bg: var(--selected-bg);
+    --bs-btn-active-color: var(--selected-text);
+    --bs-btn-disabled-bg: var(--selected-off-bg);
+    --bs-btn-disabled-color: var(--selected-off-text);
+}
+/* Bootstrap paints an "on" button from its active color, also on hover. */
+.btn.active:hover,
+.btn-check:checked + .btn:hover {
+    --bs-btn-active-bg: var(--selected-hover);
+}
+/* Bootstrap paints a resting segment from its normal color, also on hover and
+   while the mouse holds it. */
+.btn-check:not(:checked) + .btn:hover {
+    --bs-btn-bg: var(--control-hover);
+    --bs-btn-color: var(--accent-strong);
+}
+.btn-check:not(:checked) + .btn:active {
+    --bs-btn-bg: var(--control-pressed);
+}
+.btn:disabled,
+.btn-check:disabled + .btn {
+    --bs-btn-box-shadow: none;
 }
 
 /* Locator field, pin and Go stay on one line. */
@@ -2053,20 +2147,82 @@ body[data-theme="dark"] .band-row {
     border-radius: 2px;
     box-shadow: inset 1px 1px 0 var(--field-inset);
 }
-.form-check-input:checked {
-    background-color: var(--accent-fill);
-    border-color: var(--control-border);
+/* Off: fixed colors in place of Bootstrap's gray. */
+.form-control:disabled,
+.form-select:disabled {
+    background-color: var(--off-bg);
+    border-color: var(--border-soft);
+    box-shadow: none;
+    color: var(--off-text);
 }
+/* Check box: the look of a field, with a mark in the text color. The page
+   draws the mark, so Bootstrap's picture is off. */
+.form-check-input[type="checkbox"],
+.hk-desktop {
+    --check-size: 16px;
+    appearance: none;
+    flex: none;
+    display: inline-grid;
+    place-content: center;
+    width: var(--check-size);
+    height: var(--check-size);
+    border: 1px solid var(--control-border);
+    border-radius: 2px;
+    background: var(--field-bg);
+    box-shadow: inset 1px 1px 0 var(--field-inset);
+    color: var(--text-color);
+}
+.form-check-input[type="checkbox"]:checked::before,
+.hk-desktop:checked::before {
+    content: "";
+    width: calc(var(--check-size) * 0.75);
+    height: calc(var(--check-size) * 0.75);
+    background: currentColor;
+    clip-path: polygon(8% 52%, 24% 38%, 41% 58%, 77% 10%, 94% 23%, 43% 90%);
+}
+.form-check-input[type="checkbox"]:disabled,
+.hk-desktop:disabled {
+    border-color: var(--border-soft);
+    background: var(--off-bg);
+    box-shadow: none;
+    color: var(--off-text);
+    opacity: 1;
+}
+/* High-contrast mode replaces backgrounds, and the mark is a background. */
+@media (forced-colors: active) {
+    .form-check-input[type="checkbox"]:checked::before,
+    .hk-desktop:checked::before {
+        forced-color-adjust: none;
+        background: CanvasText;
+    }
+}
+/* Slider: a flat handle with an ink edge, like a fader. */
 .form-range::-webkit-slider-thumb {
-    background: var(--accent-fill);
+    width: 10px;
+    border: 1px solid var(--control-border);
+    border-radius: 2px;
+    background: var(--control-bg);
 }
 .form-range::-moz-range-thumb {
-    background: var(--accent-fill);
+    box-sizing: border-box;
+    width: 10px;
+    border: 1px solid var(--control-border);
+    border-radius: 2px;
+    background: var(--control-bg);
 }
-/* Bootstrap's check mark is white and its select arrow dark: swap both. */
-body[data-theme="dark"] .form-check-input:checked[type="checkbox"] {
-    --bs-form-check-bg-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3e%3cpath fill='none' stroke='%2314213a' stroke-linecap='round' stroke-linejoin='round' stroke-width='3' d='m6 10 3 3 6-6'/%3e%3c/svg%3e");
+.form-range:hover::-webkit-slider-thumb {
+    background: var(--control-hover);
 }
+.form-range:hover::-moz-range-thumb {
+    background: var(--control-hover);
+}
+.form-range:active::-webkit-slider-thumb {
+    background: var(--control-pressed);
+}
+.form-range:active::-moz-range-thumb {
+    background: var(--control-pressed);
+}
+/* Bootstrap's select arrow is dark: use a light one. */
 body[data-theme="dark"] .form-select {
     --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23e6ebf4' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
 }
@@ -2089,7 +2245,7 @@ body[data-theme="dark"] .form-select {
 .wspr-src-chip:focus-visible,
 .hk-bubble-action:focus-visible,
 .hk-desktop:focus-visible {
-    outline: 2px solid var(--text-color);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
 }
 .btn:focus-visible,
@@ -2099,7 +2255,15 @@ body[data-theme="dark"] .form-select {
 }
 .form-check-input:focus {
     border-color: var(--control-border);
-    box-shadow: none;
+    box-shadow: inset 1px 1px 0 var(--field-inset);
+}
+/* The ring of a slider touches it, so it stays clear of the row above. */
+.form-range:focus-visible {
+    outline-offset: 0;
+}
+/* The title bar clips a ring outside the tab. */
+.cond-tab:focus-visible {
+    outline-offset: -2px;
 }
 .form-range:focus::-webkit-slider-thumb {
     box-shadow: none;
@@ -2114,7 +2278,7 @@ body[data-theme="dark"] .form-select {
 /* The zoom bar clips its content, so its ring sits inside the button. */
 .leaflet-container .leaflet-control-zoom a:focus-visible,
 #azimuth-zoom-controls button:focus-visible {
-    outline: 2px solid var(--text-color);
+    outline: 2px solid var(--focus);
     outline-offset: -4px;
 }
 
@@ -2193,8 +2357,11 @@ body[data-theme="dark"] .form-select {
 }
 .panel-toggle:hover {
     background: var(--accent-tint);
-    border-color: var(--accent);
     color: var(--accent-strong);
+}
+.panel-toggle:active {
+    background: var(--control-pressed);
+    box-shadow: inset 1px 1px 0 var(--border-soft);
 }
 /* Top-left toggle row for the floating overlay cards. A flex container gives
    even spacing regardless of each pill's actual width. It wraps inside the
@@ -2225,14 +2392,15 @@ body[data-theme="dark"] .form-select {
 .band-solo-clear:hover {
     filter: brightness(1.08);
 }
-/* On state for the map toggles. Placed after the :hover rules so it wins the
-   equal-specificity tie. */
+/* On state for the map toggles. Placed after the :hover and :active rules. */
 .panel-toggle.is-active,
 .panel-toggle.is-active:hover {
-    box-shadow: none;
+    box-shadow: inset 1px 1px 0 var(--selected-edge);
     background: var(--selected-bg);
-    border-color: var(--control-border);
     color: var(--selected-text);
+}
+.panel-toggle.is-active:hover {
+    background: var(--selected-hover);
 }
 
 /* --- Time Travel timeline bar -------------------------------------------- */
