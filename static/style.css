@@ -474,11 +474,29 @@ body[data-theme="dark"] .leaflet-control-attribution a {
     margin-top: 4px;
 }
 
-#band-lab-time-range {
-    width: 92px;
-    min-width: 92px;
-    font-size: 14px;
-    padding: 0 1.5rem 0 0.45rem;
+/* As low as the chips beside it (.wspr-src-chip), not the 32px of a form
+   field. The body prefix outranks the later .form-select rules. */
+body #band-lab-time-range {
+    width: 74px;
+    min-width: 74px;
+    height: 22px;
+    min-height: 0;
+    padding: 0 18px 0 6px;
+    border-radius: var(--btn-radius-sm);
+    background-color: var(--control-bg);
+    background-position: right 6px center;
+    background-size: 10px 8px;
+    box-shadow: none;
+    font-size: 12px;
+    line-height: 20px;
+}
+/* The ring lies on the border instead of 2px outside it, so focus does not
+   make the select look taller than the row; a mouse click leaves none. */
+body #band-lab-time-range:focus {
+    outline-offset: -1px;
+}
+body #band-lab-time-range:focus:not(:focus-visible) {
+    outline: none;
 }
 
 .band-lab-legend-help {
