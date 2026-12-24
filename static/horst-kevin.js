@@ -1062,7 +1062,6 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
 
     function setAccent(band) {
         const color = bandColors[band] || bandColors.all;
-        layer.style.setProperty('--hk-accent', color);
         avatar.style.setProperty('--hk-accent', color);
     }
 

@@ -46,8 +46,8 @@ export function setSubmitMode(btn, mode) {
     const label = stop ? 'Stop' : 'Go';
     btn.title = label;
     btn.setAttribute('aria-label', label);
-    // Red highlight = not playing: while streaming the button is the normal
-    // primary; once stopped (or before the first start) it goes red.
+    // not-streaming = Go, the primary action (accent fill). Without the class
+    // the button is Stop and has the "on" look (style.css, #btn-submit).
     btn.classList.toggle('not-streaming', !stop);
 }
 

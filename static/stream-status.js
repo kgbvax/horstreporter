@@ -47,7 +47,8 @@ export function timeTravelErrorText(message) {
 // renderStreamStatus writes one status state into el.
 //   title    plain first line (optional)
 //   message  second line (or the only line), in the given tone (optional)
-//   tone     'ok' | 'warn' | 'danger' | '' → .status-ok / .status-warn / .status-danger
+//   tone     'ok' | 'warn' | 'danger' | 'alarm' | '' → .status-ok / .status-warn / …
+//            'alarm' is only for a live stream that is lost, 'danger' for other errors
 //   spinner  append the loading spinner
 // The last state written into each element. The live stream re-renders the same
 // "Live for X / N spots" state several times a second; rebuilding identical

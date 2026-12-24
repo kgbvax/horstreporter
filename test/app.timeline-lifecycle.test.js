@@ -726,7 +726,7 @@ describe('app.js timeline lifecycle (U4)', () => {
     });
 
     // Stream status line (#stream-status): plain user language, no "Status:"
-    // prefix, no "QTH", no byte counts; tones via .status-ok/-warn/-danger.
+    // prefix, no "QTH", no byte counts; tones via .status-ok/-warn/-danger/-alarm.
     describe('stream status line copy', () => {
         const statusEl = () => document.getElementById('stream-status');
         const toneText = (tone) => statusEl().querySelector(`.status-${tone}`)?.textContent;
@@ -777,14 +777,14 @@ describe('app.js timeline lifecycle (U4)', () => {
             es.readyState = EventSource.CLOSED;
             es.onerror({ currentTarget: es });
             expect(statusEl().textContent).toBe('Disconnected. Press Go to reconnect.');
-            expect(toneText('danger')).toBe('Disconnected. Press Go to reconnect.');
+            expect(toneText('alarm')).toBe('Disconnected. Press Go to reconnect.');
         });
 
         it('keeps the raw server error, prefixed, and never renders it as markup', async () => {
             await importAppFresh();
             const es = await startStream('DL9ET');
             fireEsEvent(es, 'server_error', { data: 'Server is at capacity. <b>Please</b> try again later.' });
-            expect(toneText('danger')).toBe('Could not connect: Server is at capacity. <b>Please</b> try again later.');
+            expect(toneText('alarm')).toBe('Could not connect: Server is at capacity. <b>Please</b> try again later.');
             expect(statusEl().querySelector('b')).toBeNull();
         });
 
@@ -795,6 +795,7 @@ describe('app.js timeline lifecycle (U4)', () => {
                 .dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
             await Promise.resolve();
             expect(statusEl().textContent).toBe('"J!" is not a valid locator (e.g. JO32) or callsign.');
+            expect(toneText('danger')).toBe(statusEl().textContent); // an input error, not an alarm
             expect(esInstances.length).toBe(0);
         });
     });

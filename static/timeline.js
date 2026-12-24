@@ -752,7 +752,7 @@ function ensureBar() {
             <input type="range" class="form-range timeline-scrub" min="0" max="1000" value="1000" step="1" aria-label="Timeline position">
             <div class="timeline-clock" title="Playhead time (UTC / local)">--:--</div>
             <div class="timeline-speed btn-group btn-group-sm" role="group"></div>
-            <button type="button" class="btn btn-outline-secondary btn-sm timeline-btn timeline-loop" title="Loop the range">Loop</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm timeline-btn timeline-loop" data-label="Loop" title="Loop the range">Loop</button>
         </div>
         <div class="timeline-row timeline-row-presets">
             <div class="timeline-presets btn-group btn-group-sm" role="group"></div>
@@ -790,6 +790,7 @@ function ensureBar() {
         b.className = 'btn btn-outline-secondary btn-sm';
         b.dataset.speed = String(s);
         b.textContent = `${s}×`;
+        b.dataset.label = b.textContent;
         b.addEventListener('click', () => { setSpeed(s); if (!controller.playing) play(s); });
         speedGroup.appendChild(b);
     });
@@ -801,6 +802,7 @@ function ensureBar() {
         b.className = 'btn btn-outline-secondary btn-sm';
         b.dataset.seconds = String(p.seconds);
         b.textContent = p.label;
+        b.dataset.label = p.label;
         b.addEventListener('click', () => { void setRange(p.seconds); });
         presetGroup.appendChild(b);
     });
@@ -840,7 +842,7 @@ function renderBar(s) {
     setPressed(bar.querySelector('.timeline-loop'), s.loop);
 }
 
-// Selected speed / range / loop: Bootstrap .active (the unified tint look in
+// Selected speed / range / loop: Bootstrap .active (the unified "on" look in
 // style.css) plus aria-pressed, so the state is not conveyed by color alone.
 function setPressed(btn, on) {
     btn.classList.toggle('active', on);

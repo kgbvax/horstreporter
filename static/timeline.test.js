@@ -482,6 +482,8 @@ describe('ring-served timeline playback (U3)', () => {
         expect(bar.querySelector('.timeline-playpause').title).toBe('Play or pause');
         for (const b of bar.querySelectorAll('.timeline-speed .btn, .timeline-presets .btn')) {
             expect(b.classList.contains('active')).toBe(b.getAttribute('aria-pressed') === 'true');
+            // Keeps the room of the bold label (style.css .btn[data-label]).
+            expect(b.dataset.label).toBe(b.textContent);
         }
 
         const loop = bar.querySelector('.timeline-loop');

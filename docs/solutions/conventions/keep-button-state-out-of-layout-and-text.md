@@ -38,6 +38,11 @@ Both come from the same root mistake: letting a button's **presentation**
   property that reflows width (font-weight, font-size, padding) on an
   auto-width control. Bold text is wider than normal text, so a
   `font-weight: 400 → 600` bump on selection physically resizes the button.
+- **Exception: bold with reserved room.** In Stil F a selected toggle is bold.
+  This is allowed only when the button keeps its width: the segments of a
+  `.btn-group.w-100` share the width equally (when every bold label fits in
+  its share), and every other toggle has its label in `data-label` too, so that `.btn[data-label]::after` keeps the room of
+  the bold text.
 - **Store control state in a `data-*` attribute, not in visible content.**
   Read it back through a small helper, never by string-matching the label.
   This decouples logic from presentation and lets the label become an icon,

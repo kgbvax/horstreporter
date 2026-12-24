@@ -2,8 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 // One "on" look for toggles (style.css "Unified control system"): selected =
-// --selected-bg fill + --selected-text. --accent-fill is kept for the Go
-// button (.btn-primary). Text must hold WCAG AA
+// --selected-bg fill + --selected-text + a 1px inset line, so the button looks
+// held down. --accent-fill means only the primary action (Go while the stream
+// is stopped, .btn-primary). Text must hold WCAG AA
 // (>= 4.5:1) on every surface and fill it is used on, in both themes.
 
 const css = readFileSync('static/style.css', 'utf8'); // vitest runs from the repo root
@@ -64,7 +65,7 @@ describe('accent contrast (style.css tokens)', () => {
     for (const [name, scope] of [['light', light], ['dark', dark]]) {
         it(`${name}: body, muted, status and hover text hold AA on every surface`, () => {
             for (const ink of ['--text-color', '--status-color', '--accent-strong', '--status-ok', '--status-warn', '--status-danger']) {
-                for (const surface of ['--bg-color', '--control-bg', '--field-bg', '--title-bg', '--accent-tint']) {
+                for (const surface of ['--bg-color', '--control-bg', '--field-bg', '--title-bg', '--accent-tint', '--control-pressed']) {
                     const r = ratio(resolve(`var(${ink})`, scope), resolve(`var(${surface})`, scope));
                     expect(r, `${name} ${ink} on ${surface}: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
                 }
@@ -72,8 +73,10 @@ describe('accent contrast (style.css tokens)', () => {
         });
 
         it(`${name}: text on the selected fill holds AA, control borders hold 3:1`, () => {
-            const r = ratio(resolve('var(--selected-text)', scope), resolve('var(--selected-bg)', scope));
-            expect(r, `${name} --selected-text: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+            for (const fill of ['--selected-bg', '--selected-hover']) {
+                const r = ratio(resolve('var(--selected-text)', scope), resolve(`var(${fill})`, scope));
+                expect(r, `${name} --selected-text on ${fill}: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+            }
             for (const surface of ['--bg-color', '--control-bg', '--field-bg']) {
                 const b = ratio(resolve('var(--control-border)', scope), resolve(`var(${surface})`, scope));
                 expect(b, `${name} --control-border on ${surface}: ${b.toFixed(2)}`).toBeGreaterThanOrEqual(3);
@@ -82,9 +85,28 @@ describe('accent contrast (style.css tokens)', () => {
 
         it(`${name}: text on the solid accent fills holds AA`, () => {
             const ink = resolve('var(--accent-contrast)', scope);
-            for (const fill of ['--accent-fill', '--accent-fill-strong']) {
+            for (const fill of ['--accent-fill', '--accent-fill-strong', '--accent-fill-pressed']) {
                 const r = ratio(ink, resolve(`var(${fill})`, scope));
                 expect(r, `${name} --accent-contrast on ${fill}: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+            }
+        });
+
+        it(`${name}: labels of controls that are off hold AA`, () => {
+            for (const kind of ['off', 'selected-off']) {
+                const r = ratio(resolve(`var(--${kind}-text)`, scope), resolve(`var(--${kind}-bg)`, scope));
+                expect(r, `${name} --${kind}-text: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+            }
+        });
+
+        it(`${name}: text on the alarm fill holds AA`, () => {
+            const r = ratio(resolve('var(--alarm-fill-text)', scope), resolve('var(--alarm-fill)', scope));
+            expect(r, `${name} --alarm-fill-text: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+        });
+
+        it(`${name}: the focus ring holds 3:1 on every surface`, () => {
+            for (const surface of ['--bg-color', '--control-bg', '--field-bg', '--title-bg']) {
+                const r = ratio(resolve('var(--focus)', scope), resolve(`var(${surface})`, scope));
+                expect(r, `${name} --focus on ${surface}: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(3);
             }
         });
     }
@@ -94,6 +116,7 @@ describe('one "on" look for toggles', () => {
     const selected = (rule) => {
         expect(rule).toContain('var(--selected-bg)');
         expect(rule).toContain('var(--selected-text)');
+        expect(rule).toContain('inset 1px 1px 0 var(--selected-edge)');
         expect(rule).not.toMatch(/background[\w-]*:\s*var\(--accent\)/);
     };
 
@@ -104,6 +127,31 @@ describe('one "on" look for toggles', () => {
     it('Propagation source and color scale chips use the selected look', () => {
         selected(block(css, '.wspr-src-chip.is-on,\n.wspr-src-chip.is-on:hover {'));
         expect(css).not.toContain('#17a2b8;\n    color: #fff');
+    });
+
+    it('segments, .btn.active and the running Go / Stop button use the selected look', () => {
+        selected(block(css, '.btn.active,\n.btn-check:checked + .btn,\n#btn-submit:not(.not-streaming) {'));
+    });
+
+    it('a toggle of its own width keeps the room of its bold label', () => {
+        expect(block(css, '.btn[data-label]::after {')).toMatch(/content: attr\(data-label\)[\s\S]*font-weight: 700/);
+        // The three signal labels do not fit in equal shares, so they need it too.
+        const labels = [...readFileSync('src/MinSnr.svelte', 'utf8').matchAll(/<label [^>]*data-label="([^"]+)"[^>]*>([^<]+)</g)];
+        expect(labels).toHaveLength(3);
+        for (const [, room, text] of labels) expect(room).toBe(text.trim());
+    });
+
+    it('only a lost live stream has the bright alarm fill', () => {
+        expect(css.match(/var\(--alarm-fill\)/g)).toHaveLength(1);
+        expect(block(css, '.status-alarm {')).toContain('var(--alarm-fill)');
+        const app = readFileSync('static/app.js', 'utf8');
+        expect(app.match(/tone: 'alarm'/g)).toHaveLength(3);
+        expect(app).toContain("setStreamStatus({ message, tone: 'danger' })"); // a wrong locator
+    });
+
+    it('a checked box has no fill, only a mark in the text color', () => {
+        expect(block(css, '.form-check-input[type="checkbox"]:checked::before,')).toContain('background: currentColor');
+        expect(css).not.toMatch(/\.form-check-input:checked[^{]*\{[^}]*--(accent|selected)/);
     });
 
     it('timeline speed buttons have no solid override (Bootstrap .active = selected)', () => {
