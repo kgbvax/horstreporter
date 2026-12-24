@@ -33,7 +33,8 @@ func LocatorCentroid(locator string) (lat, lng float64, ok bool) {
 	if len(locator) >= 4 {
 		lng += float64(locator[2]-'0') * 2
 		lat += float64(locator[3]-'0') * 1
-		if len(locator) >= 6 {
+		// Only A-X is a subsquare; anything else falls back to the square.
+		if len(locator) >= 6 && locator[4] >= 'A' && locator[4] <= 'X' && locator[5] >= 'A' && locator[5] <= 'X' {
 			lng += float64(locator[4]-'A')*(5.0/60.0) + (5.0 / 120.0)
 			lat += float64(locator[5]-'A')*(2.5/60.0) + (2.5 / 120.0)
 		} else {

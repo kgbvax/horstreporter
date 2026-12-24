@@ -2,7 +2,7 @@ import { state, panelQth } from './state.js';
 import { map } from './map.js';
 import { getGridResolution, getMinSnrMode, getSelectedBand, getEnabledBands, gridSnrOpacity, topQuartileMean, bandColors, locatorToBounds, locatorToLatLngJS, pillTextColor, regionForLocatorCached } from './utils.js';
 import { endPerfTimer, incrementPerfCounter, isPerfProfilingEnabled, startPerfTimer } from './perf.js';
-import { aggregateSpots, buildGeoBandField, buildTerritoryShapes, drawDots, drawTerritoryShapes, loneDotPoints } from './active-area.js';
+import { aggregateSpots, buildGeoBandField, buildTerritoryShapes, drawDots, drawTerritoryShapes, fieldLngExtent, loneDotPoints } from './active-area.js';
 
 // Rendered-state fingerprint for the grid-snr heat layer. Unlike the old
 // spot-list fingerprint (spots.length + first/last ageSeconds — which changes
@@ -613,7 +613,8 @@ export function aggregateGridSquares(regularSpots, filterCtx) {
 }
 
 // Fingerprint of the grid's RENDERED state: the filter key plus, per square,
-// its locator, dominant band, and quantized opacity. Stable across new spots
+// its locator, dominant band, and opacity in steps of 0.05 (smaller changes
+// are not visible, so they do not rebuild the layer). Stable across new spots
 // that don't change any square's appearance, so the heat layer is only rebuilt
 // when what's on screen actually changes.
 function buildGridFingerprint(squareData, filterCtx) {
@@ -626,7 +627,10 @@ function buildGridFingerprint(squareData, filterCtx) {
         for (const b in entry.bands) {
             if (entry.bands[b] > maxCount) { maxCount = entry.bands[b]; dominantBand = b; }
         }
-        const opacity = gridSnrOpacity(topQuartileMean(entry.snrs)).toFixed(2);
+        // Kept on the entry so renderGridSquares does not sort the SNRs again.
+        entry.dominantBand = dominantBand;
+        entry.opacity = gridSnrOpacity(topQuartileMean(entry.snrs));
+        const opacity = Math.round(entry.opacity * 20);
         parts.push(`${loc}:${dominantBand}:${opacity}`);
     }
     parts.sort();
@@ -650,17 +654,9 @@ function renderGridSquares(squareData, filterCtx) {
 
         // Brightness = mean of the strongest quarter of reports, mapped
         // through a continuous ramp. One lucky decode in a sea of weak
-        // spots no longer lights up the square.
-        const fillOpacity = gridSnrOpacity(topQuartileMean(squareData[loc].snrs));
-
-        let dominantBand = 'all';
-        let maxCount = 0;
-        for (let b in squareData[loc].bands) {
-            if (squareData[loc].bands[b] > maxCount) {
-                maxCount = squareData[loc].bands[b];
-                dominantBand = b;
-            }
-        }
+        // spots no longer lights up the square. Both values were computed by
+        // buildGridFingerprint.
+        const { dominantBand, opacity: fillOpacity } = squareData[loc];
 
         let color = bandColors[dominantBand] || bandColors['all'];
 
@@ -742,16 +738,29 @@ function createTerritoryLayer(filteredSpots, radiusKm) {
     // covered area.
     const MAX_FIELD_CELLS = 250000;
     const padLatDeg = radiusKm / 110.57;
-    let extent = null;
-    for (const p of pts) {
-        if (!extent) extent = { s: p.lat, n: p.lat, w: p.lng, e: p.lng };
-        else {
-            if (p.lat < extent.s) extent.s = p.lat;
-            if (p.lat > extent.n) extent.n = p.lat;
-            if (p.lng < extent.w) extent.w = p.lng;
-            if (p.lng > extent.e) extent.e = p.lng;
+    const extentOf = (points) => {
+        let box = null;
+        for (const p of points) {
+            if (!box) box = { s: p.lat, n: p.lat, w: p.lng, e: p.lng };
+            else {
+                if (p.lat < box.s) box.s = p.lat;
+                if (p.lat > box.n) box.n = p.lat;
+                if (p.lng < box.w) box.w = p.lng;
+                if (p.lng > box.e) box.e = p.lng;
+            }
         }
-    }
+        return box;
+    };
+    const extent = extentOf(pts);
+    // Rough vertex count of the grid buildGeoBandField makes for a box. Without
+    // wrapping, longitude padding is taken as twice the latitude padding, the
+    // value near 60 deg N.
+    const gridCells = (box, cellDeg) => {
+        if (!box) return 0;
+        const { wraps } = fieldLngExtent(box.s, box.n, box.w, box.e, radiusKm);
+        const lngSpan = wraps ? 360 : box.e - box.w + 4 * padLatDeg;
+        return (lngSpan / cellDeg) * ((box.n - box.s + 2 * padLatDeg) / cellDeg);
+    };
     const build = (cellDeg, subset) => {
         const timer = startPerfTimer();
         const field = buildGeoBandField(subset, { cellDeg, radiusKm });
@@ -762,12 +771,7 @@ function createTerritoryLayer(filteredSpots, radiusKm) {
     };
     const shapesFor = (cellDeg, view) => {
         const hit = shapesByCell.get(cellDeg);
-        // Rough size of the full-extent grid (longitude padding taken as
-        // twice the latitude padding, the value near 60 deg N).
-        const fullCells = extent
-            ? ((extent.e - extent.w + 4 * padLatDeg) / cellDeg) * ((extent.n - extent.s + 2 * padLatDeg) / cellDeg)
-            : 0;
-        if (fullCells <= MAX_FIELD_CELLS) {
+        if (gridCells(extent, cellDeg) <= MAX_FIELD_CELLS) {
             if (hit) return hit;
             const entry = build(cellDeg, pts);
             shapesByCell.set(cellDeg, entry);
@@ -782,7 +786,13 @@ function createTerritoryLayer(filteredSpots, radiusKm) {
         const padLng = padLatDeg / Math.max(0.15, Math.cos(Math.min(80, Math.max(Math.abs(cover.s), Math.abs(cover.n))) * Math.PI / 180));
         const subset = pts.filter((p) => p.lat >= cover.s - padLatDeg && p.lat <= cover.n + padLatDeg
             && p.lng >= cover.w - padLng && p.lng <= cover.e + padLng);
-        const entry = { ...build(cellDeg, subset), cover };
+        // Near the date line even the subset grid is 360 deg wide: coarsen it.
+        let gridDeg = cellDeg;
+        const box = extentOf(subset);
+        if (box && fieldLngExtent(box.s, box.n, box.w, box.e, radiusKm).wraps) {
+            while (gridDeg < 2 && gridCells(box, gridDeg) > MAX_FIELD_CELLS) gridDeg *= 2;
+        }
+        const entry = { ...build(gridDeg, subset), cover };
         shapesByCell.set(cellDeg, entry);
         return entry;
     };
@@ -798,6 +808,7 @@ function createTerritoryLayer(filteredSpots, radiusKm) {
             m.on('moveend zoomend resize', this._redraw, this);
             m.on('zoom', this._onZoom, this);
             m.on('zoomanim', this._onZoomAnim, this);
+            this._drawnView = '';
             this._redraw();
         },
         onRemove(m) {
@@ -807,9 +818,11 @@ function createTerritoryLayer(filteredSpots, radiusKm) {
             this._c.remove();
         },
         _onZoom() {
+            this._drawnView = ''; // the canvas is now scaled: draw it again
             this._updateTransform(this._m.getCenter(), this._m.getZoom());
         },
         _onZoomAnim(e) {
+            this._drawnView = '';
             this._updateTransform(e.center, e.zoom);
         },
         // Same math as L.Renderer._updateTransform with padding 0: scale the
@@ -825,22 +838,29 @@ function createTerritoryLayer(filteredSpots, radiusKm) {
             L.DomUtil.setTransform(this._c, offset, scale);
         },
         _redraw() {
-            const timer = startPerfTimer();
             const m = this._m;
+            // Leaflet fires 'zoomend' and then 'moveend' (and 'resize' before
+            // a 'moveend') for one change of view: draw each view once.
+            const center = m.getCenter();
+            const size = m.getSize();
+            const dpr = window.devicePixelRatio || 1;
+            const corner = m.containerPointToLayerPoint([0, 0]);
+            const view = `${center.lat},${center.lng},${m.getZoom()},${size.x},${size.y},${dpr},${corner.x},${corner.y}`;
+            if (view === this._drawnView) return;
+            this._drawnView = view;
+            const timer = startPerfTimer();
             // ~7 px per grid cell at the current zoom, snapped to a few sizes
             // so small zoom changes reuse the cached shapes.
             const target = 7 * 360 / (256 * Math.pow(2, m.getZoom()));
             const cellDeg = [0.125, 0.25, 0.5, 1, 2].find((d) => d >= target) || 2;
             const entry = shapesFor(cellDeg, m.getBounds());
-            const size = m.getSize();
-            const dpr = window.devicePixelRatio || 1;
             const c = this._c;
             c.width = Math.round(size.x * dpr);
             c.height = Math.round(size.y * dpr);
             c.style.width = `${size.x}px`;
             c.style.height = `${size.y}px`;
-            L.DomUtil.setPosition(c, m.containerPointToLayerPoint([0, 0]));
-            this._center = m.getCenter();
+            L.DomUtil.setPosition(c, corner);
+            this._center = center;
             this._zoom = m.getZoom();
             const ctx = c.getContext('2d');
             if (!ctx) return;

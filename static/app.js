@@ -128,6 +128,17 @@ function streamFilterNeedsReconnect() {
     return false;
 }
 
+// Whether `next` lets through anything that `prev` (both streamedFilter
+// shapes) excluded. An empty band set means all bands.
+function streamFilterWidens(prev, next) {
+    if (prev.bands.size > 0 && (next.bands.size === 0 || [...next.bands].some((b) => !prev.bands.has(b)))) return true;
+    if (prev.minSnrMode && prev.minSnrMode !== 'none') {
+        if (next.minSnrMode !== prev.minSnrMode) return true;
+        if (Number(next.ssbMinDb) < Number(prev.ssbMinDb) || Number(next.cwMinDb) < Number(prev.cwMinDb)) return true;
+    }
+    return STREAM_SOURCE_TOGGLES.some(([name]) => next.sources?.[name] && prev.sources?.[name] === false);
+}
+
 // The stream filter as the session ring's slice filter understands it.
 function currentRingFilter() {
     const minSnrMode = getMinSnrMode();
@@ -786,7 +797,7 @@ function scheduleHiddenStreamClose() {
 function resumeSuspendedStream() {
     if (!state.streamSuspended) return;
     state.streamSuspended = false;
-    startLiveStream(true);
+    startLiveStream(true, { auto: true });
 }
 
 function syncSoftPauseWithVisibility() {
@@ -1629,10 +1640,32 @@ function keepSubmitModeOfRunningStream() {
 // the ring's invalidation compares the value the stream actually last fed.
 let lastRingQth = null;
 
+// Delay before reopening a dropped stream with a fresh URL, about what
+// EventSource waits before its own reconnect. An immediate retry would hit a
+// restarting server, and a 502/503 is fatal for EventSource.
+const STREAM_REOPEN_DELAY_MS = 4000;
+
+// Reopen the stream that replaces es (closed by the caller, still held in
+// state.eventSource). Does nothing once es was replaced or the stream stopped.
+// Waits while the tab is hidden (the hidden-tab close takes over) or the qth
+// input holds an unsubmitted value. Runs mid-timeline too, to feed the ring.
+function reopenStreamLater(es, qth) {
+    setTimeout(() => {
+        if (state.eventSource !== es) return;
+        if (document.hidden
+            || normalizeQth(document.getElementById('qth')?.value.trim().toUpperCase() || '') !== qth) {
+            reopenStreamLater(es, qth);
+            return;
+        }
+        startLiveStream(true, { auto: true });
+    }, STREAM_REOPEN_DELAY_MS);
+}
+
 // Start (or restart) the live SSE stream. When preserveData is true, existing
 // spots and overlays are kept on screen while the new connection's history dump
-// is merged in, so band changes never create an empty-map flash.
-function startLiveStream(preserveData = false) {
+// is merged in, so band changes never create an empty-map flash. auto marks a
+// reconnect the user did not ask for: it leaves the view and sidebar alone.
+function startLiveStream(preserveData = false, { auto = false } = {}) {
     const minutes = document.getElementById('minutes')?.value || 15;
 
     const rawQth = document.getElementById('qth')?.value.trim().toUpperCase() || '';
@@ -1706,7 +1739,7 @@ function startLiveStream(preserveData = false) {
         if (bounds) {
             lat = (bounds[0][0] + bounds[1][0]) / 2;
             lng = (bounds[0][1] + bounds[1][1]) / 2;
-            if (currentProjection() === 'azimuthal') {
+            if (!auto && currentProjection() === 'azimuthal') {
                 setAzimuthCenter([lat, lng]);
             }
         }
@@ -1771,17 +1804,28 @@ function startLiveStream(preserveData = false) {
         if (!sources[name]) params.append(`include_${name}`, 'false');
     }
 
+    const streamedFilter = {
+        bands: new Set(enabledBands),
+        minSnrMode,
+        ssbMinDb,
+        cwMinDb,
+        sources,
+    };
+
     // Resume instead of re-downloading the window: when this restart keeps the
     // same qth/minutes/surroundings and we hold spots from a previous stream,
     // ask only for what we're missing (server: decideResume in stream.go). The
-    // prev_* fields let the server also resend spots the old filter excluded.
+    // prev_* fields let the server also resend spots the old filter excluded;
+    // they are sent only when the new filter is wider, as they make the server
+    // scan the whole window.
     const canResume = Boolean(
         preserveData && prevLastId && prevFilter && prevParams &&
         prevParams.qth === qth && String(prevParams.minutes) === String(minutes) &&
         prevParams.surroundings === surroundingsOn && state.liveSpots.length > 0
     );
-    if (canResume) {
-        params.append('since', prevLastId);
+    const widened = canResume && streamFilterWidens(prevFilter, streamedFilter);
+    if (canResume) params.append('since', prevLastId);
+    if (widened) {
         params.append('prev', '1');
         if (prevFilter.bands.size) params.append('prev_enabled_bands', Array.from(prevFilter.bands).sort().join(','));
         if (prevFilter.minSnrMode && prevFilter.minSnrMode !== 'none') {
@@ -1792,8 +1836,8 @@ function startLiveStream(preserveData = false) {
         for (const [name] of STREAM_SOURCE_TOGGLES) {
             if (prevFilter.sources && prevFilter.sources[name] === false) params.append(`prev_include_${name}`, 'false');
         }
-        if (Number.isFinite(prevRadius)) params.append('prev_radius', prevRadius);
     }
+    if (canResume && Number.isFinite(prevRadius)) params.append('prev_radius', prevRadius);
     if (!canResume) {
         state.streamLastId = null;
         state.streamConfirmed = null;
@@ -1803,13 +1847,6 @@ function startLiveStream(preserveData = false) {
     // Remember the exact filter this connection is fetching, so later band/SNR
     // toggles can be handled client-side when the server already sends everything
     // we need.
-    const streamedFilter = {
-        bands: new Set(enabledBands),
-        minSnrMode,
-        ssbMinDb,
-        cwMinDb,
-        sources,
-    };
     state.streamedFilter = streamedFilter;
 
     const liveTitle = liveForText(qth);
@@ -1836,7 +1873,7 @@ function startLiveStream(preserveData = false) {
     if (btnSubmit) setSubmitMode(btnSubmit, 'stop');
 
     // On mobile, hide sidebar after submitting so the map is immediately visible
-    if (window.innerWidth <= 575) {
+    if (!auto && window.innerWidth <= 575) {
         const controls = document.getElementById('controls');
         const showBtn = document.getElementById('show-sidebar');
         if (controls) controls.style.marginLeft = '-' + controls.offsetWidth + 'px';
@@ -2047,7 +2084,7 @@ function startLiveStream(preserveData = false) {
                 if (!streamRestartedDuringTimeline) {
                     streamRestartedDuringTimeline = true;
                     console.warn("Stream closed during timeline — one silent restart attempt");
-                    startLiveStream(true);
+                    startLiveStream(true, { auto: true });
                     return;
                 }
                 streamRestartedDuringTimeline = false;
@@ -2073,6 +2110,16 @@ function startLiveStream(preserveData = false) {
             setFaviconColor(FAVICON.error);
             if (btnSubmit) setSubmitMode(btnSubmit, 'go');
             return;
+        }
+        // EventSource reconnects with the same URL. Once this connection's dump
+        // is done, its prev/prev_radius are out of date and would make every
+        // reconnect resend spots, so reopen with current values. Not while
+        // hidden or mid-timeline, or with an unsubmitted locator in the input.
+        const staleUrl = widened || (canResume && prevRadius !== state.liveArea?.radius);
+        if (staleUrl && !historyLoading && !document.hidden && !isTimelineActive()
+            && normalizeQth(document.getElementById('qth')?.value.trim().toUpperCase() || '') === qth) {
+            es.close();
+            reopenStreamLater(es, qth);
         }
         // Transient — reconnecting. Surface it but don't tear down.
         console.warn("Stream error (reconnecting):", e);
@@ -2244,7 +2291,6 @@ onTimelineMoment((spots, playhead) => {
     renderTimelineMomentFrame(true);
     updateBandLab();
     updateWsprMatrix();
-    syncTimelineURL();
 });
 
 // One-shot flag for the KTD-11 mid-timeline fatal-drop restart attempt.
@@ -2283,6 +2329,8 @@ function rebuildLiveSpotsFromRing() {
             ageSeconds,
             __recvMs: nowMs,
             __recvAge: ageSeconds,
+            // Server spot time, so a later resume dump dedups against this copy.
+            ...(s.__t !== undefined ? { __t: s.__t } : {}),
         };
     }).concat(wsprKept);
 }

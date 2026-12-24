@@ -300,7 +300,7 @@ func mcpSquareDetails(ctx context.Context, in mcpSquareIn) (mcpSquareOut, error)
 	if err != nil {
 		return mcpSquareOut{}, err
 	}
-	q := url.Values{"qth": {qth}, "locator": {strings.TrimSpace(in.Locator)}}
+	q := url.Values{"qth": {qth}, "locator": {strings.TrimSpace(in.Locator)}, "rings": {"auto"}}
 	if in.Minutes > 0 {
 		q.Set("minutes", strconv.Itoa(in.Minutes))
 	}

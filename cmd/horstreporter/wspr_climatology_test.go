@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -412,6 +416,41 @@ func TestWsprRegionCalendarStatsNegativeCache(t *testing.T) {
 	rows := e.RegionCalendarStats(context.Background(), 30, now+propIntelRegionBaselineNegCacheTTL+1)
 	if len(rows) == 0 {
 		t.Fatalf("expired negative cache must recompute from memory, got nil")
+	}
+}
+
+// A failed cold load with nothing in memory must be negative-cached.
+func TestWsprRegionCalendarStatsColdFailureBacksOff(t *testing.T) {
+	e := newWsprClimatologyEngine("")
+	e.store = &dxPostgresStore{}
+	queries := 0
+	e.queryStats = func(context.Context, *dxPostgresStore, int, int64) ([]wsprRegionCalendarStatRow, error) {
+		queries++
+		return nil, errors.New("down")
+	}
+	now := int64(1786224360)
+	e.RegionCalendarStats(context.Background(), 30, now)
+	e.RegionCalendarStats(context.Background(), 30, now+1)
+	if queries != 1 {
+		t.Fatalf("queried %d times within the back-off", queries)
+	}
+}
+
+func TestWsprClimatologyLoadWithoutDayCounts(t *testing.T) {
+	now := int64(1786224360)
+	slot := utcSlotOfDay(now)
+	key := wsprClimatologyKey("20m", slot, "EU")
+	path := filepath.Join(t.TempDir(), "w.json")
+	raw := fmt.Sprintf(`{"version":1,"buckets":{%q:{"band":"20m","slot_of_day":%d,"region":"EU","count":3}}}`, key, slot)
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newWsprClimatologyEngine(path)
+	if err := e.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.buckets[key]; b == nil || b.DayCounts == nil {
+		t.Fatalf("bucket %+v", b)
 	}
 }
 

@@ -269,7 +269,7 @@ func TestHistoryMessagesFromHubSortsChronologically(t *testing.T) {
 		}
 		hub.Unlock()
 
-		msgs := historyMessagesFromHub(now-400, now)
+		msgs := historyMessagesFromHub(now-400, now, nil)
 		if len(msgs) != 3 {
 			t.Fatalf("expected 3 messages, got %d", len(msgs))
 		}

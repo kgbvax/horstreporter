@@ -248,7 +248,7 @@ type almanacFolder struct {
 	lastOKUnix atomic.Int64
 	lostDays   atomic.Int64
 
-	// afterFold, when set, runs in the fold goroutine after each successful
+	// afterFold, when set, runs in the fold goroutine after each
 	// runOnce (production: pre-warm the configured Almanac areas, U6/KTD10).
 	afterFold func()
 }
@@ -362,7 +362,7 @@ func (f *almanacFolder) pruneCutoff(ctx context.Context, cutoff int64) (int64, e
 
 // startAlmanacFold wires the Postgres fold driver into the store (which gates
 // the daily prune from then on) and starts its ticker. prewarmAreas (the
-// parsed -almanac-wspr-backfill-areas) are pre-warmed after each fold.
+// parsed -almanac-wspr-backfill-areas) are pre-warmed after each fold run.
 func startAlmanacFold(st *dxPostgresStore, diskPath string, prewarmAreas []string) *almanacFolder {
 	f := newAlmanacFolder(&pgAlmanacFoldStore{pool: st.pool}, st, diskPath)
 	st.setAlmanacFolder(f)
@@ -388,17 +388,25 @@ func (f *almanacFolder) start(stop <-chan struct{}) {
 			case <-t.C:
 			}
 			f.tick(context.Background())
-			t.Reset(almanacFoldInterval)
+			t.Reset(almanacNextTickDelay(f.now()))
 		}
 	}()
 }
 
-// tick is one fold run followed, on success, by the afterFold hook.
+// almanacNextTickDelay is the fold interval, cut short to run just after the
+// next UTC midnight: every cached typical part expires with the day.
+func almanacNextTickDelay(now time.Time) time.Duration {
+	toMidnight := time.Duration(86400-now.Unix()%86400)*time.Second + 5*time.Second
+	return min(almanacFoldInterval, toMidnight)
+}
+
+// tick is one fold run followed by the afterFold hook, which also runs after
+// a failed fold: the widget needs warm caches either way.
 func (f *almanacFolder) tick(ctx context.Context) {
-	if err := f.runOnce(ctx); err != nil || f.afterFold == nil {
-		return
+	_ = f.runOnce(ctx) // logged and counted by recordFailure
+	if f.afterFold != nil {
+		f.afterFold()
 	}
-	f.afterFold()
 }
 
 // almanacPrewarmHook returns the afterFold hook that fills the Almanac cache

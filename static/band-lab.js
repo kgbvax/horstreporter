@@ -549,15 +549,21 @@ export function drawBandMiniPlot(canvas, band) {
     const clip = hexToRgba(bandColors[band] || '#4f46e5', 0.9);
     ctx.font = '9px sans-serif';
     ctx.textAlign = 'right';
+    // Thousands of reports share few pixels: draw each occupied pixel once.
+    const drawn = new Set();
     for (const sample of data.samples) {
         const y = yOf(sample.s);
+        const x = sample.clipped ? -1 : pad.l + Math.sqrt(sample.d / data.maxDist) * pw;
+        const cell = `${Math.round(x)},${Math.round(y)}`;
+        if (drawn.has(cell)) continue;
+        drawn.add(cell);
         if (sample.clipped) {
             ctx.fillStyle = clip;
             ctx.fillText('\u203a', pad.l + pw + 2, y + 3);
             continue;
         }
         ctx.fillStyle = dot;
-        fillCircle(ctx, pad.l + Math.sqrt(sample.d / data.maxDist) * pw, y, 1.6);
+        fillCircle(ctx, x, y, 1.6);
     }
     ctx.textAlign = 'left';
 }
@@ -640,8 +646,13 @@ export function computeScatterData(points, qthCenter, globalDistanceCapKm, dista
     const maxDist = Math.max(500, Number(globalDistanceCapKm) || 0);
     for (const s of samples) s.clipped = s.d > maxDist;
     const guides = (Array.isArray(guideSnrs) ? guideSnrs : []).map(Number).filter(Number.isFinite);
-    const minSnr = Math.min(-20, ...guides, ...samples.map((s) => s.s));
-    const maxSnr = Math.max(20, ...guides, ...samples.map((s) => s.s));
+    // A loop, not a spread: there can be 20,000 samples.
+    let minSnr = Math.min(-20, ...guides);
+    let maxSnr = Math.max(20, ...guides);
+    for (const { s } of samples) {
+        if (s < minSnr) minSnr = s;
+        if (s > maxSnr) maxSnr = s;
+    }
     const snrRange = Math.max(10, maxSnr - minSnr);
     return { samples, maxDist, minSnr, maxSnr, snrRange };
 }

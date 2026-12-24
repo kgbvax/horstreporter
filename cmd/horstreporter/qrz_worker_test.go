@@ -140,6 +140,56 @@ func TestQRZWorkerBacksOffAndStopsOnAuthError(t *testing.T) {
 	}
 }
 
+func TestQRZWorkerGivesUpOnACallQRZRejects(t *testing.T) {
+	now := time.Unix(1_794_400_000, 0)
+	client := &fakeQRZClient{err: &qrzlookup.LookupError{Msg: "Invalid callsign"}}
+	store := &fakeCallStore{rows: map[string]callLocatorRow{}}
+	w, _ := testQRZWorker(client, store, now)
+	for i := 0; i < qrzMaxCallErrors+2; i++ {
+		if next, stop := w.lookupOne("BUST1", 0); next != 0 || stop {
+			t.Fatalf("attempt %d: backoff %v stop %v", i, next, stop)
+		}
+	}
+	if len(client.calls) != qrzMaxCallErrors {
+		t.Fatalf("asked %d times, want %d", len(client.calls), qrzMaxCallErrors)
+	}
+	if _, st := w.cache.resolve("BUST1", now.Unix()); st != resolveNegative {
+		t.Fatalf("BUST1: %v", st)
+	}
+	if _, st := w.cache.resolve("BUST1", now.Unix()+qrzCallErrorTTL+1); st != resolveMiss {
+		t.Fatalf("BUST1 after the TTL: %v", st)
+	}
+	if len(store.rows) != 0 {
+		t.Fatalf("persisted %v", store.rows)
+	}
+}
+
+func TestQRZWorkerBacksOffOnARunOfLookupErrors(t *testing.T) {
+	now := time.Unix(1_794_400_000, 0)
+	client := &fakeQRZClient{err: &qrzlookup.LookupError{Msg: "Service unavailable"}}
+	w, _ := testQRZWorker(client, nil, now)
+	for i := 0; i < qrzMaxErrorRun; i++ {
+		if next, _ := w.lookupOne("K"+strconv.Itoa(i), 0); next != 0 {
+			t.Fatalf("error %d: backoff %v", i, next)
+		}
+	}
+	backoff := time.Duration(0)
+	for i := 0; i < qrzMaxCallErrors+2; i++ {
+		next, stop := w.lookupOne("BUST1", backoff)
+		if stop || next <= backoff && next != qrzBackoffMax {
+			t.Fatalf("attempt %d: backoff %v after %v, stop %v", i, next, backoff, stop)
+		}
+		backoff = next
+	}
+	if _, st := w.cache.resolve("BUST1", now.Unix()); st != resolveMiss {
+		t.Fatalf("BUST1 became an entry during a run of errors: %v", st)
+	}
+	client.err = nil
+	if next, _ := w.lookupOne("N0CALL", backoff); next != 0 || w.errorRun != 0 {
+		t.Fatalf("after an answer: backoff %v run %d", next, w.errorRun)
+	}
+}
+
 func TestQRZWorkerQueueIsBounded(t *testing.T) {
 	w, _ := testQRZWorker(&fakeQRZClient{}, nil, time.Unix(1, 0))
 	for i := 0; i < qrzQueueSize+10; i++ {

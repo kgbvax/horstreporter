@@ -243,6 +243,9 @@ func (e *WsprClimatologyEngine) Load() error {
 			continue
 		}
 		cp := *v
+		if cp.DayCounts == nil { // omitempty: Observe writes into the map
+			cp.DayCounts = make(map[int64]int64)
+		}
 		e.buckets[k] = &cp
 	}
 	e.firstEventAt = snap.FirstEventAt
@@ -462,13 +465,13 @@ func (e *WsprClimatologyEngine) RegionCalendarStats(ctx context.Context, daysBac
 	cacheAge := now - e.statsCacheAt
 	cached := e.statsCache
 	ttl := e.statsCacheTTL
-	errAge := now - e.statsCacheErrAt
+	errAt := e.statsCacheErrAt
 	st := e.store
 	e.mu.RUnlock()
 	if ttl > 0 && cacheAge >= 0 && cacheAge < ttl && cached != nil {
 		return cached
 	}
-	if cached == nil && e.statsCacheErrAt != 0 && errAge >= 0 && errAge < propIntelRegionBaselineNegCacheTTL {
+	if errAge := now - errAt; cached == nil && errAt != 0 && errAge >= 0 && errAge < propIntelRegionBaselineNegCacheTTL {
 		return nil
 	}
 
@@ -508,7 +511,10 @@ func (e *WsprClimatologyEngine) RegionCalendarStats(ctx context.Context, daysBac
 			if e.statsCache != nil {
 				return e.statsCache
 			}
-			rows = e.regionCalendarStatsFromMemoryLocked(now, daysBack)
+			// statsCacheErrAt stays set: it is the back-off.
+			e.statsCache = e.regionCalendarStatsFromMemoryLocked(now, daysBack)
+			e.statsCacheAt = now
+			return e.statsCache
 		}
 		e.statsCache = rows
 		e.statsCacheAt = now

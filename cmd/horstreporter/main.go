@@ -432,7 +432,7 @@ func main() {
 			if chunkEnd > windowEnd {
 				chunkEnd = windowEnd
 			}
-			cached, err := dxBaseline.LoadSpotsBetweenFiltered(chunkStart, chunkEnd)
+			cached, err := dxBaseline.LoadSpotsBetweenFiltered(chunkStart, backfillQueryEnd(chunkEnd, windowEnd))
 			if err != nil {
 				backfillErr = err
 				break
@@ -686,6 +686,16 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 		IdleTimeout:       httpIdleTimeout,
 	}
+}
+
+// backfillQueryEnd is the inclusive end of one startup-backfill chunk query.
+// The loader includes both ends, so every chunk but the last stops one second
+// short of the next chunk's start; else boundary spots are loaded twice.
+func backfillQueryEnd(chunkEnd, windowEnd int64) int64 {
+	if chunkEnd < windowEnd {
+		return chunkEnd - 1
+	}
+	return chunkEnd
 }
 
 func pruneLiveHistory(now int64, retentionMinutes int) {

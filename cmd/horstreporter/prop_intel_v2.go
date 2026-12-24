@@ -355,19 +355,6 @@ func (pm *propRemoteMatcher) resolve(m *MQTTMessage, receiverSide string) (remot
 	return recvLoc, true, false
 }
 
-// propIntelRemoteCall is the upper-cased callsign of the end propIntelRemote
-// picked as the remote one.
-func propIntelRemoteCall(m *MQTTMessage, receiverSide string, remoteIsRecv bool) string {
-	recvCall, otherCall := m.SC, m.RC
-	if receiverSide == "rc" {
-		recvCall, otherCall = otherCall, recvCall
-	}
-	if remoteIsRecv {
-		return strings.ToUpper(strings.TrimSpace(recvCall))
-	}
-	return strings.ToUpper(strings.TrimSpace(otherCall))
-}
-
 // scanPropIntelV2Window walks the history window once and accumulates the
 // per-(band, region, source) cells, the from-here flags and the bands seen.
 func scanPropIntelV2Window(history []MQTTMessage, profiles []propIntelSourceProfile, qthSet []string, matchArea *liveArea, now, cutoff, midpoint int64) (map[propIntelV2CellKey]*propIntelV2Acc, map[propIntelCellKey]bool, map[string]struct{}) {
@@ -636,8 +623,11 @@ func (e *propIntelV2Engine) evaluateV2(qth string, surroundings bool, minutes in
 		ctx, cancel := context.WithTimeout(context.Background(), propIntelRegionBaselineQueryTimeout)
 		rows := propBaseline.RegionCalendarStats(ctx, propIntelRegionBaselineDaysBack, now)
 		cancel()
-		clim = make(map[climKey]propRegionCalendarStatRow, len(rows))
 		for _, r := range rows {
+			// Only the current slot is looked up below.
+			if r.SlotOfDay != slot {
+				continue
+			}
 			clim[climKey{r.Band, r.Source, r.Region, r.SlotOfDay}] = r
 		}
 	}

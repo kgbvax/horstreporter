@@ -565,3 +565,13 @@ describe('render parity: ring-synthesized vs recorded /api/history bundle (U7)',
         expect(renderedKey(ringMqttLive)).toBe(renderedKey({ ...archMqttLive, sender: undefined, receiver: undefined }));
     });
 });
+describe('server spot time (__t)', () => {
+    it('dedups redeliveries whose receive-derived t differs', () => {
+        sessionRing.clear();
+        const spot = makeSpot({});
+        spot.__t = Math.floor(spot.__recvMs / 1000) - 10;
+        expect(sessionRing.push(spot)).toBe(true);
+        expect(sessionRing.push({ ...spot, __recvMs: spot.__recvMs + 1000 })).toBe(false);
+        expect(sessionRing.slice(0, Number.MAX_SAFE_INTEGER)[0].__t).toBe(spot.__t);
+    });
+});

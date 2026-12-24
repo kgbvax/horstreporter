@@ -82,7 +82,9 @@ export function spotIdentity(s) {
         String(s.lat ?? ''),
         String(s.lng ?? ''),
         String(s.snr ?? ''),
-        String(Math.floor(s.t ?? 0)),
+        // The server's spot time (v2 frames) is stable across redeliveries; the
+        // receive-derived t is not.
+        String(Math.floor(s.__t ?? s.t ?? 0)),
     ].join('|');
 }
 
@@ -249,6 +251,7 @@ function push(spot) {
         band: spot.band,
         sender: spot.sender,
         receiver: spot.receiver,
+        ...(Number.isFinite(spot.__t) ? { __t: spot.__t } : {}),
     });
     const key = spotIdentity(raw);
     if (controller.index.has(key)) return false; // reconnect dump re-seed

@@ -176,6 +176,9 @@ async function loadMapInstance() {
     try {
         const mod = await import('./map.js');
         mapInstance = mod.map;
+        // The canvas sits outside Leaflet's panes, so follow the view during a
+        // pan or wheel zoom too, not only when it ends.
+        mapInstance?.on?.('move zoom', () => { if (lastSpots.length) notifyMapMoved(); });
     } catch (_) {
         mapInstance = null;
     }

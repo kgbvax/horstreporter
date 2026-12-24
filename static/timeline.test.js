@@ -23,6 +23,8 @@ import {
     seek,
     invalidateBundles,
     refreshMoment,
+    play,
+    onMoment,
     __internals,
 } from './timeline.js';
 import { sessionRing } from './session-ring.js';
@@ -667,5 +669,53 @@ describe('bundle invalidation + moment refresh (U4)', () => {
         expect(moments[1].ph).toBe(between);
         // The bundle was re-resolved for the playhead's chunk.
         expect(ctl().bundle).toBeTruthy();
+    });
+});
+
+describe('playback fetch backoff and render throttle', () => {
+    let frame;
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        vi.setSystemTime(1_730_000_000_000); // mid-hour: stable chunk bounds
+        vi.stubGlobal('requestAnimationFrame', (fn) => { frame = fn; return 1; });
+        vi.stubGlobal('cancelAnimationFrame', () => {});
+        sessionRing.clear();
+        document.body.innerHTML = '<input id="qth" value="JO32">';
+    });
+    afterEach(() => {
+        exitTimeline();
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    const ok = async (url) => {
+        const q = new URL(url, 'http://localhost').searchParams;
+        return { ok: true, headers: { get: () => null }, json: async () => ({ t0: +q.get('t0'), t1: +q.get('t1'), spots: [] }) };
+    };
+    const tick = async (ts) => { frame(ts); await vi.advanceTimersByTimeAsync(0); };
+
+    it('does not refetch a failed chunk on every frame', async () => {
+        global.fetch = vi.fn(ok);
+        await enterTimeline(6 * 3600);
+        global.fetch = vi.fn(async () => ({ ok: false, status: 500, statusText: 'boom', text: async () => '' }));
+        play(60); // wraps to t0, an unloaded chunk
+        for (let ts = 1000; ts < 1200; ts += 16) await tick(ts);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(2000);
+        await tick(1216);
+        expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('emits moments at most every 1/24 s while playing', async () => {
+        global.fetch = vi.fn(ok);
+        await enterTimeline(3600);
+        const moments = vi.fn();
+        onMoment(moments);
+        play(60);
+        await seek(__internals.controller.t0);
+        moments.mockClear();
+        for (let ts = 1000; ts <= 1160; ts += 16) await tick(ts); // 10 frames after the first
+        expect(moments.mock.calls.length).toBeLessThanOrEqual(4);
+        expect(moments.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
 });

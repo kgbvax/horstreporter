@@ -43,6 +43,14 @@ const (
 	qrzPersistTimeout  = 3 * time.Second
 	qrzLoadTimeout     = 15 * time.Second
 	qrzPendingCapacity = qrzQueueSize
+	// qrzMaxCallErrors QRZ error answers for one call make it a negative
+	// (in-memory) entry for qrzCallErrorTTL seconds, so it is not asked again
+	// and again.
+	qrzMaxCallErrors = 3
+	qrzCallErrorTTL  = 3600
+	// More than qrzMaxErrorRun QRZ error answers in a row, across calls, mean
+	// the trouble is not about the callsigns: back off like for an outage.
+	qrzMaxErrorRun = 5
 )
 
 type qrzWorkerStats struct {
@@ -65,6 +73,13 @@ type qrzWorker struct {
 	pending map[string]struct{}
 	stopped atomic.Bool
 
+	// callErrors counts QRZ error answers per call; only run's goroutine
+	// touches it.
+	callErrors map[string]int
+	// errorRun counts QRZ error answers since the last real answer; same
+	// goroutine as callErrors.
+	errorRun int
+
 	interval   time.Duration
 	backoffMin time.Duration
 	backoffMax time.Duration
@@ -84,6 +99,7 @@ func newQRZWorker(client qrzLookuper, cache *callLocatorCache, store callLocator
 		store:      store,
 		queue:      make(chan string, qrzQueueSize),
 		pending:    make(map[string]struct{}, 256),
+		callErrors: make(map[string]int),
 		interval:   qrzLookupInterval,
 		backoffMin: qrzBackoffMin,
 		backoffMax: qrzBackoffMax,
@@ -166,7 +182,7 @@ func (w *qrzWorker) run() {
 }
 
 // lookupOne resolves one call and returns the backoff for the next lookup
-// (0 after a success) and whether the worker must stop.
+// (0 after an answer from QRZ, including an isolated error about the call) and whether the worker must stop.
 func (w *qrzWorker) lookupOne(call string, backoff time.Duration) (time.Duration, bool) {
 	// The feed may have shown the call while it waited in the queue.
 	if _, st := w.cache.resolve(call, w.now().Unix()); st != resolveMiss {
@@ -175,8 +191,11 @@ func (w *qrzWorker) lookupOne(call string, backoff time.Duration) (time.Duration
 	w.stats.lookups.Add(1)
 	info, err := w.client.LookupInfo(call)
 	var authErr *qrzlookup.AuthError
+	var callErr *qrzlookup.LookupError
 	switch {
 	case err == nil || errors.Is(err, qrzlookup.ErrNotFound):
+		w.errorRun = 0
+		delete(w.callErrors, call)
 		w.record(call, info.Locator)
 		return 0, false
 	case errors.As(err, &authErr):
@@ -185,6 +204,21 @@ func (w *qrzWorker) lookupOne(call string, backoff time.Duration) (time.Duration
 		w.stopped.Store(true)
 		logInfo("QRZ lookups stopped: %v (check QRZ_USERNAME / QRZ_PASSWORD and the XML subscription)", err)
 		return 0, true
+	case errors.As(err, &callErr) && w.errorRun < qrzMaxErrorRun:
+		// About this call, not an outage: no global backoff.
+		w.errorRun++
+		w.stats.errors.Add(1)
+		logDebug("QRZ lookup of %s failed: %v", call, err)
+		if len(w.callErrors) >= qrzQueueSize {
+			clear(w.callErrors)
+		}
+		w.callErrors[call]++
+		if w.callErrors[call] >= qrzMaxCallErrors {
+			delete(w.callErrors, call)
+			// Backdated so it expires after qrzCallErrorTTL. Not persisted.
+			w.cache.storeQRZ(call, "", w.now().Unix()-callLocatorNegativeTTL+qrzCallErrorTTL)
+		}
+		return 0, false
 	default:
 		w.stats.errors.Add(1)
 		next := backoff * 2

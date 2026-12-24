@@ -275,3 +275,19 @@ func TestFT8BaselinesWithoutStoreStayNil(t *testing.T) {
 		t.Fatalf("no store: %v", got)
 	}
 }
+
+func TestPropStatsColdFailureKeepsNegativeCache(t *testing.T) {
+	e := newPropBaselineEngine("", "")
+	e.store = &dxPostgresStore{}
+	var calls int
+	e.queryStats = func(context.Context, *dxPostgresStore, int, int64) ([]propRegionCalendarStatRow, error) {
+		calls++
+		return nil, errors.New("pg down")
+	}
+	now := int64(1_800_000_000)
+	e.RegionCalendarStats(context.Background(), 30, now)
+	e.RegionCalendarStats(context.Background(), 30, now+1)
+	if calls != 1 {
+		t.Fatalf("%d queries inside the back-off, want 1", calls)
+	}
+}

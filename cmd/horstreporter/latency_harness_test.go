@@ -36,9 +36,8 @@ var latencyEndpoints = []string{
 	"/api/prop_intel/v2?qth=%s&minutes=15",
 	"/api/dx_conditions?qth=%s&minutes=15",
 	"/api/hot_bands?qth=%s&minutes=15",
-	// The summary handler keeps a single-entry response cache; alternating
-	// the qth between two values forces every request to recompute instead
-	// of serving the 60s cache, so the metric reflects engine cost.
+	// The summary handler caches responses for 60s; the measuring loop clears
+	// that cache before every request, so the metric reflects engine cost.
 	"/api/prop_intel/summary?qth=%s&minutes=15",
 }
 
@@ -204,7 +203,7 @@ func TestPropLatencyHarness(t *testing.T) {
 	}
 
 	for i, tpl := range latencyEndpoints {
-		// Summary alternates qth to defeat its single-entry cache; the other
+		// Summary alternates qth and has its response cache cleared; the other
 		// endpoints have no response cache and always recompute.
 		useAlt := tpl == "/api/prop_intel/summary?qth=%s&minutes=15"
 		// Warmup (not measured): primes pools, caches, and the TCP conn.
@@ -227,6 +226,9 @@ func TestPropLatencyHarness(t *testing.T) {
 			q := qths[0]
 			if useAlt {
 				q = qths[r%len(qths)]
+			}
+			if useAlt {
+				resetPropIntelSummaryCache()
 			}
 			start := time.Now()
 			resp, err := client.Get(srv.URL + fmt.Sprintf(tpl, q))

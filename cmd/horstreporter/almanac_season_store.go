@@ -198,6 +198,9 @@ const (
 		WHERE c.counts IS DISTINCT FROM EXCLUDED.counts`
 
 	// $1 year_month, $2 layer, $3 the day's mask bit. OR is idempotent.
+	// almanac_area_activity is written here and by the WSPR backfill but not
+	// read yet (both read paths derive activity from the counts). It is kept
+	// as part of the permanent record.
 	almanacFoldActivitySQL = `
 		INSERT INTO almanac_area_activity AS a (grid4, band, year_month, layer, day_mask)
 		SELECT DISTINCT s.grid4, s.band, $1::integer, $2::text, $3::integer
@@ -477,6 +480,7 @@ func foldSeasonRows(ctx context.Context, tx pgx.Tx, fold *almanacDayFold) error 
 		return err
 	}
 	newCols := []string{"grid4", "band", "region", "counts"}
+	corrupt := 0
 	batch := make([][]any, 0, almanacFoldFetchBatch)
 	for {
 		batch = batch[:0]
@@ -497,9 +501,13 @@ func foldSeasonRows(ctx context.Context, tx pgx.Tx, fold *almanacDayFold) error 
 			if !ok {
 				continue // cannot happen: the cursor joins the day's keys
 			}
-			enc, derr := almanacSparseReplaceDay(old, fold.DayOfMonth, seg, fold.Hist[k])
-			if derr != nil {
-				almanacSparseMalformed("almanac fold", k.Grid4, k.Band, k.Region, fold.YearMonth, derr)
+			enc, bad, err := almanacFoldRow(old, fold.DayOfMonth, seg, fold.Hist[k])
+			if err != nil {
+				rows.Close()
+				return fmt.Errorf("season row %s/%s/%s/%d: %w", k.Grid4, k.Band, k.Region, fold.YearMonth, err)
+			}
+			if bad {
+				corrupt++
 			}
 			delete(fold.Segments, k)
 			batch = append(batch, []any{k.Grid4, k.Band, k.Region, enc})
@@ -517,6 +525,9 @@ func foldSeasonRows(ctx context.Context, tx pgx.Tx, fold *almanacDayFold) error 
 	}
 	if _, err := tx.Exec(ctx, almanacFoldCloseSQL, pgx.QueryExecModeSimpleProtocol); err != nil {
 		return err
+	}
+	if corrupt > 0 {
+		logError("almanac fold: replaced %d corrupt almanac_season_counts row(s) of month %d; their other days are lost", corrupt, fold.YearMonth)
 	}
 
 	// Keys without an existing row: fresh encodings, streamed.

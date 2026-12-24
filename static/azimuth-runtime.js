@@ -1,3 +1,4 @@
+import { loadWorldGeoJson } from './world-data.js';
 import { state as appState } from './state.js';
 import { regionForLocatorCached } from './utils.js';
 import { bandColors, getCountryColoringEnabled, getCountryFillForFeature, getEnabledBands, getGraylineEnabled, getGraylineOverlayOpacities, getSubsolarPoint, getMinSnrMode, getSelectedBand, gridSnrOpacity, topQuartileMean, locatorToBounds, getGridResolution, degToRad, radToDeg, haversineKm, hexToRgb, blendOverlayColors, normalizeLongitude as normalizeLng } from './utils.js';
@@ -252,11 +253,7 @@ export function initAzimuthCanvas() {
 export async function loadAzimuthWorldGeoJson() {
     if (state.worldGeoJson) return state.worldGeoJson;
     if (typeof fetch !== 'function') return null;
-    const resp = await fetch('world-slim.geojson');
-    if (!resp.ok) {
-        throw new Error(`Failed to load world.geojson: ${resp.status}`);
-    }
-    state.worldGeoJson = await resp.json();
+    state.worldGeoJson = await loadWorldGeoJson();
     return state.worldGeoJson;
 }
 
@@ -271,8 +268,12 @@ function ensureCanvas() {
     return state.canvas;
 }
 
+function devicePixelRatioNow() {
+    return (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+}
+
 function resizeCanvasToElement(canvas) {
-    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    const dpr = devicePixelRatioNow();
     const width = canvas.clientWidth || canvas.offsetWidth || 1;
     const height = canvas.clientHeight || canvas.offsetHeight || 1;
 
@@ -483,6 +484,27 @@ function drawWsprSpots(ctx, width, height, wsprSpots) {
     ctx.globalAlpha = 1;
 }
 
+// Everything about a feature's label that does not depend on the view centre.
+// Walking all coordinates is too slow to repeat on every drag frame.
+const dxccFeatureInfoCache = new WeakMap();
+
+function dxccFeatureInfo(feature) {
+    let info = dxccFeatureInfoCache.get(feature);
+    if (info !== undefined) return info;
+    const prefix = featurePrefix(feature);
+    const anchor = prefix ? featureAnchor(feature) : null;
+    info = null;
+    if (anchor) {
+        const p = feature.properties || {};
+        const labelRank = Number(p.LABELRANK ?? 4);
+        const popScore = Math.log10(Math.max(Number(p.POP_EST ?? 0), 1));
+        const baseScore = roughFeatureAreaScore(feature) + (0.7 * popScore) - (0.45 * labelRank);
+        info = { key: featureKey(feature), name: featureName(feature), prefix, lat: anchor[0], lng: anchor[1], baseScore };
+    }
+    dxccFeatureInfoCache.set(feature, info);
+    return info;
+}
+
 export function selectProminentDxccLabels(featureCollection, center, options = {}) {
     const features = featureCollection?.features || [];
     const maxLabels = Number(options.maxLabels ?? 28);
@@ -491,23 +513,13 @@ export function selectProminentDxccLabels(featureCollection, center, options = {
 
     const candidates = [];
     for (const feature of features) {
-        const prefix = featurePrefix(feature);
-        if (!prefix) continue;
-        const anchor = featureAnchor(feature);
-        if (!anchor) continue;
-
-        const [lat, lng] = anchor;
+        const info = dxccFeatureInfo(feature);
+        if (!info) continue;
+        const { key, name, prefix, lat, lng, baseScore } = info;
         const distanceKm = haversineKm(center[0], center[1], lat, lng);
         if (distanceKm > ANTIPODE_KM - 300) continue;
 
-        const p = feature.properties || {};
-        const labelRank = Number(p.LABELRANK ?? 4);
-        const pop = Number(p.POP_EST ?? 0);
-        const popScore = Math.log10(Math.max(pop, 1));
-        const areaScore = roughFeatureAreaScore(feature);
-        const score = areaScore + (0.7 * popScore) - (0.45 * labelRank) - (distanceKm / 100000);
-
-        candidates.push({ key: featureKey(feature), name: featureName(feature), prefix, lat, lng, distanceKm, score });
+        candidates.push({ key, name, prefix, lat, lng, distanceKm, score: baseScore - (distanceKm / 100000) });
     }
 
     if (includeSupplemental) {
@@ -839,7 +851,7 @@ function getWorldLayerCacheKey(width, height) {
     const cLat = Number(state.center[0]).toFixed(precision);
     const cLng = Number(state.center[1]).toFixed(precision);
     const countryColoring = getCountryColoringEnabled() ? 'on' : 'off';
-    return `${width}x${height}:${state.theme}:${state.zoom.toFixed(2)}:${state.horizonKm}:${cLat}:${cLng}:${countryColoring}`;
+    return `${width}x${height}@${devicePixelRatioNow()}:${state.theme}:${state.zoom.toFixed(2)}:${state.horizonKm}:${cLat}:${cLng}:${countryColoring}`;
 }
 
 // Everything the world layer depends on except the zoom. The horizon is not in
@@ -849,7 +861,7 @@ function getWorldLayerBaseKey(width, height) {
     const cLat = Number(state.center[0]).toFixed(precision);
     const cLng = Number(state.center[1]).toFixed(precision);
     const countryColoring = getCountryColoringEnabled() ? 'on' : 'off';
-    return `${width}x${height}:${state.theme}:${cLat}:${cLng}:${countryColoring}`;
+    return `${width}x${height}@${devicePixelRatioNow()}:${state.theme}:${cLat}:${cLng}:${countryColoring}`;
 }
 
 // Draws the cached layer scaled from the zoom it was projected at to the
@@ -948,8 +960,10 @@ function drawWorldCached(ctx, width, height, plan) {
         return;
     }
 
-    layerCanvas.width = Math.max(1, width);
-    layerCanvas.height = Math.max(1, height);
+    // Backing store in device pixels, like the main canvas; draw in CSS pixels.
+    const dpr = devicePixelRatioNow();
+    layerCanvas.width = Math.max(1, Math.round(width * dpr));
+    layerCanvas.height = Math.max(1, Math.round(height * dpr));
 
     const lctx = layerCanvas.getContext('2d');
     if (!lctx) {
@@ -958,6 +972,7 @@ function drawWorldCached(ctx, width, height, plan) {
         return;
     }
 
+    lctx.setTransform?.(dpr, 0, 0, dpr, 0, 0);
     lctx.clearRect(0, 0, width, height);
     drawWorld(lctx, width, height, plan, layerZoom);
 

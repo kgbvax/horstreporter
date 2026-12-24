@@ -14,6 +14,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -169,6 +170,9 @@ func (c *historyCache) get(key string) ([]byte, bool) {
 	}
 	if time.Since(e.cachedAt) > historyCacheTTL {
 		delete(c.entries, key)
+		if i := slices.Index(c.eviction, key); i >= 0 {
+			c.eviction = slices.Delete(c.eviction, i, i+1)
+		}
 		return nil, false
 	}
 	return e.body, true
@@ -261,13 +265,15 @@ func historySpotsFromMessages(client *Client, filter streamClientFilter, msgs []
 	return spots
 }
 
-// historyMessagesFromHub copies hub.history entries in [t0,t1], sorted by T.
+// historyMessagesFromHub copies the hub.history entries in [t0,t1] that keep
+// accepts (nil: all), sorted by T. Filtering before the copy matters: the
+// window can hold ~1M messages, of which a request matches a few thousand.
 // Used on deployments without Postgres; the rolling retention window bounds
 // reach.
-func historyMessagesFromHub(t0, t1 int64) []MQTTMessage {
+func historyMessagesFromHub(t0, t1 int64, keep func(MQTTMessage) bool) []MQTTMessage {
 	hub.RLock()
 	// hub.history is appended in ingest order, which for backfilled rows is
-	// not necessarily time order — copy the window, then sort by T so the
+	// not necessarily time order — copy the matches, then sort by T so the
 	// bundle is chronological (the frontend timeline slices it by time).
 	// The view may start before t0 (historyWindowStartLocked), so filter on
 	// T at both ends.
@@ -275,9 +281,9 @@ func historyMessagesFromHub(t0, t1 int64) []MQTTMessage {
 	window := hub.windowFromLocked(idx)
 	hub.RUnlock()
 
-	out := make([]MQTTMessage, 0, len(window))
+	out := []MQTTMessage{}
 	for _, m := range window {
-		if m.T >= t0 && m.T <= t1 {
+		if m.T >= t0 && m.T <= t1 && (keep == nil || keep(m)) {
 			out = append(out, m)
 		}
 	}
@@ -478,7 +484,10 @@ func historyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("X-History-Reach", strconv.FormatInt(histStart, 10))
-		msgs = historyMessagesFromHub(t0, t1)
+		msgs = historyMessagesFromHub(t0, t1, func(m MQTTMessage) bool {
+			spot, ok := matchAndCreateSpot(client, m, now)
+			return ok && filter.spotAllowed(spot)
+		})
 	}
 
 	spots := historySpotsFromMessages(client, filter, msgs)

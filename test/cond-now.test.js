@@ -148,6 +148,15 @@ describe('row extras', () => {
         expect(drawBandMiniPlot).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), '17m');
     });
 
+    it('does not draw the plots again when the table was just rebuilt', () => {
+        document.body.innerHTML = '<div id="wspr-matrix-body"><canvas class="cond-mini" data-band="17m"></canvas></div>';
+        initCondNow();
+        refreshMatrix.mockReturnValueOnce(true);
+        drawBandMiniPlot.mockClear();
+        subscribeBandRows.mock.calls.at(-1)[0]();
+        expect(drawBandMiniPlot).not.toHaveBeenCalled();
+    });
+
     it('shows the widened area above the table and hides it otherwise', () => {
         document.body.innerHTML = '<div id="cond-area" hidden></div><div id="wspr-matrix-body"></div>';
         const line = document.getElementById('cond-area');

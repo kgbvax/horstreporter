@@ -74,6 +74,8 @@ const controller = {
     loop: false,
     rafId: 0,
     lastTickAt: 0,
+    lastEmitAt: -Infinity, // playback render throttle (PLAY_TICK_MS)
+    failures: new Map(), // chunk key -> { delay, retryAt } after a failed fetch
     bundle: null,   // { key, t0, t1, spots: [{t,...}] sorted by t asc }
     bundles: new Map(), // LRU: key -> {t0, t1, spots} (keyed by exact chunk window)
     bundleOrder: [],
@@ -173,6 +175,11 @@ function emitStatus() {
     };
     controller.listeners.status.forEach((fn) => { try { fn(payload); } catch (_) { /* listener error */ } });
     renderBar(payload);
+    // Every t0/t1/speed change passes through here. Not done per moment:
+    // browsers throttle replaceState.
+    if (controller.active) {
+        try { syncTimelineURL(); } catch (_) { /* replaceState quota */ }
+    }
 }
 
 function emitMoment(spots, playhead) {
@@ -231,6 +238,15 @@ function putBundle(key, bundle) {
 // legitimately overlaps a couple of chunk fetches.
 const GATE_RETRIES = 4;
 const GATE_RETRY_MS = 400;
+// After a failed fetch, the per-frame playback paths leave that chunk alone for
+// this long, doubling per failure. Scrubbing still retries at once.
+const FAIL_RETRY_MS = 2000;
+const FAIL_RETRY_MAX_MS = 30_000;
+
+function backingOff(t0, t1) {
+    const f = controller.failures.get(bundleCacheKey(t0, t1));
+    return !!f && Date.now() < f.retryAt;
+}
 
 async function fetchBundle(t0, t1) {
     const key = bundleCacheKey(t0, t1);
@@ -288,9 +304,15 @@ async function fetchBundle(t0, t1) {
             spots: (payload.spots || []).slice().sort((a, b) => a.t - b.t),
         };
         putBundle(key, bundle);
+        controller.failures.delete(key);
         return bundle;
     })();
-    promise.catch(() => { /* unhandled-rejection guard; callers await it */ });
+    promise.catch((err) => {
+        if (err?.name === 'AbortError') return;
+        const last = controller.failures.get(key);
+        const delay = last ? Math.min(last.delay * 2, FAIL_RETRY_MAX_MS) : FAIL_RETRY_MS;
+        controller.failures.set(key, { delay, retryAt: Date.now() + delay });
+    });
     controller.inflightKeys.set(key, promise);
     try {
         return await promise;
@@ -322,6 +344,7 @@ function clearBundles() {
     controller.bundles.clear();
     controller.bundleOrder = [];
     controller.inflightKeys.clear();
+    controller.failures.clear();
 }
 
 function ringCohortSatisfies(f) {
@@ -473,8 +496,9 @@ function playTick(ts) {
         const b = controller.bundle;
         const covered = b && b.t0 <= controller.playhead && controller.playhead <= b.t1;
         if (!covered) {
-            void ensurePlayheadBundle().then(() => { if (controller.playing) emitCurrentMoment(); }).catch(() => { /* keep animating; next tick retries */ });
-        } else {
+            if (!backingOff(...chunkBoundsFor(controller.playhead, controller.t0, controller.t1))) void ensurePlayheadBundle().then(() => { if (controller.playing) emitCurrentMoment(); }).catch(() => { /* keep animating; retried after the backoff */ });
+        } else if (!controller.playing || nowMs - controller.lastEmitAt >= PLAY_TICK_MS) {
+            controller.lastEmitAt = nowMs;
             emitCurrentMoment();
         }
         maybePrefetch();
@@ -497,14 +521,16 @@ function maybePrefetch() {
     // (ring/LRU hit → zero fetches; miss → the fetch the crossing needs
     // anyway, shared with playTick's own ensure call via inflight dedup).
     if (controller.playhead < b.t0 || controller.playhead > b.t1) {
-        void ensurePlayheadBundle().catch(() => { /* next tick retries */ });
+        if (!backingOff(...chunkBoundsFor(controller.playhead, controller.t0, controller.t1))) {
+            void ensurePlayheadBundle().catch(() => { /* retried after the backoff */ });
+        }
         return;
     }
     if (b.t1 >= controller.t1) return; // last chunk: nothing ahead to fetch
     if (controller.playhead < b.t1 - PREFETCH_AHEAD_SECONDS) return;
     const [nt0, nt1] = chunkBoundsFor(b.t1, controller.t0, controller.t1);
     const key = bundleCacheKey(nt0, nt1);
-    if (tryRingBundle(nt0, nt1, key)) return;
+    if (tryRingBundle(nt0, nt1, key) || backingOff(nt0, nt1)) return;
     void fetchBundle(nt0, nt1).catch(() => { /* prefetch failure is non-fatal */ });
 }
 
@@ -577,6 +603,8 @@ export async function enterTimeline(rangeSeconds = 60 * 60) {
         controller.active = false;
         document.body.classList.remove('timeline-active');
         emitStatus();
+        // emitStatus syncs only while active: drop the params it wrote above.
+        try { syncTimelineURL(); } catch (_) { /* replaceState quota */ }
         throw err;
     }
     if (!controller.active) return; // exited mid-load
@@ -659,6 +687,7 @@ export function play(speed) {
     if (controller.playhead >= controller.t1) controller.playhead = controller.t0;
     controller.playing = true;
     controller.lastTickAt = 0;
+    controller.lastEmitAt = -Infinity;
     emitStatus();
     controller.rafId = requestAnimationFrame(playTick);
 }
@@ -835,7 +864,8 @@ export function syncTimelineURL() {
         u.searchParams.delete('t1');
         u.searchParams.delete('spd');
     }
-    window.history.replaceState(null, '', u.toString());
+    // Status is emitted per frame while a chunk loads: skip the no-op writes.
+    if (u.toString() !== window.location.href) window.history.replaceState(null, '', u.toString());
 }
 
 // readTimelineURL parses the timeline params (null when absent).

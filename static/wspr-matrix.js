@@ -577,6 +577,7 @@ function renderMatrix() {
     if (drill || first) setRovingCell(drill || first);
     restoreFocus(body, focus);
     extras?.after(body);
+    return true;
 }
 
 // Time anchor in the table's top-left corner for the looks that draw time:
@@ -911,8 +912,10 @@ export function setRowExtras(extras) {
 
 // Repaint from cache (no refetch). Without a payload only the extra rows can
 // be drawn, so this is a no-op unless row extras are set.
+// Returns true when the table was rebuilt (and extras.after has run).
 export function refreshMatrix() {
-    if (runtime.enabled && currentQth() && (runtime.cache || runtime.rowExtras)) renderMatrix();
+    if (runtime.enabled && currentQth() && (runtime.cache || runtime.rowExtras)) return renderMatrix() === true;
+    return false;
 }
 
 // Test hooks.

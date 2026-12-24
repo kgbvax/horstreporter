@@ -90,9 +90,6 @@ func TestMergePendingBackMergesOnce(t *testing.T) {
 	if got := s.pendingRegion[rk]; got != (regionDelta{Count: 5, SNR: 4, GE: [almanacSNRTiers]int64{4, 3, 2, 1, 1}}) {
 		t.Fatalf("region delta = %+v, want count 5 with its SNR counters", got)
 	}
-	if s.pendingCount != 3 {
-		t.Fatalf("pendingCount = %d, want 3 (one per requeued entry)", s.pendingCount)
-	}
 
 	// A second failed flush requeues the same deltas again (once).
 	s.mergePendingBack(

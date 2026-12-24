@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -49,7 +51,6 @@ type dxPostgresStore struct {
 	pendingGlobal   map[baselineGlobalKey]baselineDelta
 	pendingRegion   map[dxPulseRegionBaselineDailyKey]regionDelta
 	pendingCluster  map[clusterBaselineKey]baselineDelta
-	pendingCount    int
 	pendingRawSpots []rawSpotRow
 
 	flushCh   chan struct{}
@@ -444,7 +445,6 @@ func (s *dxPostgresStore) flushPendingVia(budget time.Duration, chunkKeys int, w
 	s.pendingGlobal = make(map[baselineGlobalKey]baselineDelta, min(len(batch.global)/2, dxFlushMaxPrealloc)+16)
 	s.pendingRegion = make(map[dxPulseRegionBaselineDailyKey]regionDelta, min(len(batch.region)/2, dxFlushMaxPrealloc)+16)
 	s.pendingCluster = make(map[clusterBaselineKey]baselineDelta, min(len(batch.cluster)/2, dxFlushMaxPrealloc)+16)
-	s.pendingCount = 0
 	s.inflightRegion = batch.region
 	s.mu.Unlock()
 	// Cleared after the last commit or after mergePendingBack re-queued the
@@ -530,6 +530,15 @@ func (s *dxPostgresStore) writeBaselineChunk(ctx context.Context, chunk baseline
 	if err := br.Close(); err != nil {
 		return err
 	}
+	return commitFlush(tx)
+}
+
+// commitFlush commits a flush chunk on its own deadline. A chunk deadline that
+// expires during COMMIT reports a failure for data Postgres may have stored,
+// and the retry would then add it a second time.
+func commitFlush(tx pgx.Tx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), dxFlushChunkTimeout)
+	defer cancel()
 	return tx.Commit(ctx)
 }
 
@@ -538,7 +547,6 @@ func (s *dxPostgresStore) mergePendingBack(global map[baselineGlobalKey]baseline
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.pendingCount += len(global) + len(region) + len(cluster)
 	addBaseline := func(a, b baselineDelta) baselineDelta { a.Count += b.Count; return a }
 	s.pendingGlobal = mergeDeltas(s.pendingGlobal, global, addBaseline)
 	s.pendingCluster = mergeDeltas(s.pendingCluster, cluster, addBaseline)
@@ -619,7 +627,8 @@ func baselineFlushStmts(global map[baselineGlobalKey]baselineDelta, region map[d
 			q(regionBaselineDailyUpsertSQL, k.TargetGrid4, k.Band, k.SlotOfDay, k.Region, k.DayIndex, v.Count)
 		}
 	}
-	for k, d := range cluster {
+	for _, k := range sortedClusterKeys(cluster) {
+		d := cluster[k]
 		q(baselineClusterUpsertSQL, k.ClusterAnchor, k.Band, k.SlotOfDay, k.DistanceTier, k.SnrTier, d.Count)
 	}
 	for k, v := range almanacIngestSlotTotalsFromRegion(region) {
@@ -1099,6 +1108,21 @@ func (s *dxPostgresStore) ensureDxPulseRegionBaseline(ctx context.Context) error
 	return nil
 }
 
+// sortedClusterKeys orders the keys of one upsert batch. The backfill and the
+// live flush write dx_baseline_cluster at the same time; locking the rows in
+// one order keeps them from deadlocking.
+func sortedClusterKeys[V any](m map[clusterBaselineKey]V) []clusterBaselineKey {
+	return slices.SortedFunc(maps.Keys(m), func(a, b clusterBaselineKey) int {
+		return cmp.Or(
+			cmp.Compare(a.ClusterAnchor, b.ClusterAnchor),
+			cmp.Compare(a.Band, b.Band),
+			cmp.Compare(a.SlotOfDay, b.SlotOfDay),
+			cmp.Compare(a.DistanceTier, b.DistanceTier),
+			cmp.Compare(a.SnrTier, b.SnrTier),
+		)
+	})
+}
+
 // ensureDxBaselineCluster backfills the dx_baseline_cluster table from
 // dx_raw_spots on the first startup after the table is created. Mirrors
 // ensureDxPulseRegionBaseline: if the table already has rows, it's a no-op;
@@ -1146,9 +1170,9 @@ func (s *dxPostgresStore) ensureDxBaselineCluster(ctx context.Context) error {
 			return nil
 		}
 		batch := &pgx.Batch{}
-		keys := make([]clusterBaselineKey, 0, len(agg))
-		for k, v := range agg {
-			keys = append(keys, k)
+		keys := sortedClusterKeys(agg)
+		for _, k := range keys {
+			v := agg[k]
 			batch.Queue(`
 				INSERT INTO dx_baseline_cluster (cluster_anchor, band, slot_of_day, distance_tier, snr_tier, count)
 				VALUES ($1,$2,$3,$4,$5,$6)
@@ -1312,8 +1336,7 @@ func (s *dxPostgresStore) observeRawOnly(m MQTTMessage, band string) {
 	s.mu.Lock()
 	s.pendingRawSpots = append(s.pendingRawSpots, row)
 	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
-	s.pendingCount++
-	shouldFlush := s.pendingCount >= dxBaselineFlushMaxPending
+	shouldFlush := s.flushDueLocked()
 	s.mu.Unlock()
 	if shouldFlush {
 		s.signalFlushIfHealthy()
@@ -1336,8 +1359,7 @@ func (s *dxPostgresStore) observeRawSource(m MQTTMessage, band, sourceType strin
 	s.mu.Lock()
 	s.pendingRawSpots = append(s.pendingRawSpots, row)
 	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
-	s.pendingCount++
-	shouldFlush := s.pendingCount >= dxBaselineFlushMaxPending
+	shouldFlush := s.flushDueLocked()
 	s.mu.Unlock()
 	if shouldFlush {
 		s.signalFlushIfHealthy()
@@ -1369,7 +1391,6 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 	gd := s.pendingGlobal[gk]
 	gd.Count += 1
 	s.pendingGlobal[gk] = gd
-	s.pendingCount++
 
 	if regionAccepted {
 		for _, key := range regionKeys {
@@ -1381,7 +1402,6 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 			}
 			d.observeSpot(m.RP)
 			s.pendingRegion[key] = d
-			s.pendingCount++
 		}
 	} else if len(regionKeys) > 0 {
 		s.regionLateDrops.Add(1)
@@ -1405,18 +1425,24 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 		rd := s.pendingCluster[rk]
 		rd.Count += 1
 		s.pendingCluster[rk] = rd
-		s.pendingCount++
 	}
 
 	s.pendingRawSpots = append(s.pendingRawSpots, row)
 	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
-	shouldFlush := s.pendingCount >= dxBaselineFlushMaxPending
+	shouldFlush := s.flushDueLocked()
 	s.mu.Unlock()
 
 	if shouldFlush {
 		s.signalFlushIfHealthy()
 	}
 	return nil
+}
+
+// flushDueLocked reports that enough is waiting for an early flush: distinct
+// baseline keys (a repeated key adds no write) or raw rows. s.mu is held.
+func (s *dxPostgresStore) flushDueLocked() bool {
+	return len(s.pendingGlobal)+len(s.pendingRegion)+len(s.pendingCluster) >= dxBaselineFlushMaxPending ||
+		len(s.pendingRawSpots) >= dxBaselineFlushMaxPending
 }
 
 // dxPendingRegionMaxKeys caps the region-baseline keys waiting for a flush
@@ -1462,9 +1488,16 @@ func (s *dxPostgresStore) flushRawSpots(budget time.Duration) error {
 	minSpotTime, err := s.flushRawSpotsVia(budget, rawSpotInsertChunkSize, func(chunk []rawSpotRow) error {
 		ctx, cancel := flushChunkContext(budget)
 		defer cancel()
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
 		q, args := buildRawSpotInsertSQL(chunk)
-		_, err := s.pool.Exec(ctx, q, args...)
-		return err
+		if _, err := tx.Exec(ctx, q, args...); err != nil {
+			return err
+		}
+		return commitFlush(tx)
 	})
 	if minSpotTime > 0 {
 		ctx, cancel := flushChunkContext(budget)
@@ -1700,8 +1733,9 @@ func (s *dxPostgresStore) insertRawSpot(ctx context.Context, m MQTTMessage, band
 // allBandBaselinePairs returns the two baseline indexes (cluster, global)
 // needed by Evaluate's per-band loop: two GROUP BY queries, cached for
 // baselinePairsTTL and shared across requests (callers must not modify the
-// maps). clusterIdx is nil when operatorCluster is "". Both indexes are nil
-// only on query error; callers fall back to zero/unused.
+// maps). clusterIdx is nil when operatorCluster is "" or its query failed (the
+// engine then falls back to the global index). Both indexes are nil only when
+// the global query failed; callers fall back to zero/unused.
 func (s *dxPostgresStore) allBandBaselinePairs(operatorCluster string) (map[bandSlotKey][]baselinePair, map[bandSlotKey][]baselinePair, error) {
 	now := time.Now()
 	var clusterIdx baselinePairsIndex
@@ -1710,7 +1744,7 @@ func (s *dxPostgresStore) allBandBaselinePairs(operatorCluster string) (map[band
 			return s.queryClusterBaselinePairs(operatorCluster)
 		})
 		if err != nil {
-			return nil, nil, err
+			logDebug("dx cluster baseline %s failed, using the global baseline: %v", operatorCluster, err)
 		}
 		clusterIdx = idx
 	}

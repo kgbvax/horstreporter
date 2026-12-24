@@ -26,7 +26,7 @@ const (
 	// up to the query timeout) once per queued request.
 	baselinePairsRetryAfter = 5 * time.Second
 	// Distinct cluster indexes held (a cluster index is on the order of 1 MB);
-	// the least recently loaded is evicted.
+	// the least recently used is evicted.
 	baselinePairsMaxClusters = 24
 )
 
@@ -38,6 +38,8 @@ type baselinePairsEntry struct {
 	at      time.Time
 	failAt  time.Time // when the last load failed (zero: it did not)
 	failErr error
+
+	used time.Time // last lookup; guarded by baselinePairsCache.mu, not mu
 }
 
 type baselinePairsCache struct {
@@ -80,6 +82,7 @@ func (c *baselinePairsCache) entry(key string, now time.Time) *baselinePairsEntr
 		c.entries = make(map[string]*baselinePairsEntry)
 	}
 	if e := c.entries[key]; e != nil {
+		e.used = now
 		return e
 	}
 	// The global index (key "") is never evicted; clusters are bounded.
@@ -88,18 +91,21 @@ func (c *baselinePairsCache) entry(key string, now time.Time) *baselinePairsEntr
 		var oldest time.Time
 		first := true
 		for k, e := range c.entries {
-			if k == "" {
+			// A held lock is a load in progress: keep the entry, or its
+			// result is lost and the next request queries again.
+			if k == "" || !e.mu.TryLock() {
 				continue
 			}
-			if first || e.at.Before(oldest) {
-				oldestKey, oldest, first = k, e.at, false
+			e.mu.Unlock()
+			if first || e.used.Before(oldest) {
+				oldestKey, oldest, first = k, e.used, false
 			}
 		}
 		if !first {
 			delete(c.entries, oldestKey)
 		}
 	}
-	e := &baselinePairsEntry{}
+	e := &baselinePairsEntry{used: now}
 	c.entries[key] = e
 	return e
 }

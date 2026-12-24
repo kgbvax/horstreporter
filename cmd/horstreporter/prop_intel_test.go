@@ -471,13 +471,11 @@ func setHubHistory(t *testing.T, history []MQTTMessage) {
 	})
 }
 
-// resetPropIntelSummaryCache clears the summary handler's single-entry cache
-// so handler tests don't bleed into each other.
+// resetPropIntelSummaryCache clears the summary handler's cache so handler
+// tests don't bleed into each other.
 func resetPropIntelSummaryCache() {
 	propIntelSummaryCache.mu.Lock()
-	propIntelSummaryCache.key = ""
-	propIntelSummaryCache.body = nil
-	propIntelSummaryCache.at = time.Time{}
+	clear(propIntelSummaryCache.m)
 	propIntelSummaryCache.mu.Unlock()
 }
 
@@ -523,7 +521,7 @@ func TestPropIntelSummaryHandler(t *testing.T) {
 	}
 }
 
-// TestPropIntelSummaryHandlerCache verifies the single-entry cache: within
+// TestPropIntelSummaryHandlerCache verifies the summary cache: within
 // the TTL a repeat query serves the cached bytes even when history changed,
 // and a different query string recomputes.
 func TestPropIntelSummaryHandlerCache(t *testing.T) {

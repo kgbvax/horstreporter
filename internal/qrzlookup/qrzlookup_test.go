@@ -117,6 +117,28 @@ func TestLookupInfoWithoutSubscriptionIsAnAuthError(t *testing.T) {
 	}
 }
 
+func TestErrorTextsAreClassified(t *testing.T) {
+	login := `<QRZDatabase><Session><Error>Service unavailable</Error></Session></QRZDatabase>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("username") != "" {
+			fmt.Fprint(w, login)
+			return
+		}
+		fmt.Fprint(w, `<QRZDatabase><Session><Key>k1</Key><Error>Invalid callsign</Error></Session></QRZDatabase>`)
+	}))
+	defer srv.Close()
+	c := NewClient("u", "p").WithBaseURL(srv.URL)
+	var ae *AuthError
+	var le *LookupError
+	if _, err := c.LookupInfo("DL7VEE"); err == nil || errors.As(err, &ae) || errors.As(err, &le) {
+		t.Fatalf("temporary login error: %v, want a plain (retryable) error", err)
+	}
+	login = `<QRZDatabase><Session><Key>k1</Key></Session></QRZDatabase>`
+	if _, err := c.LookupInfo("DL7VEE"); !errors.As(err, &le) {
+		t.Fatalf("per-call error text: %v, want *LookupError", err)
+	}
+}
+
 func TestNewClientNeedsCredentials(t *testing.T) {
 	if NewClient("", "x") != nil || NewClient("u", " ") != nil {
 		t.Fatal("client without credentials")

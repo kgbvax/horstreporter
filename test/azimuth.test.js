@@ -995,6 +995,14 @@ describe('azimuth basemap tokens (shared with Mercator via map-tokens.js)', () =
             return { ops, layer: lastLayerOps() };
         }
 
+        it('rasterises the world layer in device pixels on a HiDPI screen', () => {
+            vi.stubGlobal('devicePixelRatio', 2);
+            frame();
+            const layer = az.__internals.state.worldLayerCache.canvas;
+            expect([layer.width, layer.height]).toEqual([W * 2, H * 2]);
+            expect(main.log.filter((o) => o.startsWith('drawImage'))).toEqual([fmt('drawImage', [{ tag: 'layer' }, 0, 0, W, H])]);
+        });
+
         it('scales the cached bitmap on each wheel step and projects once after the gesture settles', () => {
             frame();
             expect(projections()).toBe(1);

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,9 +73,12 @@ func areaHeardHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	squares := maidenhead.QTHSquares(qth, surroundings)
-	squareSet := make(map[string]struct{}, len(squares))
+	// The area as grid coordinates, so the per-message test needs no string.
+	block := make([][2]int, 0, len(squares))
 	for _, s := range squares {
-		squareSet[s] = struct{}{}
+		if x, y, ok := maidenhead.SquareXYFold(s); ok {
+			block = append(block, [2]int{x, y})
+		}
 	}
 
 	now := time.Now().Unix()
@@ -96,14 +100,13 @@ func areaHeardHandler(w http.ResponseWriter, r *http.Request) {
 		if m.T < cutoff || m.T > now {
 			continue
 		}
-		if sourceTypeForMessage(*m) != "mqtt" {
+		// PSKReporter only; an untagged message counts as one.
+		if src := strings.TrimSpace(m.Source); src != "" && !strings.EqualFold(src, "mqtt") {
 			continue
 		}
-		rl := strings.ToUpper(strings.TrimSpace(m.RL))
-		if len(rl) < 4 {
-			continue
-		}
-		if _, ok := squareSet[rl[:4]]; !ok {
+		// Allocation-free until the receiver is known to be in the area.
+		rx, ry, ok := maidenhead.SquareXYFold(strings.TrimSpace(m.RL))
+		if !ok || !slices.Contains(block, [2]int{rx, ry}) {
 			continue
 		}
 		mode := strings.ToUpper(strings.TrimSpace(m.MD))

@@ -4,7 +4,7 @@ import { getGridResolution, latLngToLocator, locatorToBounds, getMinSnrMode, get
 // Pure helpers (escapeHtml, hover-square style/azimuth, hover-cache key) live
 // in ui-helpers.js so they are unit-testable without this module's map.js /
 // init-closure surface.
-import { escapeHtml, getHoverSquareStyle, hoverSquareAzimuth, buildHoverRequestKey } from './ui-helpers.js';
+import { escapeHtml, getHoverSquareStyle, hoverSquareAzimuth, buildHoverRequestKey, setCapped } from './ui-helpers.js';
 import { initInfoDialog } from './info-dialog.js';
 
 export function initUI() {
@@ -268,6 +268,7 @@ export function attachUITooltipEvents() {
         query.set('locator', params.locator);
         query.set('minutes', String(params.minutes));
         if (params.surroundings) query.set('surroundings', 'true');
+        query.set('rings', 'auto'); // same area block as the stream
         if (params.minSnrMode) query.set('min_snr_mode', params.minSnrMode);
         if (Number.isFinite(params.ssbMinDb)) query.set('ssb_min_db', String(params.ssbMinDb));
         if (Number.isFinite(params.cwMinDb)) query.set('cw_min_db', String(params.cwMinDb));
@@ -279,7 +280,8 @@ export function attachUITooltipEvents() {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const payload = await res.json();
             if (seq !== hoverRequestSeq || requestKey !== activeHoverKey) return;
-            hoverCache.set(requestKey, payload);
+            // Keys carry a 30 s time bucket, so old entries are never read again.
+            setCapped(hoverCache, requestKey, payload, 200);
             renderDetails(params.locator, payload);
         } catch (err) {
             if (err?.name === 'AbortError') return;

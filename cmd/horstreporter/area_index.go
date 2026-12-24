@@ -41,8 +41,10 @@ const (
 	// Beyond this radius an area matches a large share of the feed and the
 	// index would cost memory for no gain.
 	areaIndexMaxRadius = 6
-	// Distinct (area, cluster) keys kept; least recently used is evicted.
-	areaIndexMaxEntries = 32
+	// Distinct (area, cluster) keys kept; least recently used is evicted. It
+	// has to exceed the number of areas polling at once, or each request
+	// rebuilds from the whole window. An entry is at most a few hundred kB.
+	areaIndexMaxEntries = 128
 	// Above this share of matching messages (matches / window > Num/Den) the
 	// index is skipped; see positions.
 	areaIndexMaxShareNum = 1

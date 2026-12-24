@@ -51,6 +51,7 @@ chown -R "$APP_USER:$APP_USER" "/var/log/$APP_NAME"
 DEFAULT_CONFIG="/etc/default/$APP_NAME"
 if [ ! -f "$DEFAULT_CONFIG" ]; then
     echo "Creating default configuration file at $DEFAULT_CONFIG..."
+    install -m 0600 /dev/null "$DEFAULT_CONFIG"
     cat <<EOF > "$DEFAULT_CONFIG"
 # horstreporter command line arguments
 # To enable Let's Encrypt (which will utilize the allowed 80/443 ports), provide your domain:
@@ -61,10 +62,14 @@ if [ ! -f "$DEFAULT_CONFIG" ]; then
 # ARGS="-port 80 -compress -pprof"
 # To enable file logging (rotated and gzipped automatically):
 ARGS="-port 80 -port 443 -domain example.com -pprof -log-file /var/log/$APP_NAME/$APP_NAME.log -log-max-age 14 -log-max-size 50"
-# To use PostgreSQL/PostGIS for baseline+raw spots:
-# ARGS="-port 80 -domain example.com -dx-postgres-dsn postgres://dxuser:YOUR_PASSWORD@localhost:5432/dxdata?sslmode=disable"
+# To use PostgreSQL/PostGIS for baseline+raw spots (keep secrets out of ARGS,
+# see docs/deployment-secrets.md):
+# DX_POSTGRES_DSN=postgres://dxuser:YOUR_PASSWORD@localhost:5432/dxdata?sslmode=disable
 EOF
 fi
+# The file holds secrets; systemd reads it as root. Also fixes older installs.
+chown root:root "$DEFAULT_CONFIG"
+chmod 0600 "$DEFAULT_CONFIG"
 
 # 5. Create Systemd Service
 SERVICE_FILE="/etc/systemd/system/$APP_NAME.service"

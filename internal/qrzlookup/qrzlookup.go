@@ -26,6 +26,19 @@ type AuthError struct{ Msg string }
 
 func (e *AuthError) Error() string { return "qrz login failed: " + e.Msg }
 
+// LookupError is an error text QRZ answered to the query for one callsign:
+// the service is reachable, this query failed.
+type LookupError struct{ Msg string }
+
+func (e *LookupError) Error() string { return "qrz lookup error: " + e.Msg }
+
+// isAccountError reports whether a login error text is about the credentials
+// or the subscription; other texts (service trouble) are worth a retry.
+func isAccountError(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "password") || strings.Contains(m, "username") || strings.Contains(m, "subscription")
+}
+
 // Info is the subset of a QRZ record the backend uses.
 type Info struct {
 	// Locator is the record's grid, 6 characters when QRZ has them, else 4;
@@ -124,7 +137,8 @@ func LookupCandidates(callsign string) []string {
 }
 
 // LookupInfo queries QRZ for callsign. It returns ErrNotFound when no
-// candidate has a record, an *AuthError when login fails, and another error
+// candidate has a record, an *AuthError when the account is refused, a
+// *LookupError when QRZ answers a query with an error text, and another error
 // for network or protocol trouble. A found record without a grid returns an
 // Info with an empty Locator and a nil error.
 func (c *Client) LookupInfo(callsign string) (Info, error) {
@@ -215,14 +229,17 @@ func (c *Client) ensureSession() error {
 		return err
 	}
 	if msg := strings.TrimSpace(data.Session.Error); msg != "" {
-		return &AuthError{Msg: msg}
+		if isAccountError(msg) {
+			return &AuthError{Msg: msg}
+		}
+		return fmt.Errorf("qrz: login: %s", msg)
 	}
 	if data.Session.noSubscription() {
 		return &AuthError{Msg: noSubscriptionMsg}
 	}
 	key := strings.TrimSpace(data.Session.Key)
 	if key == "" {
-		return &AuthError{Msg: "missing session key"}
+		return fmt.Errorf("qrz: login: missing session key")
 	}
 	c.mu.Lock()
 	c.sessionKey = key
@@ -255,7 +272,7 @@ func (c *Client) lookupCall(call string) (info Info, sessionExpired bool, err er
 	case msg != "" && (strings.Contains(lower, "session") || strings.Contains(lower, "expired") || strings.Contains(lower, "timeout")):
 		return Info{}, true, fmt.Errorf("qrz session expired: %s", msg)
 	case msg != "":
-		return Info{}, false, fmt.Errorf("qrz lookup error: %s", msg)
+		return Info{}, false, &LookupError{Msg: msg}
 	case data.Session.noSubscription():
 		// The subscription lapsed while the session was open.
 		return Info{}, false, &AuthError{Msg: noSubscriptionMsg}

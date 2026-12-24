@@ -105,3 +105,13 @@ func TestLocatorCentroid(t *testing.T) {
 		t.Error("nope should not be a valid locator")
 	}
 }
+
+func TestLocatorCentroidIgnoresBadSubsquare(t *testing.T) {
+	wantLat, wantLng, _ := LocatorCentroid("JO31")
+	for _, loc := range []string{"JO3100", "JO31-1", "JO31ZZ"} {
+		lat, lng, ok := LocatorCentroid(loc)
+		if !ok || lat != wantLat || lng != wantLng {
+			t.Errorf("%s = %v, %v, %v; want the JO31 centre", loc, lat, lng, ok)
+		}
+	}
+}
