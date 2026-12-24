@@ -7,7 +7,7 @@
 # What it changes
 #   - ALTER ROLE dxuser SET work_mem = 32MB          (new sessions; the app pool is 4 connections)
 #   - per-table autovacuum thresholds on the hot update-heavy baseline tables
-#   - conf.d/20-horst-memory.conf: shared_buffers 128MB -> 2GB (restart), effective_cache_size 4GB -> 5GB
+#   - conf.d/20-horst-memory.conf: shared_buffers 1GB (restart), effective_cache_size 4GB
 # Nothing is rewritten and no table is locked beyond the instant of ALTER TABLE.
 #
 # Rollback
@@ -50,11 +50,12 @@ cat > "$CONF/conf.d/20-horst-memory.conf" <<'EOF'
 # Go app RSS 1-2.4 GB (GOMEMLIMIT 2400 MiB). Rollback: delete this file, restart postgresql@17-main.
 
 # Was the 128 MB default: the baseline / recent raw-spot index working set did not fit, so hot
-# blocks were re-read through the OS cache on every query. (restart required)
-shared_buffers       = 2GB
+# blocks were re-read through the OS cache on every query. 2 GB until 2026-12-24: with the app and
+# development sessions on the same box it ran out of memory. (restart required)
+shared_buffers       = 1GB
 
-# Planner hint, not an allocation: shared_buffers + the OS cache the app leaves free (~5.7 GB seen).
-effective_cache_size = 5GB
+# Planner hint, not an allocation: shared_buffers + the OS cache the app leaves free.
+effective_cache_size = 4GB
 EOF
 chown postgres:postgres "$CONF/conf.d/20-horst-memory.conf"
 chmod 644 "$CONF/conf.d/20-horst-memory.conf"
