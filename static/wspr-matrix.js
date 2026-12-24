@@ -35,6 +35,7 @@ import {
 
 const PANEL_ID = 'wspr-matrix-window';
 const BODY_ID = 'wspr-matrix-body';
+const CHIPS_ID = 'wspr-matrix-chips';
 const SOURCES_KEY = 'wsprMatrixSources';
 const STYLE_KEY = 'wsprMatrixStyle';
 // Heat chip: colour the cells by reports now (wspr-matrix-looks.js heatCss).
@@ -191,6 +192,7 @@ export function setWsprMatrixVisible(visible) {
 
 function startPolling() {
     stopPolling();
+    renderChips();
     pollMatrix(true);
     runtime.pollTimer = setInterval(() => {
         if (document.visibilityState !== 'visible') return;
@@ -229,6 +231,7 @@ function toggleSource(key) {
     if (idx >= 0) runtime.sources.splice(idx, 1);
     else runtime.sources = withBaseSource([...runtime.sources, key]);
     localStorage.setItem(SOURCES_KEY, runtime.sources.join(','));
+    renderChips();
     invalidateCache();
     pollMatrix(true);
 }
@@ -379,13 +382,25 @@ function renderSourceChips() {
     }).join('');
     const heatChip = `<button type="button" class="wspr-src-chip${runtime.heat ? ' is-on' : ''}" data-toggle="heat" aria-pressed="${runtime.heat}" ` +
         'title="Colour each cell by its reports now: blue few, red many">Heat</button>';
-    return '<div class="wspr-src-chips">' +
-        `<div class="wspr-chip-group" role="group" aria-label="Sources">${chips}</div>` +
+    return `<div class="wspr-chip-group" role="group" aria-label="Sources">${chips}</div>` +
         '<span class="wspr-chip-sep" aria-hidden="true"></span>' +
         `<div class="wspr-chip-group" role="group" aria-label="Look">${styleChips}</div>` +
         '<span class="wspr-chip-sep" aria-hidden="true"></span>' +
-        `<div class="wspr-chip-group" role="group" aria-label="Overlay">${heatChip}</div>` +
-        '</div>';
+        `<div class="wspr-chip-group" role="group" aria-label="Overlay">${heatChip}</div>`;
+}
+
+// The chips live beside the time range select, outside the matrix body. They
+// are rebuilt only when their state changed.
+function renderChips() {
+    const host = document.getElementById(CHIPS_ID);
+    if (!host) return;
+    const state = [runtime.sources.join(','), runtime.style, runtime.heat].join('|');
+    if (host.dataset.state === state) return;
+    const focus = captureFocus(host);
+    host.innerHTML = renderSourceChips();
+    host.dataset.state = state;
+    attachSourceChipHandlers(host);
+    restoreFocus(host, focus);
 }
 
 // --- Focus across re-renders ---------------------------------------------------
@@ -430,6 +445,7 @@ function restoreFocus(body, focus) {
 }
 
 function renderMatrix() {
+    renderChips();
     const body = document.getElementById(BODY_ID);
     if (!body) return;
     // A cache for another qth/source/SNR key (the refetch is in flight or
@@ -446,10 +462,8 @@ function renderMatrix() {
             ? 'No paths open on the enabled bands.'
             : 'No paths open in the current window.';
         const focus = captureFocus(body);
-        body.innerHTML = renderSourceChips() +
-            `<div class="text-muted small">${empty}</div>` +
+        body.innerHTML = `<div class="text-muted small">${empty}</div>` +
             lookLegendHtml(runtime.style, payloadHas(data), runtime.sources.includes('pskr'));
-        attachSourceChipHandlers(body);
         restoreFocus(body, focus);
         return;
     }
@@ -515,8 +529,7 @@ function renderMatrix() {
         lagSec: Number(data?.feed_lag_seconds) || 0,
     } : null;
 
-    let html = renderSourceChips();
-    html += `<table class="wspr-matrix-table wspr-look-${runtime.style}" role="grid" aria-label="Propagation by band and region">` +
+    let html = `<table class="wspr-matrix-table wspr-look-${runtime.style}" role="grid" aria-label="Propagation by band and region">` +
         `<thead><tr role="row"><th scope="col" role="columnheader" class="wspr-matrix-corner"><span class="wspr-sr-only">Band</span>${timeAnchor(data)}</th>` + extraHead;
     if (strip) {
         html += `<th scope="col" role="columnheader" class="wspr-strip-head"><span class="wspr-sr-only">Regions against their normal</span>${stripAxisHtml()}</th>`;
@@ -556,7 +569,6 @@ function renderMatrix() {
         watchStripWidth(body);
     }
 
-    attachSourceChipHandlers(body);
     const table = body.querySelector('.wspr-matrix-table');
     attachGridHandlers(table);
     if (runtime.hoverRegion) setHoverColumn(table, runtime.hoverRegion);
@@ -943,6 +955,7 @@ export const __test = {
     clearDrillDown,
     PANEL_ID,
     BODY_ID,
+    CHIPS_ID,
     SOURCES_KEY,
     STYLE_KEY,
 };

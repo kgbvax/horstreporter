@@ -24,6 +24,7 @@ const {
     updateDrillDownButton,
     PANEL_ID,
     BODY_ID,
+    CHIPS_ID,
     SOURCES_KEY,
     STYLE_KEY,
 } = __test;
@@ -115,6 +116,7 @@ function setupDom() {
             <div class="wspr-matrix-window-header">
                 <span id="wspr-matrix-title">Propagation from your location</span>
             </div>
+            <div id="${CHIPS_ID}" class="wspr-src-chips"></div>
             <div id="${BODY_ID}"></div>
         </div>
     `;
@@ -210,6 +212,16 @@ describe('wspr-matrix (Propagation) panel', () => {
         expect(groups[0].querySelectorAll('[data-source]').length).toBe(3);
         expect(Array.from(groups[1].querySelectorAll('[data-style]')).map((c) => c.textContent)).toEqual(['vs Normal', 'Day', 'Trend']);
         expect(groups[0].querySelector('[data-source="rbn"]').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('keeps the chips out of the matrix body and shows them before any data', async () => {
+        mockFetch({}, false);
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        initWsprMatrix();
+        setWsprMatrixVisible(true);
+        expect(document.querySelectorAll(`#${CHIPS_ID} .wspr-src-chip`)).toHaveLength(7);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(document.querySelectorAll(`#${BODY_ID} .wspr-src-chip`)).toHaveLength(0);
     });
 
     it('opening starts polling; closing aborts in-flight requests', async () => {

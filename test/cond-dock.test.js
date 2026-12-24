@@ -31,6 +31,7 @@ function mountDom() {
         <aside id="cond-dock" class="cond-dock is-hidden">
             <div id="cond-dock-resize"></div>
             <button id="cond-tab-conditions"><span id="cond-qth"></span></button>
+            <button id="band-lab-legend-help-toggle"></button>
             <button id="cond-close"></button>
             <div id="cond-conditions">
                 <div id="cond-horizon">
@@ -120,6 +121,8 @@ describe('cond dock', () => {
         usual.dispatchEvent(new Event('change', { bubbles: true }));
         expect(hidden('cond-now')).toBe(true);
         expect(hidden('cond-typical')).toBe(false);
+        // The legend explains the Now view only.
+        expect(hidden('band-lab-legend-help-toggle')).toBe(true);
         expect(setBandLabVisible).toHaveBeenLastCalledWith(false);
         expect(setWsprMatrixVisible).toHaveBeenLastCalledWith(false);
         expect(setAlmanacVisible).toHaveBeenLastCalledWith(true);
