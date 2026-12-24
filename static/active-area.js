@@ -59,7 +59,8 @@ export function coarsenForExtent(pts, cellDeg, radiusKm, maxCells) {
     }
     const pad = radiusKm / KM_PER_DEG_LAT;
     const latSpan = Math.min(178, n - s + 2 * pad);
-    const lngSpan = Math.min(360, e - w + 4 * pad);
+    // Data reaching the antimeridian makes buildGeoBandField span all 360 deg.
+    const lngSpan = (w - 2 * pad < -180 || e + 2 * pad > 180) ? 360 : Math.min(360, e - w + 4 * pad);
     while ((latSpan / cellDeg) * (lngSpan / cellDeg) > maxCells && cellDeg < 4) cellDeg *= 2;
     return cellDeg;
 }
@@ -79,6 +80,15 @@ function kernelLut(t) {
     return KERNEL_LUT;
 }
 
+// Longitude padding of the field, and whether a kernel then crosses the
+// antimeridian so that the grid has to cover all 360 deg.
+export function fieldLngExtent(minLat, maxLat, minLng, maxLng, radiusKm) {
+    const padLat = radiusKm / KM_PER_DEG_LAT;
+    const maxAbs = Math.min(80, Math.max(Math.abs(minLat), Math.abs(maxLat)) + padLat);
+    const padLng = radiusKm / (KM_PER_DEG_LNG * Math.cos(maxAbs * Math.PI / 180));
+    return { padLng, wraps: minLng - padLng < -180 || maxLng + padLng > 180 };
+}
+
 // Scatter a truncated Gaussian (sigma = radius / 2.2, as in the azimuth KDE)
 // from every point into a lat/lng grid. Returns null when there is no data.
 export function buildGeoBandField(pts, { cellDeg = 1, radiusKm = 400 } = {}) {
@@ -91,12 +101,14 @@ export function buildGeoBandField(pts, { cellDeg = 1, radiusKm = 400 } = {}) {
         if (p.lng > maxLng) maxLng = p.lng;
     }
     const padLat = radiusKm / KM_PER_DEG_LAT;
-    const maxAbs = Math.min(80, Math.max(Math.abs(minLat), Math.abs(maxLat)) + padLat);
-    const padLng = radiusKm / (KM_PER_DEG_LNG * Math.cos(maxAbs * Math.PI / 180));
+    const { padLng, wraps } = fieldLngExtent(minLat, maxLat, minLng, maxLng, radiusKm);
     const lat0 = Math.max(-89, minLat - padLat);
     const lat1 = Math.min(89, maxLat + padLat);
-    const lng0 = Math.max(-180, minLng - padLng);
-    const lng1 = Math.min(180, maxLng + padLng);
+    // A kernel that crosses the antimeridian continues on the other side of
+    // the grid.
+    const lng0 = wraps ? -180 : minLng - padLng;
+    const lng1 = wraps ? 180 : maxLng + padLng;
+    const lngShifts = wraps ? [0, -360, 360] : [0];
     const cols = Math.max(2, Math.ceil((lng1 - lng0) / cellDeg) + 1);
     const rows = Math.max(2, Math.ceil((lat1 - lat0) / cellDeg) + 1);
 
@@ -118,13 +130,16 @@ export function buildGeoBandField(pts, { cellDeg = 1, radiusKm = 400 } = {}) {
             const dy = (lat - p.lat) * KM_PER_DEG_LAT;
             const kmPerLng = KM_PER_DEG_LNG * Math.cos(((lat + p.lat) / 2) * Math.PI / 180);
             const spanLng = radiusKm / Math.max(1, kmPerLng);
-            const iLo = Math.max(0, Math.floor((p.lng - spanLng - lng0) / cellDeg));
-            const iHi = Math.min(cols - 1, Math.ceil((p.lng + spanLng - lng0) / cellDeg));
-            for (let i = iLo; i <= iHi; i++) {
-                const dx = (lng0 + i * cellDeg - p.lng) * kmPerLng;
-                const dd = dx * dx + dy * dy;
-                if (dd > r2) continue;
-                d[j * cols + i] += kernel[(dd * lutScale) | 0] * p.w;
+            for (const shift of lngShifts) {
+                const lng = p.lng + shift;
+                const iLo = Math.max(0, Math.floor((lng - spanLng - lng0) / cellDeg));
+                const iHi = Math.min(cols - 1, Math.ceil((lng + spanLng - lng0) / cellDeg));
+                for (let i = iLo; i <= iHi; i++) {
+                    const dx = (lng0 + i * cellDeg - lng) * kmPerLng;
+                    const dd = dx * dx + dy * dy;
+                    if (dd > r2) continue;
+                    d[j * cols + i] += kernel[(dd * lutScale) | 0] * p.w;
+                }
             }
         }
     }

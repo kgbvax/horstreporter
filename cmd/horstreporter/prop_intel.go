@@ -177,8 +177,6 @@ type propIntelCellKey struct {
 
 // propIntelCellAcc accumulates per-cell evidence during a window scan.
 type propIntelCellAcc struct {
-	// uniqueSenders deduplicates across the remote callsigns.
-	uniqueSenders map[string]struct{}
 	// sources records which ingest tags contributed.
 	sources map[string]struct{}
 	// bestBudgetSNR tracks the highest effective SNR (adjusted for TX power)
@@ -244,8 +242,12 @@ func (e *propIntelEngine) Evaluate(qth string, surroundings bool, minutes int, c
 		ctx, cancel := context.WithTimeout(context.Background(), propIntelRegionBaselineQueryTimeout)
 		rows := wsprClimatology.RegionCalendarStats(ctx, propIntelRegionBaselineDaysBack, now)
 		cancel()
-		wsprClim = make(map[regionBaselineKey]wsprRegionCalendarStatRow, len(rows))
+		wsprClim = make(map[regionBaselineKey]wsprRegionCalendarStatRow)
 		for _, r := range rows {
+			// Only the current slot is looked up below.
+			if r.SlotOfDay != slot {
+				continue
+			}
 			wsprClim[regionBaselineKey{r.Band, r.Region, r.SlotOfDay}] = r
 		}
 	}
@@ -564,7 +566,7 @@ func scanPropIntelWindow(history []MQTTMessage, qthSet []string, now, cutoff, mi
 		// the receiver locator (SL) is the region key — "where the path
 		// landed". Shared with the v2 engine via propIntelRemote (receiverSide
 		// "sc" = this exact behavior).
-		remoteLoc, remoteIsRecv, matchedEnd := pm.resolve(m, "sc")
+		remoteLoc, _, matchedEnd := pm.resolve(m, "sc")
 		ri := regions.get(remoteLoc)
 		if ri < 0 {
 			continue
@@ -573,13 +575,9 @@ func scanPropIntelWindow(history []MQTTMessage, qthSet []string, now, cutoff, mi
 		cell := cells[bi*nRegions+ri]
 		if cell == nil {
 			cell = &propIntelCellAcc{
-				uniqueSenders: make(map[string]struct{}),
-				sources:       map[string]struct{}{"wspr": {}},
+				sources: map[string]struct{}{"wspr": {}},
 			}
 			cells[bi*nRegions+ri] = cell
-		}
-		if call := propIntelRemoteCall(m, "sc", remoteIsRecv); call != "" {
-			cell.uniqueSenders[call] = struct{}{}
 		}
 		cell.spotCount++
 
@@ -1135,16 +1133,78 @@ func propIntelSummarize(resp propIntelResponse) propIntelSummaryResponse {
 // guards against WidgetKit timeline-reload bursts.
 const propIntelSummaryCacheTTL = 60 * time.Second
 
-// propIntelSummaryCacheEntry is a single-entry response cache keyed on the
-// raw query string — the endpoint serves one operator, one QTH.
-type propIntelSummaryCacheEntry struct {
+// propIntelSummaryCacheMaxEntries bounds the summary cache.
+const propIntelSummaryCacheMaxEntries = 256
+
+// propIntelSummaryKey is the parsed parameters the summary depends on, so
+// their order and spelling in the query string do not matter.
+type propIntelSummaryKey struct {
+	qth                    string
+	surroundings, fromHere bool
+	minutes, cwMinDb       int
+	atypicalThreshold      float64
+}
+
+// propIntelSummaryEntry is one cached response. Its mutex is held while the
+// response is computed, so concurrent misses share one computation.
+type propIntelSummaryEntry struct {
 	mu   sync.Mutex
-	key  string
 	body []byte
 	at   time.Time
 }
 
-var propIntelSummaryCache propIntelSummaryCacheEntry
+var propIntelSummaryCache = struct {
+	mu sync.Mutex
+	m  map[propIntelSummaryKey]*propIntelSummaryEntry
+}{m: make(map[propIntelSummaryKey]*propIntelSummaryEntry)}
+
+func propIntelSummaryEntryFor(k propIntelSummaryKey) *propIntelSummaryEntry {
+	propIntelSummaryCache.mu.Lock()
+	defer propIntelSummaryCache.mu.Unlock()
+	e := propIntelSummaryCache.m[k]
+	if e == nil {
+		if len(propIntelSummaryCache.m) >= propIntelSummaryCacheMaxEntries {
+			clear(propIntelSummaryCache.m)
+		}
+		e = &propIntelSummaryEntry{}
+		propIntelSummaryCache.m[k] = e
+	}
+	return e
+}
+
+// propIntelSummaryBody returns the encoded summary for p, from cache while it
+// is younger than the TTL.
+func propIntelSummaryBody(p propIntelParams) ([]byte, error) {
+	e := propIntelSummaryEntryFor(propIntelSummaryKey{
+		qth:               normalizeQTHToken(p.qth),
+		surroundings:      p.surroundings,
+		fromHere:          p.fromHere,
+		minutes:           p.minutes,
+		cwMinDb:           p.cwMinDb,
+		atypicalThreshold: p.atypicalThreshold,
+	})
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.body != nil && time.Since(e.at) < propIntelSummaryCacheTTL {
+		return e.body, nil
+	}
+
+	now := time.Now().Unix()
+	historyCopy, release := snapshotPropIntelHistory(now, p.minutes)
+	resp := propIntel.Evaluate(p.qth, p.surroundings, p.minutes, p.cwMinDb, historyCopy, now, p.atypicalThreshold)
+	release()
+	resp = resp.applyFromHere(p.fromHere)
+
+	sum := propIntelSummarize(resp)
+	// Warm-cache only: never reads Postgres or calls QRZ (KTD10).
+	sum.Almanac = propIntelSummaryAlmanacFor(p.qth)
+	body, err := json.Marshal(sum)
+	if err != nil {
+		return nil, err
+	}
+	e.body, e.at = body, time.Now()
+	return body, nil
+}
 
 // propIntelSummaryHandler serves /api/prop_intel/summary: the same engine
 // and parameters as /api/prop_intel, reduced to the compact widget payload
@@ -1159,39 +1219,12 @@ func propIntelSummaryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := r.URL.RawQuery
-	propIntelSummaryCache.mu.Lock()
-	if key == propIntelSummaryCache.key && time.Since(propIntelSummaryCache.at) < propIntelSummaryCacheTTL {
-		body := propIntelSummaryCache.body
-		propIntelSummaryCache.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "max-age=60")
-		w.Write(body)
-		return
-	}
-	propIntelSummaryCache.mu.Unlock()
-
-	now := time.Now().Unix()
-	historyCopy, release := snapshotPropIntelHistory(now, p.minutes)
-	resp := propIntel.Evaluate(p.qth, p.surroundings, p.minutes, p.cwMinDb, historyCopy, now, p.atypicalThreshold)
-	release()
-	resp = resp.applyFromHere(p.fromHere)
-
-	sum := propIntelSummarize(resp)
-	// Warm-cache only: never reads Postgres or calls QRZ (KTD10).
-	sum.Almanac = propIntelSummaryAlmanacFor(p.qth)
-	body, err := json.Marshal(sum)
+	body, err := propIntelSummaryBody(p)
 	if err != nil {
 		propIntelAccounting.errors.Add(1)
 		http.Error(w, "encode error", http.StatusInternalServerError)
 		return
 	}
-
-	propIntelSummaryCache.mu.Lock()
-	propIntelSummaryCache.key = key
-	propIntelSummaryCache.body = body
-	propIntelSummaryCache.at = time.Now()
-	propIntelSummaryCache.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "max-age=60")

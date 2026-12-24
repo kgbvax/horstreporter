@@ -12,6 +12,7 @@ import {
     getHoverSquareStyle,
     hoverSquareAzimuth,
     buildHoverRequestKey,
+    setCapped,
 } from '../static/ui-helpers.js';
 
 describe('escapeHtml', () => {
@@ -114,5 +115,12 @@ describe('buildHoverRequestKey', () => {
     it('keys differing params differently within one bucket', () => {
         expect(buildHoverRequestKey(params, 45000))
             .not.toBe(buildHoverRequestKey({ ...params, surroundings: false }, 45000));
+    });
+});
+describe('setCapped', () => {
+    it('drops the oldest entry beyond the cap', () => {
+        const m = new Map();
+        for (const k of ['a', 'b', 'c']) setCapped(m, k, k, 2);
+        expect([...m.keys()]).toEqual(['b', 'c']);
     });
 });

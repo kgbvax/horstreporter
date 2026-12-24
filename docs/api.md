@@ -44,14 +44,14 @@ changed last.
 - **`surroundings`**: `"true"` expands a locator qth to the 3×3 block of
   grid squares around it.
 - **`rings`** (live views: `/api/stream`, `/api/dx_conditions`,
-  `/api/hot_bands`, `/api/prop_intel/v2`): the area of interest around a locator
+  `/api/hot_bands`, `/api/prop_intel/v2`, `/api/square_details`): the area of interest around a locator
   qth, as a block of grid squares. An integer `0..30` is a fixed radius (rings
   around the home square; 0 = off). `auto` lets the server widen the block, ring
   by ring up to 3 rings (7×7 squares), until at least 3 bands have 25 or more
   reports in the last 20 minutes; the base is the own square, or the 3×3 block
   with `surroundings`. A dense area stays at its base, so `rings=auto` changes
   nothing there. The decision is cached per (grid4, base) for 10 minutes and
-  shared by all four endpoints, and is not made while the in-memory history
+  shared by these endpoints, and is not made while the in-memory history
   does not cover its 20-minute window (right after a restart) or the whole
   7×7 block holds fewer than 25 reports. Callsign qths are never widened.
   The response says what was used, see below.
@@ -186,6 +186,9 @@ resends spots the previous filter excluded. A native auto-reconnect re-sends
 the original URL, so it repeats those `prev_*` params (harmless: more overlap).
 The web app closes the stream after the tab has been hidden for 3 minutes and
 reopens it with `since` when the tab returns.
+If a v2 client reads so slowly that its live buffer (4096 spots) overflows, the
+server ends the stream; the reconnect resumes and gets the missed spots from
+history. v1 streams drop the overflow instead.
 
 Overflow beyond `-max-clients` (default 150) → an `event: server_error`
 frame, not an HTTP error. With `-compress` and `Accept-Encoding: gzip` the
@@ -777,7 +780,8 @@ Response:
 
 Params: `locator` (required, valid Maidenhead or 400), plus the same context
 filters as `/api/stream` (`qth`, `surroundings`, `minutes` default 15 max 60,
-SNR modes/floors, `selected_band`, `enabled_bands`).
+SNR modes/floors, `selected_band`, `enabled_bands`), and `rings` (see
+Conventions; pass what the stream uses, so the counts match the map).
 
 Response: `{locator, count, min_snr, max_snr, avg_snr, best_band,
 band_counts{band:n}, top_reports[{sender, receiver, band, snr}]}`. `top_reports` holds the top 10

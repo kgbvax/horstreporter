@@ -361,6 +361,19 @@ func almanacSparseReplaceDay(existing []byte, dom int, seg *[almanacSeasonSlotsP
 	return almanacSparseEncode(&dense, &hist), derr
 }
 
+// almanacFoldRow is almanacSparseReplaceDay with the fold's verdict on a row
+// it cannot decode. A version byte this binary does not know (a rollback
+// after a format upgrade) is an error: the row is readable by the newer code
+// and must not be overwritten. Any other damage is unreadable for good, so the
+// row is replaced and reported as corrupt.
+func almanacFoldRow(existing []byte, dom int, seg *[almanacSeasonSlotsPerDay]byte, hseg *[almanacSeasonSlotsPerDay]almanacSNRHist) (enc []byte, corrupt bool, err error) {
+	if len(existing) > 0 && existing[0] != almanacSparseVersion1 && existing[0] != almanacSparseVersion2 {
+		return nil, false, fmt.Errorf("%w: unknown version %d, row left as it is", errAlmanacSparseMalformed, existing[0])
+	}
+	enc, derr := almanacSparseReplaceDay(existing, dom, seg, hseg)
+	return enc, derr != nil, nil
+}
+
 // almanacSparseMalformedLogged makes almanacSparseMalformed log only once per
 // process (a corrupt row would otherwise log on every read).
 var almanacSparseMalformedLogged atomic.Bool

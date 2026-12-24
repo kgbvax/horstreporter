@@ -270,7 +270,12 @@ func TestAlmanacWarmOnly(t *testing.T) {
 	if !ok || resp.Area.Grid4 != "JO32" || len(resp.Agenda) == 0 {
 		t.Fatalf("warm = %v %+v", ok, resp)
 	}
+	// One fold interval of grace for the pre-warm to refresh it.
 	clk.advance(almanacTypicalCacheTTL + time.Minute)
+	if _, ok := s.warm(area); !ok {
+		t.Fatalf("typical not served until the next pre-warm")
+	}
+	clk.advance(almanacFoldInterval)
 	if _, ok := s.warm(area); ok {
 		t.Fatalf("expired typical reported warm")
 	}

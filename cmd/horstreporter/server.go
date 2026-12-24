@@ -58,28 +58,41 @@ func remoteAddrHost(r *http.Request) string {
 }
 
 // clientIPFromRequest extracts the client IP for rate limiting. It honors
-// X-Forwarded-For (leftmost entry) ONLY when the direct TCP peer (RemoteAddr)
-// is in the configured trusted-proxy allowlist (trustedProxies); otherwise
-// it uses RemoteAddr. This prevents spoofed X-Forwarded-For from rotating the
-// rate-limit key when the server is reachable directly. Strips the port.
+// X-Forwarded-For ONLY when the direct TCP peer (RemoteAddr) is in the
+// configured trusted-proxy allowlist (trustedProxies); otherwise it uses
+// RemoteAddr. A proxy appends to whatever the client sent, so the chain is
+// read from the right: the first address that is not itself a trusted proxy is
+// the client. Entries to its left are client-controlled. Strips the port.
 func clientIPFromRequest(r *http.Request) string {
 	peer := remoteAddrHost(r)
-	if len(trustedProxies) > 0 {
-		if ip := net.ParseIP(peer); ip != nil {
-			for _, n := range trustedProxies {
-				if n.Contains(ip) {
-					if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-						if idx := strings.IndexByte(xff, ','); idx >= 0 {
-							return strings.TrimSpace(xff[:idx])
-						}
-						return strings.TrimSpace(xff)
-					}
-					break
-				}
-			}
+	if !isTrustedProxy(net.ParseIP(peer)) {
+		return peer
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	client := peer
+	for i := len(hops) - 1; i >= 0; i-- {
+		ip := net.ParseIP(strings.TrimSpace(hops[i]))
+		if ip == nil {
+			return peer
+		}
+		client = ip.String()
+		if !isTrustedProxy(ip) {
+			break
 		}
 	}
-	return peer
+	return client
+}
+
+func isTrustedProxy(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	for _, n := range trustedProxies {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 type countingResponseWriter struct {
@@ -176,7 +189,10 @@ func squareDetailsHandler(w http.ResponseWriter, r *http.Request) {
 	historyCopy := hub.windowFromLocked(idx)
 	hub.RUnlock()
 
-	resp := buildSquareDetailsResponse(qth, surroundings, locator, minutes, minSnrMode, ssbMinDb, cwMinDb, selectedBand, enabledBands, historyCopy, now)
+	// rings=N|auto: match the same widened block a stream with rings shows.
+	area := liveAreaForRequest(r, qth, surroundings, now)
+
+	resp := buildSquareDetailsResponse(qth, surroundings, area, locator, minutes, minSnrMode, ssbMinDb, cwMinDb, selectedBand, enabledBands, historyCopy, now)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
 }
@@ -366,7 +382,7 @@ func bandAllowed(band, selectedBand string, enabledBands map[string]struct{}) bo
 	return ok
 }
 
-func buildSquareDetailsResponse(qth string, surroundings bool, locator string, minutes int, minSnrMode string, ssbMinDb, cwMinDb int, selectedBand string, enabledBands map[string]struct{}, history []MQTTMessage, now int64) squareDetailsResponse {
+func buildSquareDetailsResponse(qth string, surroundings bool, area *liveArea, locator string, minutes int, minSnrMode string, ssbMinDb, cwMinDb int, selectedBand string, enabledBands map[string]struct{}, history []MQTTMessage, now int64) squareDetailsResponse {
 	resp := squareDetailsResponse{
 		Locator:    locator,
 		BandCounts: make(map[string]int),
@@ -378,6 +394,10 @@ func buildSquareDetailsResponse(qth string, surroundings bool, locator string, m
 	}
 
 	client := &Client{qthSet: maidenhead.QTHSquares(qth, surroundings)}
+	if area != nil {
+		client.areaActive = true
+		client.areaX, client.areaY, client.areaRings = area.x, area.y, area.Radius
+	}
 	cutoff := now - int64(minutes*60)
 	seenPairs := make(map[string]struct{})
 	var sumSNR int
@@ -459,6 +479,26 @@ func buildSquareDetailsResponse(qth string, surroundings bool, locator string, m
 	return resp
 }
 
+// historySizeSamples bounds how many messages the size estimate reads.
+const historySizeSamples = 4096
+
+// estimateHistoryBytes extrapolates the footprint of history from an even
+// sample: walking a ~1M-message history on every stats request was wasted work.
+func estimateHistoryBytes(history []MQTTMessage) int64 {
+	step := len(history)/historySizeSamples + 1
+	var sum, n int64
+	for i := 0; i < len(history); i += step {
+		m := &history[i]
+		// base struct size (~112 bytes) + string lengths
+		sum += 112 + int64(len(m.SC)+len(m.SL)+len(m.RC)+len(m.RL)+len(m.B)+len(m.MD))
+		n++
+	}
+	if n == 0 {
+		return 0
+	}
+	return sum * int64(len(history)) / n
+}
+
 func statsHandler(w http.ResponseWriter, r *http.Request) {
 	// Scan a zero-copy view outside the lock: walking a ~1M-message history
 	// under RLock stalled the ingest append (and every other history reader
@@ -474,11 +514,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 		oldest := history[0].T
 		now := time.Now().Unix()
 		historyMinutes = int((now - oldest) / 60)
-		for i := range history {
-			m := &history[i]
-			// Estimate memory footprint: base struct size (~112 bytes) + string lengths
-			historySizeBytes += 112 + int64(len(m.SC)+len(m.SL)+len(m.RC)+len(m.RL)+len(m.B)+len(m.MD))
-		}
+		historySizeBytes = estimateHistoryBytes(history)
 	}
 	started, completed, active, bytesTotal, avgBytes := streamAccounting.snapshot()
 	rbnAttempts, rbnConnected, rbnLinesSeen, rbnParsed, rbnPersisted, rbnForwarded, rbnDroppedNoLoc := rbnAccounting.snapshot()

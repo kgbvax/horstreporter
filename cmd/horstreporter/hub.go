@@ -3,6 +3,7 @@ package main
 import (
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,11 +21,21 @@ type Client struct {
 	areaX      int
 	areaY      int
 	areaRings  int
+
+	// resumable is set for streams that can resume (v2): when their send
+	// buffer overflows, overflowed makes the handler end the stream so the
+	// reconnect fills the gap from history.
+	resumable  bool
+	overflowed atomic.Bool
 }
 
 type Hub struct {
 	sync.RWMutex
 	clients map[*Client]bool
+	// clientList caches the keys of clients for broadcastMsg; nil after a
+	// change. It is never modified once built. Change clients only through
+	// addClientLocked / removeClientLocked.
+	clientList []*Client
 	// history is append-only: elements are never written in place. New spots
 	// are appended, expired ones are dropped by reslicing the front
 	// (dropFrontLocked) and the startup backfill swaps the whole slice
@@ -43,6 +54,16 @@ type Hub struct {
 // after a process restart, so resume ids carry the epoch and a mismatch falls
 // back to a full history dump.
 var hubEpoch = strconv.FormatInt(time.Now().UnixNano(), 36)
+
+func (h *Hub) addClientLocked(c *Client) {
+	h.clients[c] = true
+	h.clientList = nil
+}
+
+func (h *Hub) removeClientLocked(c *Client) {
+	delete(h.clients, c)
+	h.clientList = nil
+}
 
 // highSeqLocked is the sequence number of the newest history message (0 when
 // nothing has ever been recorded). Caller holds h's lock.
@@ -96,10 +117,13 @@ func (h *Hub) broadcastMsg(m MQTTMessage) {
 	h.Lock()
 	h.history = append(h.history, m)
 	seq := h.highSeqLocked()
-	clients := make([]*Client, 0, len(h.clients))
-	for c := range h.clients {
-		clients = append(clients, c)
+	if h.clientList == nil {
+		h.clientList = make([]*Client, 0, len(h.clients))
+		for c := range h.clients {
+			h.clientList = append(h.clientList, c)
+		}
 	}
+	clients := h.clientList
 	h.Unlock()
 
 	// Outside the hub lock: Observe takes the engine's own mutex, which Save
@@ -108,9 +132,14 @@ func (h *Hub) broadcastMsg(m MQTTMessage) {
 
 	now := time.Now().Unix()
 	for _, client := range clients {
+		if client.overflowed.Load() {
+			continue // nothing newer than the gap may be delivered
+		}
 		if spot, ok := matchAndCreateSpot(client, m, now); ok {
 			spot.Seq = seq
-			safeSend(client.send, spot)
+			if !safeSend(client.send, spot) && client.resumable {
+				client.overflowed.Store(true)
+			}
 		}
 	}
 }
@@ -126,10 +155,17 @@ func ageClamped(now, t int64) int64 {
 
 // safeSend delivers a spot to a client channel without blocking.
 // A closed channel (client disconnecting concurrently) is silently absorbed.
-func safeSend(ch chan Spot, spot Spot) {
-	defer func() { recover() }()
+// It reports false when the spot was dropped because the buffer is full.
+func safeSend(ch chan Spot, spot Spot) (sent bool) {
+	defer func() {
+		if recover() != nil {
+			sent = true // closed: nobody is left to miss it
+		}
+	}()
 	select {
 	case ch <- spot:
+		return true
 	default:
+		return false
 	}
 }

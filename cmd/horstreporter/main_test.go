@@ -490,6 +490,7 @@ func withHubSnapshot(t *testing.T, fn func()) {
 	origClients := hub.clients
 	origHistory := hub.history
 	hub.clients = make(map[*Client]bool)
+	hub.clientList = nil
 	hub.history = make([]MQTTMessage, 0)
 	hub.Unlock()
 
@@ -497,6 +498,7 @@ func withHubSnapshot(t *testing.T, fn func()) {
 	defer func() {
 		hub.Lock()
 		hub.clients = origClients
+		hub.clientList = nil
 		hub.history = origHistory
 		hub.Unlock()
 		maxClients = origMaxClients
@@ -1314,19 +1316,19 @@ func TestBuildSquareDetailsResponseEmptyAndFiltered(t *testing.T) {
 	}
 
 	t.Run("returns empty payload when target missing", func(t *testing.T) {
-		resp := buildSquareDetailsResponse("", false, "JO32", 15, "none", 0, -15, "all", nil, history, now)
+		resp := buildSquareDetailsResponse("", false, nil, "JO32", 15, "none", 0, -15, "all", nil, history, now)
 		if resp.Count != 0 || resp.BestBand != "" || len(resp.TopReports) != 0 {
 			t.Fatalf("expected empty response, got %+v", resp)
 		}
 	})
 
 	t.Run("popup stats use all square spots regardless of current band and snr filters", func(t *testing.T) {
-		resp := buildSquareDetailsResponse("W1AW", false, "JO32", 15, "ssb", -10, -15, "20m", parseEnabledBands("20m"), history, now)
+		resp := buildSquareDetailsResponse("W1AW", false, nil, "JO32", 15, "ssb", -10, -15, "20m", parseEnabledBands("20m"), history, now)
 		if resp.Count != 1 || resp.BestBand != "20m" || resp.MinSNR != -12 || resp.MaxSNR != -12 {
 			t.Fatalf("expected square popup stats to include the JO32 spot despite active filters, got %+v", resp)
 		}
 
-		resp = buildSquareDetailsResponse("W1AW", false, "JO33", 15, "none", 0, -15, "40m", parseEnabledBands("40m"), history, now)
+		resp = buildSquareDetailsResponse("W1AW", false, nil, "JO33", 15, "none", 0, -15, "40m", parseEnabledBands("40m"), history, now)
 		if resp.Count != 1 || resp.BestBand != "40m" {
 			t.Fatalf("expected JO33 popup stats to reflect its full square contents, got %+v", resp)
 		}

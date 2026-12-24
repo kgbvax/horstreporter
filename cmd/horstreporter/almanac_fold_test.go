@@ -133,7 +133,10 @@ func (f *fakeAlmanacFoldStore) foldDay(_ context.Context, day int64) (int64, err
 	}
 	for k, seg := range fold.Segments {
 		sk := fakeSeasonKey{k.Grid4, k.Band, k.Region, fold.YearMonth}
-		row, _ := almanacSparseReplaceDay(tx.counts[sk], fold.DayOfMonth, seg, fold.Hist[k])
+		row, _, err := almanacFoldRow(tx.counts[sk], fold.DayOfMonth, seg, fold.Hist[k])
+		if err != nil {
+			return 0, err
+		}
 		tx.counts[sk] = row
 	}
 	if day == f.failDay {
@@ -466,7 +469,7 @@ func TestAlmanacFoldMalformedRowTreatedAsAbsent(t *testing.T) {
 	key := fakeSeasonKey{"JO32", "20m", "NA", ym}
 	st := newFakeAlmanacFoldStore()
 	st.state.watermark, st.state.hasWatermark = d-1, true
-	st.state.counts[key] = []byte{0x7f, 0x00, 0x05} // bad version
+	st.state.counts[key] = []byte{almanacSparseVersion1, 0x00} // truncated
 	st.daily[d] = []almanacDailyRow{dailyRow("JO32", "20m", "NA", 9, 3)}
 	if _, err := st.foldDay(context.Background(), d); err != nil {
 		t.Fatal(err)
@@ -475,6 +478,23 @@ func TestAlmanacFoldMalformedRowTreatedAsAbsent(t *testing.T) {
 	want[almanacSegmentOffset(dom)+9] = 3
 	if *decodeFoldRow(t, st.state.counts[key]) != want {
 		t.Fatalf("malformed row not replaced by the fresh segment")
+	}
+}
+
+func TestAlmanacFoldKeepsRowOfUnknownVersion(t *testing.T) {
+	d := almanacTestToday() - 2
+	ym, _ := almanacYearMonthDOM(d)
+	key := fakeSeasonKey{"JO32", "20m", "NA", ym}
+	st := newFakeAlmanacFoldStore()
+	st.state.watermark, st.state.hasWatermark = d-1, true
+	newer := []byte{0x7f, 0x00, 0x05}
+	st.state.counts[key] = bytes.Clone(newer)
+	st.daily[d] = []almanacDailyRow{dailyRow("JO32", "20m", "NA", 9, 3)}
+	if _, err := st.foldDay(context.Background(), d); err == nil {
+		t.Fatal("want an error for a row of an unknown version")
+	}
+	if !bytes.Equal(st.state.counts[key], newer) || st.state.watermark != d-1 {
+		t.Fatalf("row %x watermark %d: both must be unchanged", st.state.counts[key], st.state.watermark)
 	}
 }
 
@@ -1006,12 +1026,12 @@ func TestAlmanacFoldPrewarmsConfiguredAreas(t *testing.T) {
 	}
 	hook := almanacPrewarmHook(areas)
 
-	// A failed fold run does not pre-warm.
+	// A failed fold run pre-warms too.
 	bad := newTestAlmanacFolder(failingAlmanacFoldStore{newFakeAlmanacFoldStore()}, &fakeAlmanacFlushState{})
 	bad.afterFold = hook
 	bad.tick(context.Background())
-	if _, ok := svc.warm(almanacArea{Grid4: "JO32", Source: qthSourceLocator}); ok {
-		t.Fatalf("JO32 warm after a failed fold run")
+	if _, ok := svc.warm(almanacArea{Grid4: "JO32", Source: qthSourceLocator}); !ok {
+		t.Fatalf("JO32 not warm after a failed fold run")
 	}
 
 	f := newTestAlmanacFolder(newFakeAlmanacFoldStore(), &fakeAlmanacFlushState{})
@@ -1021,6 +1041,16 @@ func TestAlmanacFoldPrewarmsConfiguredAreas(t *testing.T) {
 		if _, ok := svc.warm(almanacArea{Grid4: g, Source: qthSourceLocator}); !ok {
 			t.Errorf("%s not warm after a fold run", g)
 		}
+	}
+}
+
+func TestAlmanacNextTickDelayStopsAtMidnight(t *testing.T) {
+	midnight := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	if got := almanacNextTickDelay(midnight.Add(-time.Minute)); got != 65*time.Second {
+		t.Errorf("before midnight: %v", got)
+	}
+	if got := almanacNextTickDelay(midnight.Add(time.Hour)); got != almanacFoldInterval {
+		t.Errorf("during the day: %v", got)
 	}
 }
 

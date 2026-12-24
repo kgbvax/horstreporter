@@ -192,8 +192,8 @@ export function initCondNow({ onRailChange } = {}) {
     unsubscribe = subscribeBandRows(() => {
         renderAreaLine();
         renderFeedLagLine();
-        refreshMatrix();
-        drawPlots();
+        // A rebuilt table has already drawn its plots (extras.after).
+        if (!refreshMatrix()) drawPlots();
         const key = railKeyNow();
         if (key !== railKey) {
             railKey = key;

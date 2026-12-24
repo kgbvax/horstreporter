@@ -73,8 +73,27 @@ func startMQTT() {
 	})
 
 	client := mqtt.NewClient(opts)
-	if token := client.Connect(); token.Wait() && token.Error() != nil {
-		logFatal("MQTT connect error: %v", token.Error())
+	// Auto-reconnect only covers an established connection, so retry the first
+	// one here: a broker outage must not take the rest of the server down.
+	retryUntilConnected(func() error {
+		token := client.Connect()
+		token.Wait()
+		return token.Error()
+	}, time.Sleep)
+}
+
+// retryUntilConnected calls connect until it succeeds, doubling the pause
+// between attempts from 5 s up to 1 min.
+func retryUntilConnected(connect func() error, sleep func(time.Duration)) {
+	delay := 5 * time.Second
+	for {
+		err := connect()
+		if err == nil {
+			return
+		}
+		logError("MQTT connect error (retry in %s): %v", delay, err)
+		sleep(delay)
+		delay = min(2*delay, time.Minute)
 	}
 }
 

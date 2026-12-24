@@ -59,6 +59,10 @@ const (
 	// index of the deploy day (written in the batch's own transaction), so a
 	// retry resumes after it and never adds a batch twice.
 	almanacSNRBackfillPartialProgressKey = "almanac_snr_backfill_partial_progress"
+	// almanacSNRBackfillPartialLastKey is the last daily key that batch added,
+	// written in the same transaction. A retry resumes after it, so a changed
+	// batch size or changed raw rows cannot add a key twice.
+	almanacSNRBackfillPartialLastKey = "almanac_snr_backfill_partial_last_key"
 
 	// almanacSNRBackfillStartDelay lets startup (schema, cluster backfill,
 	// first fold tick) settle before the backfill reads the raw table.
@@ -289,6 +293,9 @@ type almanacSNRBackfillMeta struct {
 	PartialDone bool
 	// PartialProgress is the last committed deploy-day ADD batch (-1 none).
 	PartialProgress int
+	// PartialLastKey is that batch's last key (almanacSNRKeyString; "" when
+	// the progress was written without one: resume by batch index).
+	PartialLastKey string
 }
 
 // almanacSNRDayScan / almanacSNRDayWrite are per-day counts for the log.
@@ -320,14 +327,15 @@ func almanacSNRBackfillEntries(agg map[dxPulseRegionBaselineDailyKey]regionDelta
 		out = append(out, almanacSNRKeyDelta{k, d})
 	}
 	slices.SortFunc(out, func(a, b almanacSNRKeyDelta) int {
-		return cmp.Or(
-			cmp.Compare(a.Key.TargetGrid4, b.Key.TargetGrid4),
-			cmp.Compare(a.Key.Band, b.Key.Band),
-			cmp.Compare(a.Key.SlotOfDay, b.Key.SlotOfDay),
-			cmp.Compare(a.Key.Region, b.Key.Region),
-		)
+		return cmp.Compare(almanacSNRKeyString(a.Key), almanacSNRKeyString(b.Key))
 	})
 	return out
+}
+
+// almanacSNRKeyString is a day's key as one string: the order of the ADD
+// batches and the stored resume point. The slot is padded to sort as a number.
+func almanacSNRKeyString(k dxPulseRegionBaselineDailyKey) string {
+	return fmt.Sprintf("%s|%s|%02d|%s", k.TargetGrid4, k.Band, k.SlotOfDay, k.Region)
 }
 
 // almanacSNRBackfillBatches splits n entries into [from, to) ranges of at
@@ -449,7 +457,7 @@ func (r *almanacSNRBackfillRunner) run(ctx context.Context) (err error) {
 				return err
 			}
 		}
-		if err := r.backfillDay(ctx, day, day*86400, (day+1)*86400, false, 0, -1); err != nil {
+		if err := r.backfillDay(ctx, day, day*86400, (day+1)*86400, false, 0, -1, ""); err != nil {
 			return fmt.Errorf("day %s: %w", almanacDayString(day), err)
 		}
 		backfilled++
@@ -463,7 +471,7 @@ func (r *almanacSNRBackfillRunner) run(ctx context.Context) (err error) {
 				}
 			}
 			d := plan.PartialDay
-			if err := r.backfillDay(ctx, d, d*86400, plan.Cutoff, true, plan.Cutoff, meta.PartialProgress); err != nil {
+			if err := r.backfillDay(ctx, d, d*86400, plan.Cutoff, true, plan.Cutoff, meta.PartialProgress, meta.PartialLastKey); err != nil {
 				return fmt.Errorf("partial day %s: %w", almanacDayString(d), err)
 			}
 		}
@@ -482,8 +490,9 @@ func (r *almanacSNRBackfillRunner) run(ctx context.Context) (err error) {
 // backfillDay aggregates [from, to) and writes the day in batches,
 // re-checking the raw coverage after the read so a concurrent raw retention
 // prune can't leave a truncated day SET. For the deploy day (add) the
-// batches up to progress were committed by an earlier run and are skipped.
-func (r *almanacSNRBackfillRunner) backfillDay(ctx context.Context, day, from, to int64, add bool, cutoff int64, progress int) error {
+// batches up to progress were committed by an earlier run and their keys (up
+// to lastKey) are skipped.
+func (r *almanacSNRBackfillRunner) backfillDay(ctx context.Context, day, from, to int64, add bool, cutoff int64, progress int, lastKey string) error {
 	started := time.Now()
 	agg, scan, err := r.store.aggregate(ctx, from, to)
 	if err != nil {
@@ -499,6 +508,17 @@ func (r *almanacSNRBackfillRunner) backfillDay(ctx context.Context, day, from, t
 	readDur := time.Since(started)
 
 	entries := almanacSNRBackfillEntries(agg, day)
+	written := int64(len(entries))
+	// base is the index of the first batch built here.
+	base := 0
+	if add && progress >= 0 && lastKey != "" {
+		base = progress + 1
+		done := 0
+		for done < len(entries) && almanacSNRKeyString(entries[done].Key) <= lastKey {
+			done++
+		}
+		entries = entries[done:]
+	}
 	size := r.setBatch
 	if add {
 		size = r.addBatch
@@ -507,9 +527,9 @@ func (r *almanacSNRBackfillRunner) backfillDay(ctx context.Context, day, from, t
 	if add && len(batches) == 0 {
 		batches = [][2]int{{0, 0}} // still records the partial-done key
 	}
-	w := almanacSNRDayWrite{Keys: int64(len(agg)), Written: int64(len(entries)), Batches: len(batches)}
+	w := almanacSNRDayWrite{Keys: int64(len(agg)), Written: written, Batches: base + len(batches), Resumed: base}
 	for i, b := range batches {
-		if add && i <= progress {
+		if add && base+i <= progress {
 			w.Resumed++
 			continue
 		}
@@ -518,11 +538,11 @@ func (r *almanacSNRBackfillRunner) backfillDay(ctx context.Context, day, from, t
 				return err
 			}
 		}
-		spec := almanacSNRBatchSpec{Add: add, Index: i, Last: i == len(batches)-1, Cutoff: cutoff}
+		spec := almanacSNRBatchSpec{Add: add, Index: base + i, Last: i == len(batches)-1, Cutoff: cutoff}
 		batch := entries[b[0]:b[1]]
 		upd, skipped, err := r.writeBatchRetry(ctx, day, batch, spec)
 		if err != nil {
-			return fmt.Errorf("write batch %d/%d: %w", i+1, len(batches), err)
+			return fmt.Errorf("write batch %d/%d: %w", base+i+1, base+len(batches), err)
 		}
 		if skipped {
 			w.Resumed++
@@ -743,7 +763,7 @@ func (p *pgAlmanacSNRBackfillStore) loadMeta(ctx context.Context) (almanacSNRBac
 	var m almanacSNRBackfillMeta
 	m.PartialProgress = -1
 	keys := []string{almanacSNRBackfillDoneKey, almanacSNRSinceKey, almanacSNRColumnsAddedKey,
-		almanacSNRBackfillPartialDoneKey, almanacSNRBackfillPartialProgressKey}
+		almanacSNRBackfillPartialDoneKey, almanacSNRBackfillPartialProgressKey, almanacSNRBackfillPartialLastKey}
 	rows, err := p.pool.Query(ctx, almanacSNRBackfillMetaSQL, keys)
 	if err != nil {
 		return m, err
@@ -765,6 +785,8 @@ func (p *pgAlmanacSNRBackfillStore) loadMeta(ctx context.Context) (almanacSNRBac
 				return m, fmt.Errorf("%s %q: %w", k, v, perr)
 			}
 			m.PartialProgress = n
+		case almanacSNRBackfillPartialLastKey:
+			m.PartialLastKey = v
 		case almanacSNRSinceKey:
 			n, perr := strconv.ParseInt(v, 10, 64)
 			if perr != nil {
@@ -857,6 +879,12 @@ func (p *pgAlmanacSNRBackfillStore) writeBatch(ctx context.Context, day int64, b
 		}
 		if tag.RowsAffected() == 0 {
 			return 0, true, nil // committed by an earlier run
+		}
+		if len(batch) > 0 {
+			if _, err := tx.Exec(ctx, almanacSNRBackfillDoneSQL, almanacSNRBackfillPartialLastKey,
+				almanacSNRKeyString(batch[len(batch)-1].Key)); err != nil {
+				return 0, false, err
+			}
 		}
 	}
 	var updated int64

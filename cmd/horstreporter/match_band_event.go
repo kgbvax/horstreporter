@@ -167,7 +167,7 @@ func locatorToLatLngFold(locator string) (float64, float64) {
 	if len(locator) >= 4 {
 		lng += float64(up(locator[2])-'0') * 2
 		lat += float64(up(locator[3])-'0') * 1
-		if len(locator) >= 6 {
+		if len(locator) >= 6 && up(locator[4]) >= 'A' && up(locator[4]) <= 'X' && up(locator[5]) >= 'A' && up(locator[5]) <= 'X' {
 			lng += float64(up(locator[4])-'A')*(5.0/60.0) + (5.0 / 120.0)
 			lat += float64(up(locator[5])-'A')*(2.5/60.0) + (2.5 / 120.0)
 		} else {

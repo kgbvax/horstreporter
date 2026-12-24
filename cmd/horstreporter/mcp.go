@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	// mcpMaxConcurrent bounds the tool calls running at once (compare_areas
-	// fans out further inside one call).
+	// mcpMaxConcurrent bounds the tool calls running at once, and separately
+	// the in-process handler evaluations they fan out to (callAPI).
 	mcpMaxConcurrent = 8
 	// mcpToolTimeout bounds one tool call. The Almanac and the from-here
-	// normal have their own, shorter, budgets; this is the outer guard.
+	// normal have their own, shorter, budgets. It bounds the queueing for a
+	// slot; a handler that has started runs to its own end.
 	mcpToolTimeout = 30 * time.Second
 	mcpVersion     = "1.0.0"
 )
@@ -33,6 +34,9 @@ var (
 	// without a qth.
 	mcpDefaultQTH string
 	mcpSem        = make(chan struct{}, mcpMaxConcurrent)
+	// mcpEvalSem is apart from mcpSem: a tool call holds an mcpSem slot while
+	// it waits for evaluations, so sharing one channel would deadlock.
+	mcpEvalSem = make(chan struct{}, mcpMaxConcurrent)
 )
 
 const mcpInstructions = `HorstReporter: live HF/VHF propagation from PSKReporter (FT8/FT4), RBN (CW/RTTY) and WSPR reports, with each band compared against its own normal for the same time of day.
@@ -76,14 +80,14 @@ func mcpAddTool[In, Out any](s *mcp.Server, name, title, desc string, h func(con
 	}
 	mcp.AddTool(s, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		var zero Out
+		ctx, cancel := context.WithTimeout(ctx, mcpToolTimeout)
+		defer cancel()
 		select {
 		case mcpSem <- struct{}{}:
 			defer func() { <-mcpSem }()
 		case <-ctx.Done():
 			return nil, zero, ctx.Err()
 		}
-		ctx, cancel := context.WithTimeout(ctx, mcpToolTimeout)
-		defer cancel()
 		out, err := h(ctx, in)
 		if err != nil {
 			return nil, zero, err

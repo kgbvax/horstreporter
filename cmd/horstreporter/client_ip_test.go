@@ -26,8 +26,9 @@ func TestClientIPFromRequest(t *testing.T) {
 		}
 	})
 
-	// With a trusted proxy matching the direct peer, XFF is honored
-	// (leftmost entry).
+	// With a trusted proxy matching the direct peer, XFF is honored: the
+	// rightmost entry that is not a trusted proxy. Entries left of it are
+	// whatever the client sent.
 	t.Run("trusted proxy: XFF honored", func(t *testing.T) {
 		if err := setTrustedProxies([]string{"10.0.0.0/8"}); err != nil {
 			t.Fatal(err)
@@ -36,8 +37,18 @@ func TestClientIPFromRequest(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set("X-Forwarded-For", "1.2.3.4, 9.8.7.6")
 		req.RemoteAddr = "10.0.0.1:9"
-		if got := clientIPFromRequest(req); got != "1.2.3.4" {
-			t.Errorf("clientIPFromRequest() = %q, want 1.2.3.4", got)
+		if got := clientIPFromRequest(req); got != "9.8.7.6" {
+			t.Errorf("clientIPFromRequest() = %q, want 9.8.7.6", got)
+		}
+		for xff, want := range map[string]string{
+			"6.6.6.6, 9.8.7.6, 10.0.0.2": "9.8.7.6",  // trusted hop skipped
+			"10.0.0.3, 10.0.0.2":         "10.0.0.3", // all trusted
+			"1.2.3.4, junk":              "10.0.0.1", // unparseable
+		} {
+			req.Header.Set("X-Forwarded-For", xff)
+			if got := clientIPFromRequest(req); got != want {
+				t.Errorf("clientIPFromRequest(%q) = %q, want %q", xff, got, want)
+			}
 		}
 	})
 

@@ -179,6 +179,19 @@ describe('renderGridSnr intensity reflects only filter-passing spots', () => {
     });
 });
 
+describe('renderGridSnr rebuilds', () => {
+    it('keeps the layer when a square\'s opacity changes by less than a visible step', () => {
+        setupDom({ minSnr: 'none' });
+        updateMapVisualization([spot('JO32', 12, '20m')], 15);
+        state.heatLayer = state.heatLayer || {};
+        const builds = geoJsonCalls.length;
+        updateMapVisualization([spot('JO32', 12.5, '20m')], 15); // 0.630 -> 0.6375
+        expect(geoJsonCalls).toHaveLength(builds);
+        updateMapVisualization([spot('JO32', 18, '20m')], 15); // 0.72
+        expect(geoJsonCalls).toHaveLength(builds + 1);
+    });
+});
+
 // Grading model (top-quartile mean -> continuous opacity ramp). The core
 // property: one lucky strong decode among many weak reports must NOT light
 // up the square; corroborated strong paths should.

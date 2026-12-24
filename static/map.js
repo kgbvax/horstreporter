@@ -8,6 +8,7 @@ let currentDxccLabelLayer = null;
 
 import { getCountryColoringEnabled, getCountryFillForFeature, getGraylineEnabled, getMercatorDxccLabelsEnabled, getSubsolarPoint,hexToRgb, icon } from './utils.js';
 import { selectProminentDxccLabels } from './azimuth-runtime.js';
+import { loadWorldGeoJson } from './world-data.js';
 import { fillMercatorGraylinePixels } from './grayline.js';
 import { dataNow, GRAYLINE_BUCKET_MS } from './data-now.js';
 import { COUNTRY_FILL_OPACITY, getMapTokens } from './map-tokens.js';
@@ -16,8 +17,6 @@ import { attachSmoothWheelZoom } from './wheel-zoom.js';
 
 let detachWheelZoom = null;
 
-let worldGeoJsonData = null;
-let worldGeoJsonPromise = null;
 let currentCountryLayerTheme = null;
 let currentGraylineLayerKey = null;
 // Monotonic revision for syncMercatorCountryLayer: a call that awaits the
@@ -208,24 +207,6 @@ function applyMercatorViewConstraints() {
             [WEB_MERCATOR_MAX_LAT, MERCATOR_HORIZONTAL_PAN_LIMIT_DEG]
         ]);
     }
-}
-
-async function loadWorldGeoJson() {
-    if (worldGeoJsonData) return worldGeoJsonData;
-    if (!worldGeoJsonPromise) {
-        worldGeoJsonPromise = fetch('world-slim.geojson')
-            .then(resp => {
-                if (!resp.ok) {
-                    throw new Error(`Failed to load world.geojson: ${resp.status}`);
-                }
-                return resp.json();
-            })
-            .then(data => {
-                worldGeoJsonData = data;
-                return data;
-            });
-    }
-    return worldGeoJsonPromise;
 }
 
 function removeCountryLayer() {

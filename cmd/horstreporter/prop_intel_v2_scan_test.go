@@ -217,7 +217,7 @@ func scanPropIntelWindowRef(history []MQTTMessage, qthSet []string, now, cutoff,
 		if band == "" || !bandInScope(band) {
 			continue
 		}
-		remoteLocator, remoteCall, matchedEnd := resolvePropIntelRemoteEnd(m, qthSet, "sc")
+		remoteLocator, _, matchedEnd := resolvePropIntelRemoteEnd(m, qthSet, "sc")
 		if remoteLocator == "" || !maidenhead.IsLocator(remoteLocator) {
 			continue
 		}
@@ -228,11 +228,8 @@ func scanPropIntelWindowRef(history []MQTTMessage, qthSet []string, now, cutoff,
 		key := propIntelCellKey{band: band, region: string(reg)}
 		cell := acc[key]
 		if cell == nil {
-			cell = &propIntelCellAcc{uniqueSenders: make(map[string]struct{}), sources: make(map[string]struct{})}
+			cell = &propIntelCellAcc{sources: make(map[string]struct{})}
 			acc[key] = cell
-		}
-		if remoteCall != "" {
-			cell.uniqueSenders[remoteCall] = struct{}{}
 		}
 		cell.sources["wspr"] = struct{}{}
 		cell.spotCount++

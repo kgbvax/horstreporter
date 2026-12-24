@@ -80,3 +80,9 @@ export function buildHoverRequestKey(params, now = Date.now()) {
         params.enabledBands
     ].join('|');
 }
+
+// setCapped stores into a Map and drops the oldest-inserted entry beyond `max`.
+export function setCapped(map, key, value, max) {
+    map.set(key, value);
+    if (map.size > max) map.delete(map.keys().next().value);
+}

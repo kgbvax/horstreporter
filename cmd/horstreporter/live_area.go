@@ -141,24 +141,17 @@ func resolveLiveAreaFrom(qth string, surroundings bool, now int64, history []MQT
 		return area, false
 	}
 
-	// counts[band][d]: links whose nearer end is at Chebyshev distance d.
-	counts := make(map[string]*[liveAreaMaxRadius + 1]int)
+	// slots[band][d]: links whose nearer end is at Chebyshev distance d.
+	// Per message and allocation-free: the position test comes first, since
+	// only a few percent of the window is that close to the centre.
+	var slots [clusterBandSlots][liveAreaMaxRadius + 1]int
 	for i := range history {
 		m := &history[i]
 		if m.T < cutoff || m.T > now || m.RP < defaultDxCwViableMinDb {
 			continue
 		}
-		// Same population the conditions accumulator scores: FT8/FT4 and DX
-		// cluster, not RBN/WSPR, HF/low-VHF bands, both locators present.
-		if isNonConditionsMode(m.MD) || !feedsClusterBaseline(*m) {
-			continue
-		}
-		band := normalizeBand(m.B)
-		if band == "" || !bandInScope(band) {
-			continue
-		}
-		sx, sy, sok := maidenhead.SquareXY(strings.ToUpper(strings.TrimSpace(m.SL)))
-		rx, ry, rok := maidenhead.SquareXY(strings.ToUpper(strings.TrimSpace(m.RL)))
+		sx, sy, sok := maidenhead.SquareXYFold(strings.TrimSpace(m.SL))
+		rx, ry, rok := maidenhead.SquareXYFold(strings.TrimSpace(m.RL))
 		if !sok || !rok {
 			continue
 		}
@@ -166,12 +159,20 @@ func resolveLiveAreaFrom(qth string, surroundings bool, now int64, history []MQT
 		if d > liveAreaMaxRadius {
 			continue
 		}
-		c := counts[band]
-		if c == nil {
-			c = new([liveAreaMaxRadius + 1]int)
-			counts[band] = c
+		// Same population the conditions accumulator scores: FT8/FT4 and DX
+		// cluster, not RBN/WSPR, HF/low-VHF bands, both locators present.
+		if isNonConditionsMode(m.MD) || !sourceFeedsClusterBaseline(m.Source) {
+			continue
 		}
-		c[d]++
+		if band := feedBandIndex(m.B); band >= 0 {
+			slots[band][d]++
+		}
+	}
+	counts := make(map[string]*[liveAreaMaxRadius + 1]int)
+	for i := range slots {
+		if slots[i] != ([liveAreaMaxRadius + 1]int{}) {
+			counts[inScopeBandNames[i]] = &slots[i]
+		}
 	}
 
 	cum := func(c *[liveAreaMaxRadius + 1]int, r int) int {
@@ -219,11 +220,11 @@ var liveAreaCache = struct {
 	m map[string]liveAreaCacheEntry
 }{m: make(map[string]liveAreaCacheEntry)}
 
-// liveAreaComputeMu serializes decisions. One decision copies the last 20
-// minutes of hub history (tens of MB on a busy feed), and a page load fires
-// stream, dx_conditions, hot_bands and prop_intel at once; without this each
-// of them would hold its own copy on a cache miss.
-var liveAreaComputeMu sync.Mutex
+// liveAreaInflight holds one channel per key being decided, closed when the
+// decision is cached: a page load fires stream, dx_conditions, hot_bands and
+// prop_intel at once, and they share one scan, while other keys do not wait.
+// Guarded by liveAreaCache's mutex.
+var liveAreaInflight = make(map[string]chan struct{})
 
 func liveAreaCached(key string, now int64) (*liveArea, bool) {
 	liveAreaCache.Lock()
@@ -245,19 +246,38 @@ func liveAreaFor(qth string, surroundings bool, now int64) *liveArea {
 	if surroundings {
 		key = qth[:4] + "|1"
 	}
-	if area, hit := liveAreaCached(key, now); hit {
-		return area
+	var done chan struct{}
+	for done == nil {
+		if area, hit := liveAreaCached(key, now); hit {
+			return area
+		}
+		liveAreaCache.Lock()
+		wait, busy := liveAreaInflight[key]
+		// Re-checked under the same lock: the last decision may have been
+		// stored since the lookup above.
+		e, hit := liveAreaCache.m[key]
+		if !busy && !(hit && e.expires > now) {
+			done = make(chan struct{})
+			liveAreaInflight[key] = done
+		}
+		liveAreaCache.Unlock()
+		if busy {
+			<-wait
+		}
 	}
+	defer func() {
+		liveAreaCache.Lock()
+		delete(liveAreaInflight, key)
+		liveAreaCache.Unlock()
+		close(done)
+	}()
 
-	liveAreaComputeMu.Lock()
-	defer liveAreaComputeMu.Unlock()
-	// The request that held the lock before us may have decided this key.
-	if area, hit := liveAreaCached(key, now); hit {
-		return area
-	}
-
-	history, release := snapshotHubHistoryWindow(now, liveAreaDecisionMinutes)
-	area, decided := resolveLiveAreaFrom(qth, surroundings, now, history)
+	// The decision window ends where the evaluations end theirs: behind the
+	// wall clock while the PSKReporter feed is late (feed_lag.go). The cache
+	// expiry stays on the wall clock.
+	evalNow, _, _ := evalNowFor(now, liveAreaDecisionMinutes)
+	history, release := snapshotHubHistoryWindow(evalNow, liveAreaDecisionMinutes)
+	area, decided := resolveLiveAreaFrom(qth, surroundings, evalNow, history)
 	release()
 	if area == nil {
 		return nil

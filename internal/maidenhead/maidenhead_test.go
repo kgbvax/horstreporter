@@ -138,3 +138,12 @@ func TestNormalize(t *testing.T) {
 		}
 	}
 }
+
+func TestToLatLngIgnoresBadSubsquare(t *testing.T) {
+	wantLat, wantLng := ToLatLng("JO31")
+	for _, loc := range []string{"JO3100", "JO31-1", "JO31ZZ"} {
+		if lat, lng := ToLatLng(loc); lat != wantLat || lng != wantLng {
+			t.Errorf("%s = %v, %v; want the JO31 centre", loc, lat, lng)
+		}
+	}
+}

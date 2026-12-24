@@ -34,6 +34,11 @@ var (
 	// keeps the connection open but stops reading. Without it such a client
 	// blocks its handler for ever and keeps a max-clients slot.
 	streamWriteTimeout = 30 * time.Second
+	// streamSendBuffer is the live-spot buffer of one stream. Resumable (v2)
+	// streams need less: an overflow ends them and the resume fills the gap.
+	// v1 has no resume, so its spots are dropped on overflow.
+	streamSendBuffer          = 10000
+	streamSendBufferResumable = 4096
 )
 
 // streamRequest is the parsed /api/stream query.
@@ -225,11 +230,25 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Reject before the per-stream allocations; checked again at registration.
+	hub.RLock()
+	full := maxClients > 0 && len(hub.clients) >= maxClients
+	hub.RUnlock()
+	if full {
+		writeStreamAtCapacity(w)
+		return
+	}
+
 	qthSet := maidenhead.QTHSquares(req.qth, req.surroundings)
 
+	buffer := streamSendBuffer
+	if req.v2 {
+		buffer = streamSendBufferResumable
+	}
 	client := &Client{
-		qthSet: qthSet,
-		send:   make(chan Spot, 10000), // Buffer to handle initial history dump
+		qthSet:    qthSet,
+		send:      make(chan Spot, buffer), // live spots queue here during the history dump
+		resumable: req.v2,
 	}
 
 	// Optional configurable "area of interest": rings=N (>0) with a locator
@@ -254,18 +273,11 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 	hub.Lock()
 	if maxClients > 0 && len(hub.clients) >= maxClients {
 		hub.Unlock()
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		fmt.Fprintf(w, "event: server_error\ndata: Server is at capacity. Please try again later.\n\n")
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
+		writeStreamAtCapacity(w)
 		return
 	}
-	hub.clients[client] = true
+	hub.addClientLocked(client)
 	streamAccounting.startSession()
-	logInfo("New client stream started for qth: %v (History: %d mins)", qthSet, req.minutes)
 
 	// Resume: decide the mode before copying so the copy can start late.
 	resumeMode, resumeReason, sinceSeq := decideResume(req, areaRadius, hub.highSeqLocked())
@@ -286,6 +298,7 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		ok:      true,
 	}
 	hub.Unlock()
+	logInfo("New client stream started for qth: %v (History: %d mins)", qthSet, req.minutes)
 
 	var cw *countingResponseWriter
 	defer func() {
@@ -294,7 +307,7 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		hub.Lock()
 		if _, ok := hub.clients[client]; ok {
-			delete(hub.clients, client)
+			hub.removeClientLocked(client)
 			close(client.send)
 		}
 		hub.Unlock()
@@ -420,6 +433,12 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			if client.overflowed.Load() {
+				// Spots were lost. End the stream while the last sent id is
+				// still before the gap; the resume re-sends from history.
+				logInfo("Client stream fell behind, ending it for resume (qth: %v)", qthSet)
+				return
+			}
 			if !req.filter.spotAllowed(spot) {
 				continue
 			}
@@ -438,6 +457,16 @@ func streamHandler(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	}
+}
+
+func writeStreamAtCapacity(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	fmt.Fprintf(w, "event: server_error\ndata: Server is at capacity. Please try again later.\n\n")
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
 	}
 }
 

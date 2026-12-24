@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -293,6 +294,37 @@ func TestRunRBNSessionHandshakeAndSpots(t *testing.T) {
 	// No resolver → no DX locator → dropped from live (but still parsed).
 	if got := dropped - droppedBefore; got != 1 {
 		t.Errorf("droppedNoLoc delta = %d, want 1", got)
+	}
+}
+
+// A relay that takes the callsign and then stays silent must not block.
+func TestRunRBNSessionTimesOutOnASilentRelay(t *testing.T) {
+	defer func(d time.Duration) { rbnIdleTimeout = d }(rbnIdleTimeout)
+	rbnIdleTimeout = 100 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	addr, _ := startTestTCPServer(t, func(conn net.Conn, reader *bufio.Reader) error {
+		_, _ = conn.Write([]byte("Please enter your call: "))
+		<-release
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() { done <- runRBNSession(addr, rbnConfig{Enabled: true, Callsign: "DL1ABC"}) }()
+	select {
+	case err := <-done:
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			t.Fatalf("got %v, want a timeout", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("session still blocked on the first line")
+	}
+}
+
+func TestParseRBNSpotNegativeReport(t *testing.T) {
+	spot, ok := parseRBNSpot("DX de K9IMM-#:  14074.0  W1AW  FT8  -12 dB  1234 Z", 1)
+	if !ok || spot.DB != -12 {
+		t.Fatalf("ok=%v spot=%+v", ok, spot)
 	}
 }
 

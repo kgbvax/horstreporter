@@ -88,7 +88,11 @@ type rbnSpot struct {
 // capturing skimmer, frequency (kHz), DX call, mode and dB. The trailing continent/grid
 // and time are ignored; ObservedAt is taken from time.Now() (the live stream is real-time). The skimmer class allows the RBN per-band "-#" / "-<n>" suffix and
 // portable callsigns.
-var rbnLinePattern = regexp.MustCompile(`(?i)^DX\s+de\s+([A-Z0-9\-/#]+)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s+([A-Z0-9/\-]+)\s+(CW|RTTY|PSK[0-9]*|FT8|FT4|SSB|AM|FM|DIGI|JT65|JT9|JS8|FST4|WSPR|OLIVIA|CONTESTIA|HELL|MFSK[0-9]*|FSK441|MSK144|Q65|JT4)\s+(\d+)\s*dB`)
+var rbnLinePattern = regexp.MustCompile(`(?i)^DX\s+de\s+([A-Z0-9\-/#]+)\s*:\s*([0-9]+(?:\.[0-9]+)?)\s+([A-Z0-9/\-]+)\s+(CW|RTTY|PSK[0-9]*|FT8|FT4|SSB|AM|FM|DIGI|JT65|JT9|JS8|FST4|WSPR|OLIVIA|CONTESTIA|HELL|MFSK[0-9]*|FSK441|MSK144|Q65|JT4)\s+([+-]?\d+)\s*dB`)
+
+// rbnIdleTimeout is the longest the relay may stay silent after the login
+// before the session is dropped and redialled (a variable for tests).
+var rbnIdleTimeout = 60 * time.Second
 
 func startRBNIngest(cfg rbnConfig) {
 	if !cfg.Enabled {
@@ -157,7 +161,8 @@ func runRBNSession(endpoint string, cfg rbnConfig) error {
 		return fmt.Errorf("rbn: never saw callsign prompt: %w", err)
 	}
 	fmt.Fprintf(conn, "%s\r\n", callsign)
-	_ = conn.SetReadDeadline(time.Time{})
+	// Bounds the first line too, not only the ones after it.
+	_ = conn.SetReadDeadline(time.Now().Add(rbnIdleTimeout))
 	if cfg.Verbose {
 		logInfo("RBN: sent callsign %s at prompt", callsign)
 	}
@@ -174,7 +179,7 @@ func runRBNSession(endpoint string, cfg rbnConfig) error {
 		// Refresh a per-line idle deadline so a half-open TCP connection
 		// (NAT timeout, server hang without FIN) triggers a reconnect
 		// instead of blocking scanner.Scan() forever.
-		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(rbnIdleTimeout))
 		rawLine := scanner.Text()
 		line := strings.TrimSpace(rawLine)
 		if logLevel == "DEBUG" {

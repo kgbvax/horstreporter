@@ -552,12 +552,12 @@ func (e *propBaselineEngine) RegionCalendarStats(ctx context.Context, daysBack i
 	cacheAge := now - e.statsCacheAt
 	cached := e.statsCache
 	ttl := e.statsCacheTTL
-	errAge := now - e.statsCacheErrAt
+	errAt := e.statsCacheErrAt
 	e.mu.RUnlock()
 	if ttl > 0 && cacheAge >= 0 && cacheAge < ttl && cached != nil {
 		return cached
 	}
-	if cached == nil && e.statsCacheErrAt != 0 && errAge >= 0 && errAge < propIntelRegionBaselineNegCacheTTL {
+	if errAge := now - errAt; cached == nil && errAt != 0 && errAge >= 0 && errAge < propIntelRegionBaselineNegCacheTTL {
 		return nil
 	}
 
@@ -600,7 +600,10 @@ func (e *propBaselineEngine) RegionCalendarStats(ctx context.Context, daysBack i
 			if e.statsCache != nil {
 				return e.statsCache
 			}
-			rows = e.statsFromMemoryLocked(now, daysBack)
+			// statsCacheErrAt stays set: it is the back-off.
+			e.statsCache = e.statsFromMemoryLocked(now, daysBack)
+			e.statsCacheAt = now
+			return e.statsCache
 		}
 		e.statsCache = rows
 		e.statsCacheAt = now

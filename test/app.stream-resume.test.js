@@ -277,7 +277,7 @@ describe('app.js stream v2 client', () => {
         expect(es2).not.toBe(es);
         const q = urlOf(es2).searchParams;
         expect(q.get('since')).toBe('ep-10');
-        expect(q.get('prev')).toBe('1');
+        expect(q.has('prev')).toBe(false); // unchanged filter: nothing to backfill
         expect(state.streamSuspended).toBe(false);
         expect(state.liveSpots).toHaveLength(1); // kept while resuming
     });
@@ -452,6 +452,77 @@ describe('app.js stream v2 client', () => {
         // After history_end a same-looking spot is new information.
         deliverSpots(es, [['JO33', '20m', -6, 0]], 'ep-4');
         expect(state.liveSpots).toHaveLength(2);
+    });
+
+    it('reopens instead of auto-reconnecting with a stale prev_* URL', async () => {
+        document.getElementById('show-rbn-spots').checked = false;
+        await importAppFresh();
+        const es = await startStream();
+        deliverSpots(es, [['JO32', '20m', -6, 120]]);
+        endHistory(es, 'ep-5');
+        const rbn = document.getElementById('show-rbn-spots');
+        rbn.checked = true;
+        rbn.dispatchEvent(new Event('change', { bubbles: true }));
+        const es2 = esInstances[esInstances.length - 1];
+        expect(urlOf(es2).searchParams.get('prev')).toBe('1');
+        endHistory(es2, 'ep-9');
+
+        es2.readyState = 0; // CONNECTING
+        es2.onerror({ currentTarget: es2 });
+        // Closed at once, reopened only after the retry delay.
+        expect(es2.close).toHaveBeenCalled();
+        expect(esInstances[esInstances.length - 1]).toBe(es2);
+        vi.advanceTimersByTime(5000);
+        const es3 = esInstances[esInstances.length - 1];
+        expect(es3).not.toBe(es2);
+        expect(urlOf(es3).searchParams.get('since')).toBe('ep-9');
+        expect(urlOf(es3).searchParams.has('prev')).toBe(false);
+
+        // The reopened URL is current, so EventSource may reconnect on its own.
+        endHistory(es3, 'ep-11');
+        es3.readyState = 0;
+        es3.onerror({ currentTarget: es3 });
+        vi.advanceTimersByTime(5000);
+        expect(esInstances[esInstances.length - 1]).toBe(es3);
+        expect(es3.close).not.toHaveBeenCalled();
+    });
+
+    it('a delayed reopen waits while hidden and is dropped after a stop', async () => {
+        document.getElementById('show-rbn-spots').checked = false;
+        await importAppFresh();
+        const es = await startStream();
+        deliverSpots(es, [['JO32', '20m', -6, 120]]);
+        endHistory(es, 'ep-5');
+        const rbn = document.getElementById('show-rbn-spots');
+        rbn.checked = true;
+        rbn.dispatchEvent(new Event('change', { bubbles: true }));
+        const es2 = esInstances[esInstances.length - 1];
+        endHistory(es2, 'ep-9');
+
+        es2.readyState = 0;
+        es2.onerror({ currentTarget: es2 });
+        setHidden(true);
+        vi.advanceTimersByTime(10_000);
+        expect(esInstances[esInstances.length - 1]).toBe(es2);
+        setHidden(false);
+        vi.advanceTimersByTime(5000);
+        const es3 = esInstances[esInstances.length - 1];
+        expect(es3).not.toBe(es2);
+        endHistory(es3, 'ep-11');
+
+        // Stale again (widened), then stopped during the delay.
+        rbn.checked = false;
+        rbn.dispatchEvent(new Event('change', { bubbles: true }));
+        rbn.checked = true;
+        rbn.dispatchEvent(new Event('change', { bubbles: true }));
+        const es4 = esInstances[esInstances.length - 1];
+        endHistory(es4, 'ep-12');
+        es4.readyState = 0;
+        es4.onerror({ currentTarget: es4 });
+        submit(); // stop
+        const count = esInstances.length;
+        vi.advanceTimersByTime(10_000);
+        expect(esInstances).toHaveLength(count);
     });
 
     it('a qth change starts fresh without since', async () => {

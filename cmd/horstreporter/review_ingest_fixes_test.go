@@ -52,7 +52,7 @@ func TestHistoryMessagesFromHubToleratesArrivalOrder(t *testing.T) {
 		hub.history = arrivalOrderHistory(now)
 		hub.Unlock()
 
-		msgs := historyMessagesFromHub(now-900, now)
+		msgs := historyMessagesFromHub(now-900, now, nil)
 		if len(msgs) != 2 || msgs[0].RC != "W1INWIN" || msgs[1].RC != "W1FRESH" {
 			t.Fatalf("want the two in-range messages, got %+v", msgs)
 		}

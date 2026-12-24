@@ -433,6 +433,7 @@ func (f *fakeSNRBackfillStore) loadMeta(context.Context) (almanacSNRBackfillMeta
 	if v, ok := f.meta[almanacSNRBackfillPartialProgressKey]; ok {
 		m.PartialProgress, _ = strconv.Atoi(v)
 	}
+	m.PartialLastKey = f.meta[almanacSNRBackfillPartialLastKey]
 	if v, ok := f.meta[almanacSNRSinceKey]; ok {
 		m.Since, _ = strconv.ParseInt(v, 10, 64)
 		m.HasSince = true
@@ -488,6 +489,9 @@ func (f *fakeSNRBackfillStore) writeBatch(_ context.Context, day int64, batch []
 			}
 		}
 		f.meta[almanacSNRBackfillPartialProgressKey] = strconv.Itoa(spec.Index)
+		if len(batch) > 0 {
+			f.meta[almanacSNRBackfillPartialLastKey] = almanacSNRKeyString(batch[len(batch)-1].Key)
+		}
 	}
 	if n := len(f.writes); n == 0 || f.writes[n-1] != day {
 		f.writes = append(f.writes, day)
@@ -895,6 +899,39 @@ func TestAlmanacSNRBackfillAddResumeNeverDoubleAdds(t *testing.T) {
 	}
 	if f.meta[almanacSNRBackfillPartialDoneKey] == "" || f.meta[almanacSNRSinceKey] != "20721" {
 		t.Fatalf("meta after resume: %v", f.meta)
+	}
+}
+
+// A retry with another batch size still adds every key exactly once.
+func TestAlmanacSNRBackfillAddResumeWithChangedBatchSize(t *testing.T) {
+	ctx := context.Background()
+	ref := newSNRBackfillFixture()
+	addDeployDayKeys(ref, 9)
+	if err := newTestSNRRunner(ref).run(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	f := newSNRBackfillFixture()
+	addDeployDayKeys(f, 9)
+	f.failBatch = func(_ int64, spec almanacSNRBatchSpec) error {
+		if spec.Add && spec.Index == 2 {
+			return errors.New("injected batch failure")
+		}
+		return nil
+	}
+	r := newTestSNRRunner(f)
+	r.addBatch = 3
+	if err := r.run(ctx); err == nil {
+		t.Fatal("expected failure")
+	}
+	f.failBatch = nil
+	r = newTestSNRRunner(f)
+	r.addBatch = 2
+	if err := r.run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := deployDaySNR(f), deployDaySNR(ref); !reflect.DeepEqual(got, want) {
+		t.Fatalf("resumed ADD differs from an uninterrupted run:\ngot  %v\nwant %v", got, want)
 	}
 }
 

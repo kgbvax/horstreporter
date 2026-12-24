@@ -25,7 +25,6 @@ func flushTestStore(keys int) *dxPostgresStore {
 		s.pendingRegion[dxPulseRegionBaselineDailyKey{TargetGrid4: "JO62", SlotOfDay: i}] = regionDelta{Count: 1}
 		s.pendingCluster[clusterBaselineKey{ClusterAnchor: "JO62", SlotOfDay: i}] = baselineDelta{Count: 1}
 	}
-	s.pendingCount = 3 * keys
 	return s
 }
 
@@ -144,6 +143,29 @@ func TestNoEarlyFlushWhileFailing(t *testing.T) {
 	_ = s.observe(m, "20m", 1, 1, 1)
 	if len(s.flushCh) != 1 {
 		t.Fatal("a full buffer must trigger a flush when healthy")
+	}
+}
+
+func TestEarlyFlushCountsKeysNotIncrements(t *testing.T) {
+	s := flushTestStore(0)
+	m := MQTTMessage{T: time.Now().Unix(), SL: "JO62", RL: "FN31", B: "20m"}
+	for i := 0; i < dxBaselineFlushMaxPending/2; i++ {
+		_ = s.observe(m, "20m", 1, 1, 1)
+	}
+	if len(s.flushCh) != 0 {
+		t.Fatal("repeats of one spot's keys must not trigger an early flush")
+	}
+}
+
+func TestClusterBaselineFailureKeepsGlobal(t *testing.T) {
+	s := &dxPostgresStore{}
+	now := time.Now()
+	_, _ = s.baselinePairs.get("", now, func() (baselinePairsIndex, error) { return pairsIdx(3), nil })
+	// A recent failure is served from the cache, so no query runs.
+	_, _ = s.baselinePairs.get("c:JO30", now, func() (baselinePairsIndex, error) { return nil, errors.New("timeout") })
+	cluster, global, err := s.allBandBaselinePairs("JO30")
+	if err != nil || cluster != nil || len(global) != 1 {
+		t.Fatalf("cluster=%v global=%v err=%v", cluster, global, err)
 	}
 }
 

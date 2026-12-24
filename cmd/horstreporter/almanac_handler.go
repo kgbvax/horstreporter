@@ -402,8 +402,9 @@ func (s *almanacService) typicalRadius(ctx context.Context, grid4 string) (int, 
 }
 
 // warm returns the response for area only when the typical part is cached
-// and valid; it never reads Postgres (widget summary field, KTD10/U6). The
-// today overlay may be older than 120 s (see today_as_of).
+// and valid; it never reads Postgres (widget summary field, KTD10/U6). An
+// expired typical part is served for one fold interval more, until the next
+// pre-warm has had its turn. The today overlay may be older than 120 s (see today_as_of).
 func (s *almanacService) warm(area almanacArea) (*almanacResponse, bool) {
 	if s == nil {
 		return nil, false
@@ -411,7 +412,7 @@ func (s *almanacService) warm(area almanacArea) (*almanacResponse, bool) {
 	now := s.now()
 	s.mu.Lock()
 	e := s.lru.peek(area.Grid4)
-	if !s.typicalValid(e, now, almanacWindowFor(now.Unix())) {
+	if !s.typicalValid(e, now.Add(-almanacFoldInterval), almanacWindowFor(now.Unix())) {
 		s.mu.Unlock()
 		return nil, false
 	}

@@ -109,3 +109,23 @@ func TestBaselinePairsCacheBoundsClusterEntriesButKeepsGlobal(t *testing.T) {
 		t.Fatal("the global entry was evicted")
 	}
 }
+
+func TestBaselinePairsCacheEvictsLeastRecentlyUsedNotLoading(t *testing.T) {
+	var c baselinePairsCache
+	t0 := time.Now()
+	load := func() (baselinePairsIndex, error) { return pairsIdx(1), nil }
+	loading := c.entry("c:loading", t0)
+	loading.mu.Lock()
+	defer loading.mu.Unlock()
+	c.get("c:used", t0, load)
+	c.get("c:idle", t0.Add(time.Second), load)
+	c.get("c:used", t0.Add(time.Minute), load)
+	for i := 0; len(c.entries) <= baselinePairsMaxClusters; i++ {
+		c.get("c:fill"+string(rune('A'+i)), t0.Add(time.Minute), load)
+	}
+	c.get("c:new", t0.Add(2*time.Minute), load)
+	if c.entries["c:idle"] != nil || c.entries["c:used"] == nil || c.entries["c:loading"] == nil {
+		t.Fatalf("want only c:idle evicted: idle=%v used=%v loading=%v",
+			c.entries["c:idle"] != nil, c.entries["c:used"] != nil, c.entries["c:loading"] != nil)
+	}
+}

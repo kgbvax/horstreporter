@@ -38,6 +38,16 @@ func callAPI[T any](ctx context.Context, h http.HandlerFunc, path string, q url.
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
+	// One slot per evaluation. An abandoned or timed-out call starts none.
+	select {
+	case mcpEvalSem <- struct{}{}:
+		defer func() { <-mcpEvalSem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	rec := httptest.NewRecorder()
 	h(rec, req)
