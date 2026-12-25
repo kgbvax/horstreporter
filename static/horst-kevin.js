@@ -1038,18 +1038,19 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         return rect.width === 0 || rect.height === 0 || rect.right <= 0;
     }
 
-    // Is any useful part of the picture visible (sidebar shown, not scrolled out)?
-    function pictureInView(rect) {
-        if (sidebarHidden(rect)) return false;
+    // Is most of the badge on the picture on screen (sidebar shown, not scrolled away)?
+    function badgeInView() {
+        if (sidebarHidden(avatar.getBoundingClientRect())) return false;
+        const rect = badge.getBoundingClientRect();
         const c = controls ? controls.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
         const shown = Math.min(rect.bottom, c.bottom, window.innerHeight) - Math.max(rect.top, c.top, 0);
-        return shown >= rect.height / 2 && rect.left < window.innerWidth;
+        return rect.height > 0 && shown >= rect.height * 0.75;
     }
 
     function positionLayer() {
         positionQueued = false;
         if (layer.hidden) return;
-        signButton.hidden = badge.hidden || !panel.hidden || pictureInView(avatar.getBoundingClientRect());
+        signButton.hidden = badge.hidden || !panel.hidden || badgeInView();
         const mobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 640px)').matches;
         const rect = avatar.getBoundingClientRect();
         const detached = sidebarHidden(rect);
@@ -1163,7 +1164,8 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         avatar.classList.toggle('is-warning', Boolean(label));
         badge.hidden = !label;
         for (const el of [badge, signButton]) {
-            el.classList.toggle('is-storm', storm);
+            if (el.dataset.icon === (storm ? 'storm' : 'paths')) continue;
+            el.dataset.icon = storm ? 'storm' : 'paths';
             el.innerHTML = storm
                 ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1 3 9h4l-1 6 7-8.5H8.5z"/></svg>'
                 : '<span aria-hidden="true">!</span>';
@@ -1348,6 +1350,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     }
 
     async function refreshNoShow(qth) {
+        if (document.visibilityState === 'hidden') return; // nobody sees the sign
         const now = Date.now();
         if (noShow.qth === qth && now - noShow.fetchedAt < TUNING.NO_SHOW_REFRESH_MS) return;
         if (noShow.qth !== qth) noShow.data = null; // another place, another answer

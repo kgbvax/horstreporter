@@ -35,7 +35,7 @@ describe('noShowSection', () => {
         const s = noShowSection(answer({ state: 'no_show', sign: true, storm, paths: paths({ missing: missing() }), works_now: { band: '40m', region: 'EU', live: 120 } }), 'en');
         expect(s.missing.map((m) => m.band)).toEqual(['30m', '20m']);
         expect(s.title).toMatch(/not your radio/);
-        expect(allText(s)).toMatch(/North America: far less than usual \(2 reports, usually 34\)/);
+        expect(allText(s)).toMatch(/North America: 2 reports, usually 34/);
         expect(allText(s)).toMatch(/40m to Europe works now/);
         expect(allText(s)).toMatch(/cannot prove/);
         expect(s.sourceName).toBe('GFZ Potsdam');

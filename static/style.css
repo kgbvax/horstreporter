@@ -1982,6 +1982,7 @@ body[data-theme="dark"] .band-row {
 .hk-section h4 { margin: 0 0 4px; font-size: 13px; font-weight: 700; }
 .hk-no-show p { margin: 0 0 6px; font-size: 13px; }
 .hk-no-show h4 { font-size: 15px; }
+.hk-no-show a { color: inherit; }
 .hk-missing { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 13px; }
 .hk-missing li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 6px; padding: 3px 0; }
 .hk-missing .hk-tag { align-self: start; }

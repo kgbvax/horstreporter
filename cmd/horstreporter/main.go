@@ -570,7 +570,6 @@ func main() {
 	appMux.HandleFunc("/api/stats", statsHandler)
 	appMux.HandleFunc("/api/dx_conditions", dxConditionsHandler)
 	appMux.HandleFunc("/api/hot_bands", hotBandsHandler)
-	// Magnetic storm and missing usual paths for one place (Horst-Kevin's sign).
 	appMux.HandleFunc("/api/no_show", noShowHandler)
 	appMux.HandleFunc("/api/prop_intel", propIntelHandler)
 	appMux.HandleFunc("/api/prop_intel/summary", propIntelSummaryHandler)

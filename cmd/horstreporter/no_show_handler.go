@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"horstreporter/internal/maidenhead"
@@ -18,6 +19,25 @@ const (
 )
 
 var noShowAnswers = newAsyncCache[noShowResponse](256, noShowAnswerWait, "no-show answer")
+
+// noShowWorldMemo keeps the newest worldwide total: it is the same for every
+// area, and counting it walks the whole window.
+type noShowWorldMemo struct {
+	mu    sync.Mutex
+	key   int64
+	value float64
+}
+
+var noShowWorld noShowWorldMemo
+
+func (m *noShowWorldMemo) total(history []MQTTMessage, from, now int64) float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if key := now / noShowAnswerSec; key != m.key {
+		m.key, m.value = key, noShowWorldTotal(history, from, now)
+	}
+	return m.value
+}
 
 // noShowGrid resolves a locator or a callsign to its 4-character square, ""
 // when the place is not known.
@@ -48,7 +68,7 @@ func noShowAt(ctx context.Context, grid4 string, wallNow int64) noShowResponse {
 			history, release := snapshotPropIntelHistory(in.Now, noShowWindowMinutes)
 			defer release()
 			_, _, _, in.Live, _ = scanPropIntelV2WindowMode(history, []propIntelSourceProfile{propIntelProfilesByName["pskr"]}, squares, nil, in.Now, from, from, true, 0)
-			in.LiveWorld = noShowWorldTotal(history, from, in.Now)
+			in.LiveWorld = noShowWorld.total(history, from, in.Now)
 			in.Home = string(regionFromLocatorCached(grid4))
 			in.Closed = func(missing []propIntelCellKey) map[propIntelCellKey]bool {
 				// Beacon reports do not share the PSKReporter lag.

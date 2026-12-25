@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"horstreporter/internal/maidenhead"
+	"horstreporter/internal/region"
 )
 
 // No-show: a usual lower-band path from the operator's area that is far below
@@ -68,8 +70,9 @@ type noShowBand struct {
 }
 
 type noShowPaths struct {
-	// Status is ok, blind (feed or history not usable, see Reason) or
-	// too_little (no usual path from this area at this hour).
+	// Status is ok, blind (feed late or low, or history not readable, see
+	// Reason) or too_little (no usual path at this hour, which includes less
+	// than 10 days of history, or no known square for the QTH).
 	Status      string       `json:"status"`
 	Reason      string       `json:"reason,omitempty"` // feed_late | feed_low | history
 	Usual       int          `json:"usual"`
@@ -403,8 +406,6 @@ func noShowNextOpening(agenda []almanacAgendaEntry, skip map[propIntelCellKey]bo
 	return &noShowOpening{Band: first.Band, Region: first.Region, Start: first.Start, StartsInMin: first.StartsInMin}
 }
 
-// --- Live reports -------------------------------------------------------------
-
 // noShowWorldTotal counts the window's PSKReporter reports in the unit of
 // almanac_ingest_slots.spot_total: one per region-baseline key of a spot
 // (dxPulseRegionBaselineKeysForSpot), without building the keys.
@@ -441,8 +442,8 @@ func noShowClosed(history []MQTTMessage, squares []string, from, to int64, missi
 	paths := make(map[propIntelCellKey]*path, len(missing))
 	for _, k := range missing {
 		bi := inScopeBandIndex(k.band)
-		ri := regionIndexOf(k.region)
-		if bi < 0 || ri < 0 {
+		ri, ok := regionIndex[region.Region(k.region)]
+		if bi < 0 || !ok {
 			continue
 		}
 		p := &path{region: ri}
@@ -485,17 +486,6 @@ func noShowClosed(history []MQTTMessage, squares []string, from, to int64, missi
 	}
 	return out
 }
-
-func regionIndexOf(name string) int {
-	for r, i := range regionIndex {
-		if string(r) == name {
-			return i
-		}
-	}
-	return -1
-}
-
-// --- Store --------------------------------------------------------------------
 
 const noShowWorldSQL = `
 	SELECT day_index, slot_of_day, spot_total
@@ -558,13 +548,8 @@ func noShowHistoryFor(squares []string, now int64, wait time.Duration) *noShowHi
 	for i := int64(0); i < noShowSustainedSlots; i++ {
 		slotSet[int((newest-i)%SlotsOfDay)] = true
 	}
-	slots := make([]int, 0, len(slotSet))
-	key := strings.Join(squares, ",")
-	for s := range slotSet {
-		slots = append(slots, s)
-	}
-	sort.Ints(slots)
-	key += "|" + itoa(int(newest))
+	slots := slices.Sorted(maps.Keys(slotSet))
+	key := strings.Join(squares, ",") + "|" + itoa(int(newest))
 	for _, s := range slots {
 		key += "|" + itoa(s)
 	}

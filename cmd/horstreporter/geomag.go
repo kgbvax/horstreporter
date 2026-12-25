@@ -55,8 +55,6 @@ type geomagStorm struct {
 	To        int64   `json:"to,omitempty"`
 	Until     int64   `json:"until,omitempty"` // when the state ends if no new interval reaches storm level
 	Source    string  `json:"source,omitempty"`
-
-	peak float64 // unrounded Value
 }
 
 // stormAt decides the storm state. An interval counts while its end is less
@@ -67,15 +65,16 @@ func (g *geomagSeries) stormAt(now int64) geomagStorm {
 		return geomagStorm{}
 	}
 	out := geomagStorm{Available: true}
+	var peak float64 // unrounded out.Value
 	take := func(index string, s geomagSample, length int64) {
 		if s.Value < geomagStormMinValue || s.Start > now || s.Start+length <= now-geomagStormWindow {
 			return
 		}
 		out.Until = max(out.Until, s.Start+length+geomagStormWindow)
-		if s.Value <= out.peak {
+		if s.Value <= peak {
 			return
 		}
-		out.peak = s.Value
+		peak = s.Value
 		out.Active, out.Index, out.Value, out.Source = true, index, r1(s.Value), geomagSource
 		out.From, out.To = s.Start, s.Start+length
 	}
