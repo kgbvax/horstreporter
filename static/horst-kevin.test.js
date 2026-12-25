@@ -661,6 +661,52 @@ describe('initHorstKevin', () => {
         kevin.stop();
     });
 
+    it('shows the storm sign silently and explains it first in the panel', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        vi.stubGlobal('requestAnimationFrame', (fn) => setTimeout(fn, 16));
+        const storm = { available: true, active: true, index: 'Kp', value: 5.3, from: T0 / 1000 - 9000, to: T0 / 1000 - 3600, until: T0 / 1000 + 80000, source: 'GFZ Potsdam' };
+        const noShow = { state: 'storm', sign: true, storm, generated_at: T0 / 1000, paths: { status: 'ok', usual: 9, looks_normal: true, missing: [] } };
+        let up = true;
+        let qth = 'JO32';
+        fetchMock.mockImplementation(async (url) => {
+            if (String(url).startsWith('/api/no_show')) return { ok: up && qth === 'JO32', status: 200, json: async () => noShow };
+            if (String(url).startsWith('/api/almanac')) return { ok: false, status: 503, json: async () => ({}) };
+            return { ok: true, status: 200, json: async () => ({ recommendations: [], holding: [], area: {} }) };
+        });
+        storage.setItem('hk:lang', JSON.stringify('en'));
+        const kevin = initHorstKevin({ getQth: () => qth, getCurrentBand: () => '', onBandSwitch: () => true });
+        await vi.advanceTimersByTimeAsync(20);
+        const avatar = document.querySelector('.hk-avatar');
+        const button = document.querySelector('.hk-sign-button');
+        expect(avatar.classList.contains('is-warning')).toBe(true);
+        expect(avatar.getAttribute('aria-label')).toMatch(/magnetic storm/);
+        expect(avatar.title).toMatch(/magnetic storm/);
+        expect(document.querySelector('.hk-bubble').hidden).toBe(true);
+        expect(button.hidden).toBe(false); // jsdom has no layout: the picture is not in view
+
+        button.click();
+        await vi.advanceTimersByTimeAsync(20);
+        expect(document.querySelector('.hk-panel').hidden).toBe(false);
+        expect(document.querySelector('.hk-panel-body').firstElementChild.className).toContain('hk-no-show');
+        expect(document.querySelector('.hk-no-show').textContent).toMatch(/look normal/);
+        expect(button.hidden).toBe(true);
+
+        // No answer for more than five minutes: the storm stays, the paths go.
+        up = false;
+        await vi.advanceTimersByTimeAsync(12 * P);
+        expect(avatar.classList.contains('is-warning')).toBe(true);
+        expect(document.querySelector('.hk-no-show').textContent).not.toMatch(/look normal/);
+
+        // Another place: the old answer is gone at once.
+        qth = 'JM19';
+        await vi.advanceTimersByTimeAsync(P);
+        expect(avatar.classList.contains('is-warning')).toBe(false);
+        expect(document.querySelector('.hk-no-show')).toBeNull();
+        expect(avatar.getAttribute('aria-label')).toBe('Horst-Kevin, band heckler');
+        kevin.stop();
+    });
+
     it('filters the recommendations through the enabled bands', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);

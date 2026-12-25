@@ -326,6 +326,45 @@ Stateless: `rising` tracks the slope and drops out once an opening plateaus,
 so clients following a band over time should `include` it and read `holding`
 rather than treat absence from `recommendations` as "closed".
 
+### `GET /api/no_show`: magnetic storm and missing usual paths
+
+Params: `qth` (required, locator or callsign). The area is always the 3×3
+squares around the QTH: `surroundings` and `rings` have no effect. Horst-Kevin
+and the MCP tool `whats_unusual` read this answer.
+
+A **usual path** is one of 80m, 60m, 40m, 30m, 20m to one far-end region with a
+median of at least 10 PSKReporter reports in this half hour of the day in the
+last 14 days, and at least 3 reports on 90% of them. It is **missing** when the
+last 30 minutes have at most 20% of that median.
+
+Response: `{qth, grid4?, generated_at, feed_lag_seconds, window_minutes, state,
+sign, not_your_radio, storm: {available, active, index?, value?, from?, to?,
+until?, source?}, paths: {status, reason?, usual, looks_normal, missing:
+[{band, regions: [{region, live, usual, closed}]}]}, works_now?: {band, region,
+live}, next_opening?: {band, region, start (UTC), starts_in_min}}`.
+
+| `state` | Meaning | `sign` |
+|---|---|---|
+| `no_show` | during a storm, 2 or more bands to one region are missing, or at any time the same paths on 3 or more bands were missing in the last three complete half hours and are missing now | true |
+| `storm` | a storm, and `no_show` does not apply or cannot be judged | true |
+| `uncertain` | at least one path is missing | false |
+| `clear` | no usual path is missing | false |
+| `blind` | the feed is more than 10 minutes late or below 60% of its usual world total, or the history is not readable (`paths.reason`: `feed_late`, `feed_low`, `history`) | false |
+| `too_little` | the area has no usual path at this hour | false |
+
+`paths.status` is `ok`, `blind` or `too_little` in every state, so a `storm`
+answer also tells whether the paths could be judged. `closed` is true only when
+WSPR beacons are active at both ends and no report of any source crosses.
+
+A storm is Kp 5 or more (published value ≥ 4.66) in the last 24 hours. The
+half-hour index Hp30 counts for the hours that Kp does not cover yet. The server
+polls both every 10 minutes from GFZ Potsdam (`https://kp.gfz.de`, CC BY 4.0;
+no operator data is sent). `-geomag-enable=false` turns the poll off:
+`storm.available` is then false and the path rules still work. The index also
+counts as not available when no poll succeeded for 6 hours.
+
+One answer per area is reused for up to 20 seconds.
+
 ### `GET /api/prop_intel`: propagation intelligence nowcast (v1, frozen)
 
 > **Deprecated.** Frozen for horstapp compatibility and superseded by
@@ -877,7 +916,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 |---|---|---|
 | `band_conditions` | each band vs its own normal (activity, reach, trend) | `dx_conditions` |
 | `path_conditions` | band x far-end region vs normal, open flags, silent paths | `prop_intel/v2` from-here, `silent=1` |
-| `whats_unusual` | one ranked list: surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet | `hot_bands`, `prop_intel/v2`, `dx_conditions` |
+| `whats_unusual` | one ranked list: no_show, storm, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
 | `today_vs_typical` | usual openings now and in the next hours vs live | `almanac`, `prop_intel/v2` |
 | `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
 | `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |

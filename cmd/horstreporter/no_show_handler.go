@@ -1,0 +1,102 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"time"
+
+	"horstreporter/internal/maidenhead"
+)
+
+const (
+	noShowAnswerSec   = 20 // one evaluation per area and this many seconds
+	noShowHistoryWait = 8 * time.Second
+	noShowAlmanacWait = 2 * time.Second
+	noShowAnswerWait  = 15 * time.Second
+)
+
+var noShowAnswers = newAsyncCache[noShowResponse](256, noShowAnswerWait, "no-show answer")
+
+// noShowGrid resolves a locator or a callsign to its 4-character square, ""
+// when the place is not known.
+func noShowGrid(qth string) string {
+	if maidenhead.IsLocator(qth) {
+		return qth[:4]
+	}
+	if s := almanacSvc; s != nil && s.resolve != nil {
+		if area, err := s.resolve(qth); err == nil {
+			return area.Grid4
+		}
+	}
+	return ""
+}
+
+// noShowAt evaluates one square at wall-clock second wallNow.
+func noShowAt(ctx context.Context, grid4 string, wallNow int64) noShowResponse {
+	lag, _ := pskrFeedLag.estimate(wallNow)
+	if lag < feedLagApplyMinSec {
+		lag = 0
+	}
+	in := noShowInput{Now: wallNow - min(lag, noShowMaxLagSec), LagSec: lag, Storm: geomagLatest.Load().stormAt(wallNow)}
+	if grid4 != "" && lag <= noShowMaxLagSec {
+		squares := noShowSquares(grid4)
+		in.History = noShowHistoryFor(squares, in.Now, noShowHistoryWait)
+		if in.History != nil {
+			from := in.Now - noShowWindowMinutes*60
+			history, release := snapshotPropIntelHistory(in.Now, noShowWindowMinutes)
+			defer release()
+			_, _, _, in.Live, _ = scanPropIntelV2WindowMode(history, []propIntelSourceProfile{propIntelProfilesByName["pskr"]}, squares, nil, in.Now, from, from, true, 0)
+			in.LiveWorld = noShowWorldTotal(history, from, in.Now)
+			in.Home = string(regionFromLocatorCached(grid4))
+			in.Closed = func(missing []propIntelCellKey) map[propIntelCellKey]bool {
+				// Beacon reports do not share the PSKReporter lag.
+				return noShowClosed(history, squares, from, wallNow, missing)
+			}
+			in.NextOpening = func(skip map[propIntelCellKey]bool, prefer map[string]bool) *noShowOpening {
+				actx, cancel := context.WithTimeout(ctx, noShowAlmanacWait)
+				defer cancel()
+				snap, err := almanacSvc.get(actx, grid4, -1)
+				if err != nil {
+					return nil
+				}
+				u := time.Unix(wallNow, 0).UTC()
+				return noShowNextOpening(almanacAgenda(snap.typical, snap.today, u.Hour()*60+u.Minute()), skip, prefer)
+			}
+		}
+	}
+	out := evaluateNoShow(in)
+	if grid4 == "" {
+		// A callsign without a known square: there is no area to look at.
+		out.Paths.Status, out.Paths.Reason = noShowTooLittle, ""
+		if !out.Storm.Active {
+			out.State = noShowTooLittle
+		}
+	}
+	out.Grid4, out.GeneratedAt, out.FeedLagSeconds = grid4, wallNow, lag
+	return out
+}
+
+// noShowHandler serves /api/no_show?qth=<locator|callsign>. The area is always
+// the 3×3 squares around the QTH, so every client gets the same answer.
+func noShowHandler(w http.ResponseWriter, r *http.Request) {
+	qth, _ := resolveQTHQuery(r)
+	if qth == "" {
+		http.Error(w, "qth required", http.StatusBadRequest)
+		return
+	}
+	grid4 := noShowGrid(qth)
+	now := time.Now().Unix()
+	e := noShowAnswers.get(grid4+"|"+strconv.FormatInt(now/noShowAnswerSec, 10), func(ctx context.Context) (noShowResponse, error) {
+		return noShowAt(ctx, grid4, now), nil
+	})
+	if !e.wait(noShowAnswerWait) {
+		http.Error(w, "no-show evaluation unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	out := e.val
+	out.QTH = qth
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
+}

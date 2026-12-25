@@ -22,6 +22,7 @@
 
 import { bandColors } from './utils.js';
 import { fetchHotBands } from './hot-bands-client.js';
+import { currentNoShow, noShowSection, noShowSignLabel } from './no-show.js';
 
 export const TUNING = {
     POLL_MS: 30_000,
@@ -53,6 +54,7 @@ export const TUNING = {
     HOLD_MIN_SPM: 0.3,               // holding[] below max(this, share×peak) = faded
     HOLD_PEAK_SHARE: 0.4,
     ALMANAC_REFRESH_MS: 30 * 60_000,
+    NO_SHOW_REFRESH_MS: 55_000,      // every second poll
     MAX_RECS: 10,
     SIX_METRE_MONTHS: [5, 6, 7, 8],  // UTC months 6m joins the dare set (Es season)
     // Per-band profiles: debounce polls before the first dare, rung timings in
@@ -979,6 +981,18 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     avatar.setAttribute('aria-haspopup', 'dialog');
     layer.hidden = false;
 
+    // The sign (storm or missing paths): a badge on the picture, and the same
+    // badge as a button in the layer while the picture is not in view.
+    const badge = document.createElement('span');
+    badge.className = 'hk-sign';
+    badge.hidden = true;
+    avatar.append(badge);
+    const signButton = document.createElement('button');
+    signButton.type = 'button';
+    signButton.className = 'hk-sign hk-sign-button';
+    signButton.hidden = true;
+    layer.prepend(signButton);
+
     let params;
     try {
         params = new URLSearchParams(window.location.search || '');
@@ -1006,6 +1020,10 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     // Almanac for the gate: fetched every ALMANAC_REFRESH_MS per QTH.
     const almanac = { qth: '', data: null, fetchedAt: 0 };
 
+    // Last /api/no_show answer. It survives failed polls: currentNoShow drops
+    // what no longer holds.
+    const noShow = { qth: '', data: null, receivedAt: 0, fetchedAt: 0 };
+
     function persist() {
         const c = JSON.stringify(state.calls);
         const g = JSON.stringify(state.grudges);
@@ -1020,9 +1038,18 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         return rect.width === 0 || rect.height === 0 || rect.right <= 0;
     }
 
+    // Is any useful part of the picture visible (sidebar shown, not scrolled out)?
+    function pictureInView(rect) {
+        if (sidebarHidden(rect)) return false;
+        const c = controls ? controls.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        const shown = Math.min(rect.bottom, c.bottom, window.innerHeight) - Math.max(rect.top, c.top, 0);
+        return shown >= rect.height / 2 && rect.left < window.innerWidth;
+    }
+
     function positionLayer() {
         positionQueued = false;
         if (layer.hidden) return;
+        signButton.hidden = badge.hidden || !panel.hidden || pictureInView(avatar.getBoundingClientRect());
         const mobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 640px)').matches;
         const rect = avatar.getBoundingClientRect();
         const detached = sidebarHidden(rect);
@@ -1120,11 +1147,33 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         avatar.classList.toggle('is-fired', mood === 'fired');
         avatar.classList.toggle('is-stirring', mood === 'stirring');
         avatar.classList.toggle('is-dormant', mood === 'dormant');
+        if (renderSign()) return;
         avatar.title = mood === 'fired'
             ? 'Horst-Kevin is judging you'
             : mood === 'stirring'
                 ? 'Horst-Kevin is watching the bands'
                 : 'Horst-Kevin is napping';
+    }
+
+    // Shows or removes the sign; true while it is on (it then owns the title).
+    function renderSign() {
+        const data = currentNoShow(noShow.data, noShow.receivedAt, Date.now());
+        const label = noShowSignLabel(data, lang);
+        const storm = Boolean(data?.storm?.active);
+        avatar.classList.toggle('is-warning', Boolean(label));
+        badge.hidden = !label;
+        for (const el of [badge, signButton]) {
+            el.classList.toggle('is-storm', storm);
+            el.innerHTML = storm
+                ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1 3 9h4l-1 6 7-8.5H8.5z"/></svg>'
+                : '<span aria-hidden="true">!</span>';
+        }
+        avatar.setAttribute('aria-label', label || 'Horst-Kevin, band heckler');
+        signButton.title = label;
+        signButton.setAttribute('aria-label', label);
+        if (label) avatar.title = label;
+        schedulePosition();
+        return Boolean(label);
     }
 
     function step(recs, now, ctx) {
@@ -1216,6 +1265,22 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         return day ? `${day} ${hm}` : hm;
     }
 
+    function noShowHtml(now) {
+        const s = noShowSection(currentNoShow(noShow.data, noShow.receivedAt, now), lang);
+        if (!s) return '';
+        const p = (text) => `<p>${escapeHtml(text)}</p>`;
+        const missing = s.missing.map((m) => `
+                <li>${bandTag(m.band)}<span>${m.regions.map(escapeHtml).join('<br>')}</span></li>`).join('');
+        return `
+            <section class="hk-section hk-no-show">
+                <h4>${escapeHtml(s.title)}</h4>
+                ${s.lines.map(p).join('')}
+                ${missing ? `<ul class="hk-missing">${missing}</ul>` : ''}
+                ${s.outro.map(p).join('')}
+                ${s.sourceName ? `<p class="hk-muted">${escapeHtml(s.source)} <a href="https://kp.gfz.de/" target="_blank" rel="noopener">${escapeHtml(s.sourceName)}</a> (CC BY 4.0)</p>` : ''}
+            </section>`;
+    }
+
     function renderPanel() {
         syncChrome();
         if (panel.hidden) return;
@@ -1235,7 +1300,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
                 <span class="hk-chips">${outcomeChip(u, r.outcome)}${youChip(u, r.you)}</span>
             </li>`).join('');
 
-        panel.querySelector('.hk-panel-body').innerHTML = `
+        panel.querySelector('.hk-panel-body').innerHTML = `${noShowHtml(now)}
             <section class="hk-section">
                 <p class="hk-intro">${escapeHtml(u.intro)}</p>
                 <div class="hk-stats">
@@ -1257,8 +1322,9 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         avatar.setAttribute('aria-expanded', String(open));
         if (open) {
             renderPanel();
-            schedulePosition();
+            panel.querySelector('.hk-panel-body').scrollTop = 0;
         }
+        schedulePosition();
     }
 
     // ── networking ───────────────────────────────────────────────────────────
@@ -1281,6 +1347,28 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         }
     }
 
+    async function refreshNoShow(qth) {
+        const now = Date.now();
+        if (noShow.qth === qth && now - noShow.fetchedAt < TUNING.NO_SHOW_REFRESH_MS) return;
+        if (noShow.qth !== qth) noShow.data = null; // another place, another answer
+        noShow.qth = qth;
+        noShow.fetchedAt = now;
+        if (qth) {
+            try {
+                const resp = await fetch(`/api/no_show?qth=${encodeURIComponent(qth)}`);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const data = await resp.json();
+                if (noShow.qth !== qth) return;
+                noShow.data = data;
+                noShow.receivedAt = Date.now();
+            } catch (err) {
+                if (traceOn) console.log('[hk-trace] no_show unavailable:', err?.message || err);
+            }
+        }
+        setMood();
+        renderPanel();
+    }
+
     function trackedBands() {
         return Object.keys(state.episodes);
     }
@@ -1288,6 +1376,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     async function fetchOnce() {
         if (demoMode) return; // demo drives the engine itself
         const qth = (getQth?.() || '').trim();
+        void refreshNoShow(qth);
         if (!qth) {
             state = resync(state);
             persist();
@@ -1355,6 +1444,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     // ── wiring ───────────────────────────────────────────────────────────────
 
     avatar.addEventListener('click', () => togglePanel());
+    signButton.addEventListener('click', () => togglePanel(true));
     bubbleAct.addEventListener('click', () => {
         const band = bubbleAct.dataset.band;
         if (band && typeof onBandSwitch === 'function' && onBandSwitch(band) === true) {
@@ -1381,6 +1471,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         } else if (e.target.classList.contains('hk-lang')) {
             lang = LINES[e.target.value] ? e.target.value : 'en';
             saveJSON(LS.lang, lang);
+            setMood();
             renderPanel();
         } else if (e.target.classList.contains('hk-desktop')) {
             if (e.target.checked && typeof Notification !== 'undefined') {

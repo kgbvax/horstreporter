@@ -1864,6 +1864,32 @@ body[data-theme="dark"] .band-row {
 .hk-avatar.is-stirring img { box-shadow: 0 0 0 2px color-mix(in srgb, var(--hk-accent) 45%, transparent); }
 .hk-avatar.is-fired img { box-shadow: 0 0 0 3px var(--hk-accent); }
 
+/* The sign: a storm or missing paths (static/no-show.js). It replaces the mood
+   ring, which means the opposite: a band that is hot. */
+.hk-avatar.is-warning { position: relative; }
+.hk-avatar.is-warning img { box-shadow: 0 0 0 4px var(--status-warn); }
+.hk-sign {
+    position: absolute;
+    top: -10px;
+    right: -10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border: 2px solid var(--bg-color);
+    border-radius: 50%;
+    background: var(--status-warn);
+    color: var(--bg-color);
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1;
+}
+.hk-sign[hidden] { display: none; }
+.hk-sign svg { width: 20px; height: 20px; fill: currentColor; }
+.hk-sign-button { position: static; width: 44px; height: 44px; padding: 0; pointer-events: auto; cursor: pointer; }
+.hk-sign-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
 /* Bubble + panel, anchored by horst-kevin.js (positionLayer) just right of
    the sidebar picture, bottom-aligned with it. */
 .hk-layer {
@@ -1931,7 +1957,11 @@ body[data-theme="dark"] .band-row {
     background: var(--bg-color);
     color: var(--text-color);
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - var(--hk-bottom, 14px) - 14px);
 }
+.hk-panel[hidden] { display: none; }
 
 .hk-panel-head {
     display: flex;
@@ -1947,9 +1977,14 @@ body[data-theme="dark"] .band-row {
 .hk-panel-sub { font-size: 12px; font-weight: 400; opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hk-panel-sub:empty { display: none; }
 
-.hk-panel-body { padding: 10px; }
+.hk-panel-body { padding: 10px; overflow-y: auto; min-height: 0; }
 .hk-section + .hk-section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-color); }
 .hk-section h4 { margin: 0 0 4px; font-size: 13px; font-weight: 700; }
+.hk-no-show p { margin: 0 0 6px; font-size: 13px; }
+.hk-no-show h4 { font-size: 15px; }
+.hk-missing { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 13px; }
+.hk-missing li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 6px; padding: 3px 0; }
+.hk-missing .hk-tag { align-self: start; }
 .hk-intro { margin: 0 0 8px; font-size: 13px; opacity: 0.85; }
 .hk-muted { opacity: 0.6; }
 .hk-empty { margin: 0; font-size: 13px; }
@@ -1993,6 +2028,7 @@ body[data-theme="dark"] .band-row {
     }
     .hk-bubble { max-width: none; }
     .hk-panel { width: auto; max-width: none; }
+    .hk-sign-button { align-self: flex-start; }
 }
 
 @media (prefers-reduced-motion: reduce) {
