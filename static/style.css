@@ -34,6 +34,11 @@ body {
     --field-bg: #ffffff;
     --edge-light: #ffffff;
     --field-inset: #7385ad;
+    /* The dark theme changes these two: a field gets a light line below and
+       right, and a control that has no inset light line (check box, slider
+       handle, zoom bar, hot-band pill) gets a light border. */
+    --field-shadow: inset 1px 1px 0 var(--field-inset);
+    --outline-border: var(--control-border);
     --title-edge: #d6deec;
     /* Softer border for boxes and separators inside a panel. */
     --border-soft: #7385ad;
@@ -114,65 +119,72 @@ body {
 }
 
 body[data-theme="dark"] {
-    /* Stil F has no dark version; this one keeps its roles and hue. The
-       surfaces stay very dark so the deep band hues (160m, 80m, 40m) hold. */
-    --bg-color: #182131;
-    --text-color: #e6ebf4;
-    --border-color: #34435f;
-    --status-color: #a9b8d3;
-    --title-bg: #2a3850;
-    --control-bg: #253248;
-    --control-hover: #324260;
-    --control-pressed: #364565;
-    --field-bg: #101722;
-    --edge-light: #3b4b69;
-    --field-inset: #05080d;
-    --title-edge: #3b4b69;
-    --border-soft: #5f7096;
-    --off-bg: #1f2a3c;
-    --off-text: #8d9cba;
-    --selected-off-bg: #35435f;
-    --selected-off-text: #b4c1da;
-    --tooltip-bg: #253248;
-    --tooltip-border: #7e90b4;
-    --coachmark-bg: #253248;
-    --coachmark-text: #e6ebf4;
-    --coachmark-border: #7e90b4;
-    --dxcc-label-bg: rgba(18, 28, 38, 0.84);
-    --dxcc-label-text: #f3f6fb;
-    --dxcc-label-border: rgba(216, 226, 236, 0.28);
+    /* Stil F Night: the light scheme at night, with the same order of
+       surfaces. The title bar is darker than the panel, a button is lighter
+       than the panel, a button that is on goes down to a darker blue, and
+       fields and tables are the deepest surface. Borders stay near black.
+       A black border alone is weak on a dark panel, so the light line
+       (--edge-light, >= 3:1 on the panel) marks the edge of a control. Band
+       colors are data and do not change with the theme. */
+    --bg-color: #2f3b50;
+    --text-color: #f0f4fa;
+    --border-color: #35435b;
+    --status-color: #becbe2;
+    --title-bg: #19263f;
+    --control-bg: #425069;
+    --control-hover: #354563;
+    --control-pressed: #1e2d49;
+    --field-bg: #0a0f19;
+    --edge-light: #7d90b1;
+    --field-inset: #010309;
+    --field-shadow: inset 1px 1px 0 var(--field-inset), 1px 1px 0 var(--edge-light);
+    --outline-border: var(--edge-light);
+    --title-edge: #46587a;
+    --border-soft: #151f32;
+    --off-bg: #374050;
+    --off-text: #a2afc5;
+    --selected-off-bg: #253045;
+    --selected-off-text: #abb8ce;
+    --tooltip-bg: #425069;
+    --tooltip-border: #02040b;
+    --coachmark-bg: #425069;
+    --coachmark-text: #f0f4fa;
+    --coachmark-border: #02040b;
+    --dxcc-label-bg: rgba(18, 24, 36, 0.84);
+    --dxcc-label-text: #f0f4fa;
+    --dxcc-label-border: rgba(190, 203, 226, 0.28);
 
-    /* Basemap tokens (see the light block): CARTO dark_all water/land. */
-    --map-water: #262626;
-    --map-land: #090909;
-    --map-border: rgba(140, 150, 160, 0.4);
-    --map-graticule: #d8dde2;
-    --map-label: #e1e5e9;
+    /* Basemap tokens (see the light block). The filter #night-tiles in
+       index.html turns the CARTO dark_all water and land into these. Do not go
+       darker: the night side of the grayline must still darken them. */
+    --map-water: #101b31;
+    --map-land: #171e2c;
+    --map-border: rgba(150, 170, 205, 0.3);
+    --map-graticule: #b3bed2;
+    --map-label: #cad1df;
 
     /* Lifted status tones for the dark surface (fills stay as in light). */
-    --status-ok: #8fd3a6;
+    --status-ok: #9fe0b5;
     --status-warn: #f5c451;
-    --status-danger: #ff9a91;
+    --status-danger: #ffb0a8;
     --alarm-fill: #d32f2f;
 
     /* The accent flips to a light blue-gray with dark ink on it. */
-    --accent: #a9bde3;
-    --accent-rgb: 169, 189, 227;
-    --accent-strong: #e6ebf4;
+    --accent: #b4c7ec;
+    --accent-rgb: 180, 199, 236;
+    --accent-strong: #f0f4fa;
     --accent-contrast: #14213a;
-    --accent-fill: #a9bde3;
-    --accent-fill-strong: #c3d1ec;
-    --accent-fill-pressed: #8ea5d1;
-    --accent-edge: #dbe4f5;
-    --focus: #a9bde3;
-    /* "On" is a lighter fill with a dark inset line, so it still looks held
-       down beside the resting buttons. */
-    --selected-bg: #465a82;
-    --selected-hover: #506590;
-    --selected-edge: #384a6e;
+    --accent-fill: #b4c7ec;
+    --accent-fill-strong: #cbd8f2;
+    --accent-fill-pressed: #97aeda;
+    --accent-edge: #e4ecfa;
+    --focus: #ffffff;
+    --selected-bg: #1f3153;
+    --selected-hover: #26395b;
+    --selected-edge: #121f37;
     --selected-text: #ffffff;
     --surface-1: color-mix(in srgb, var(--bg-color) 88%, var(--text-color) 12%);
-    --control-border: #7e90b4;
+    --control-border: #02040b;
 }
 
 body {
@@ -181,13 +193,14 @@ body {
     --dxcc-label-border: rgba(70, 86, 98, 0.30);
 
     /* Basemap tokens, shared by both projections. Water and land are sampled
-       from the CARTO tiles Mercator shows (light_all here, dark_all below);
-       the azimuthal canvas paints the same water/land/borders/graticule/labels
+       from the CARTO tiles Mercator shows (light_all). In the dark theme the
+       dark_all tiles pass through a color filter that gives them the token
+       colors (#night-tiles). The azimuthal canvas paints the same water/land/borders/graticule/labels
        from these (map-tokens.js reads them; keep its fallbacks in sync), and
        Mercator's country overlay strokes --map-border. Plain colors only:
        canvas can't resolve var() or color-mix(). --map-label is >= 4.5:1 on
        water (9.1:1), land (12.3:1), the page (12.8:1) and night-shaded water
-       (4.6:1); dark theme: 11.9, 15.7, 12.2 and 13.7:1. */
+       (4.6:1); dark theme: 11.2, 10.9, 7.4 and 12.2:1. */
     --map-water: #d4dadc;
     --map-land: #fafaf8;
     --map-border: rgba(88, 99, 109, 0.5);
@@ -245,7 +258,7 @@ body {
 }
 .leaflet-container .leaflet-bar.leaflet-control-zoom,
 #azimuth-zoom-controls {
-    border: 1px solid var(--control-border);
+    border: 1px solid var(--outline-border);
     border-radius: var(--btn-radius-sm);
     background-color: var(--control-bg);
     overflow: hidden;
@@ -299,6 +312,16 @@ body {
 @keyframes azimuthZoomHintPulse {
     0%, 100% { background-color: var(--control-bg); }
     50% { background-color: color-mix(in srgb, var(--status-warn) 14%, var(--control-bg)); }
+}
+
+/* Dark mode: the hint pulses on a deeper fill, so the sign keeps its 6:1. */
+body[data-theme="dark"] #azimuth-zoom-controls #azimuth-zoom-out.azimuth-zoom-hint {
+    --control-bg: var(--control-pressed);
+}
+
+/* Dark mode: recolor the CARTO tiles to the basemap tokens (index.html). */
+body[data-theme="dark"] .leaflet-tile-pane {
+    filter: url(#night-tiles);
 }
 
 /* Dark mode: vendor leaflet.css hardcodes a white attribution control. */
@@ -1766,7 +1789,7 @@ body[data-theme="dark"] .band-row {
     line-height: 1.2;
     background-color: var(--control-bg);
     color: var(--text-color);
-    border: 1px solid var(--control-border);
+    border: 1px solid var(--outline-border);
     border-left: 6px solid var(--hot-band-color, #555);
     cursor: pointer;
     user-select: none;
@@ -1878,7 +1901,7 @@ body[data-theme="dark"] .band-row {
     bottom: 14px;
     border-style: solid;
     border-width: 7px 8px 7px 0;
-    border-color: transparent var(--control-border) transparent transparent;
+    border-color: transparent var(--outline-border) transparent transparent;
 }
 .hk-layer.is-detached .hk-bubble::before,
 .hk-layer.is-mobile .hk-bubble::before { display: none; }
@@ -2145,7 +2168,7 @@ body[data-theme="dark"] .band-row {
     font-size: 14px;
     border-color: var(--control-border);
     border-radius: 2px;
-    box-shadow: inset 1px 1px 0 var(--field-inset);
+    box-shadow: var(--field-shadow);
 }
 /* Off: fixed colors in place of Bootstrap's gray. */
 .form-control:disabled,
@@ -2166,7 +2189,7 @@ body[data-theme="dark"] .band-row {
     place-content: center;
     width: var(--check-size);
     height: var(--check-size);
-    border: 1px solid var(--control-border);
+    border: 1px solid var(--outline-border);
     border-radius: 2px;
     background: var(--field-bg);
     box-shadow: inset 1px 1px 0 var(--field-inset);
@@ -2199,14 +2222,14 @@ body[data-theme="dark"] .band-row {
 /* Slider: a flat handle with an ink edge, like a fader. */
 .form-range::-webkit-slider-thumb {
     width: 10px;
-    border: 1px solid var(--control-border);
+    border: 1px solid var(--outline-border);
     border-radius: 2px;
     background: var(--control-bg);
 }
 .form-range::-moz-range-thumb {
     box-sizing: border-box;
     width: 10px;
-    border: 1px solid var(--control-border);
+    border: 1px solid var(--outline-border);
     border-radius: 2px;
     background: var(--control-bg);
 }
@@ -2222,14 +2245,25 @@ body[data-theme="dark"] .band-row {
 .form-range:active::-moz-range-thumb {
     background: var(--control-pressed);
 }
+/* Dark mode: lines that stand on the panel itself. The border tokens are made
+   for the deep tables there and do not show on the panel. */
+body[data-theme="dark"] .hk-panel {
+    --border-color: var(--title-edge);
+}
+body[data-theme="dark"] .wspr-chip-sep {
+    background: var(--edge-light);
+}
+body[data-theme="dark"] #band-lab-time-range {
+    box-shadow: inset 1px 1px 0 var(--edge-light);
+}
 /* Bootstrap's select arrow is dark: use a light one. */
 body[data-theme="dark"] .form-select {
-    --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23e6ebf4' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+    --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23f0f4fa' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
 }
 .form-control:focus,
 .form-select:focus {
     border-color: var(--control-border);
-    box-shadow: inset 1px 1px 0 var(--field-inset);
+    box-shadow: var(--field-shadow);
 }
 
 /* Focus: one solid ring, 2px with a 2px gap, on every control. It replaces
@@ -2254,7 +2288,7 @@ body[data-theme="dark"] .form-select {
     z-index: 5;
 }
 .form-check-input:focus {
-    border-color: var(--control-border);
+    border-color: var(--outline-border);
     box-shadow: inset 1px 1px 0 var(--field-inset);
 }
 /* The ring of a slider touches it, so it stays clear of the row above. */

@@ -267,7 +267,7 @@ function buildMercatorGraylineDataUrl(theme, subsolarPoint) {
     if (!ctx) return null;
 
     const twilightFill = hexToRgb(theme === 'dark' ? '#9a8371' : '#b08b72');
-    const nightFill = hexToRgb(theme === 'dark' ? '#01050a' : '#182534');
+    const nightFill = hexToRgb(theme === 'dark' ? '#000000' : '#182534');
     // Same shading as the azimuthal view in both themes (azimuth-runtime.js
     // drawGrayline): a twilight wash plus night darkening, no day lift, so the
     // two projections read alike in dark mode too.

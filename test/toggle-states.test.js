@@ -72,14 +72,31 @@ describe('accent contrast (style.css tokens)', () => {
             }
         });
 
-        it(`${name}: text on the selected fill holds AA, control borders hold 3:1`, () => {
+        it(`${name}: text on the selected fill holds AA, control edges hold 3:1`, () => {
             for (const fill of ['--selected-bg', '--selected-hover']) {
                 const r = ratio(resolve('var(--selected-text)', scope), resolve(`var(${fill})`, scope));
                 expect(r, `${name} --selected-text on ${fill}: ${r.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
             }
-            for (const surface of ['--bg-color', '--control-bg', '--field-bg']) {
-                const b = ratio(resolve('var(--control-border)', scope), resolve(`var(${surface})`, scope));
-                expect(b, `${name} --control-border on ${surface}: ${b.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+            // Light: the ink border. Dark: the light line beside the black border.
+            const edge = name === 'light' ? '--control-border' : '--edge-light';
+            const surfaces = name === 'light' ? ['--bg-color', '--control-bg', '--field-bg'] : ['--bg-color', '--title-bg', '--field-bg'];
+            for (const surface of surfaces) {
+                const b = ratio(resolve(`var(${edge})`, scope), resolve(`var(${surface})`, scope));
+                expect(b, `${name} ${edge} on ${surface}: ${b.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+            }
+        });
+
+        it(`${name}: surfaces keep the Stil F order, and a button that is on is darker than one that is off`, () => {
+            const lum = (t) => luminance(resolve(`var(${t})`, scope));
+            expect(lum('--title-bg')).toBeLessThan(lum('--bg-color'));
+            expect(lum('--control-bg')).toBeGreaterThan(lum('--bg-color'));
+            for (const t of ['--control-hover', '--control-pressed', '--selected-bg', '--selected-hover']) {
+                expect(lum(t), t).toBeLessThan(lum('--control-bg'));
+            }
+            // Visible steps: the dark theme keeps at least the step of the light one, less 10%.
+            for (const [a, b] of [['--title-bg', '--bg-color'], ['--control-bg', '--bg-color'], ['--selected-bg', '--control-bg'], ['--field-bg', '--bg-color']]) {
+                const step = (sc) => ratio(resolve(`var(${a})`, sc), resolve(`var(${b})`, sc));
+                expect(step(scope), `${name} ${a} / ${b}`).toBeGreaterThanOrEqual(step(light) * 0.9);
             }
         });
 
