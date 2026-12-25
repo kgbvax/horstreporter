@@ -1412,6 +1412,142 @@ canvas.cond-mini {
         font-size: 12px;
     }
 }
+/* "vs Home" view (home-compare-view.js), the third horizon of the dock. The
+   sign carries the reading; the blue / orange tint only repeats it. */
+.home-compare {
+    --hc-more: #0b4f9c;
+    --hc-more-bg: #dce9f9;
+    --hc-more-strong-bg: #b5d1f3;
+    --hc-less: #8a3c00;
+    --hc-less-bg: #fce8d6;
+    --hc-less-strong-bg: #f6caa2;
+    font-size: 12px;
+    container-type: inline-size;
+}
+body[data-theme="dark"] .home-compare {
+    --hc-more: #9cc7ff;
+    --hc-more-bg: #12294a;
+    --hc-more-strong-bg: #1d4378;
+    --hc-less: #ffbf85;
+    --hc-less-bg: #3a2310;
+    --hc-less-strong-bg: #633a14;
+}
+.home-compare [hidden] { display: none; }
+.hc-form,
+.hc-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.hc-form label { font-weight: 700; }
+.hc-form input { flex: 1 1 90px; min-width: 0; max-width: 170px; }
+.hc-bar input { flex: 1 1 110px; min-width: 0; width: auto; }
+.hc-time { font-family: var(--font-mono); }
+.hc-error { margin-bottom: 6px; color: var(--status-danger); }
+.hc-places { margin-bottom: 6px; }
+.hc-message { margin: 6px 0; }
+.hc-note { margin-top: 6px; color: var(--status-color); }
+.hc-note:empty { display: none; }
+/* Too narrow for the 11 regions: scroll the table, never the page. */
+.hc-scroll { overflow-x: auto; }
+.hc-table {
+    width: 100%;
+    table-layout: fixed;
+    min-width: 312px;
+    border-collapse: collapse;
+    background: var(--field-bg);
+}
+.hc-table th {
+    padding: 2px 0;
+    text-align: center;
+    font-weight: 700;
+    background: var(--bg-color);
+}
+.hc-table th:first-child { width: 46px; padding-left: 4px; text-align: left; }
+@container (max-width: 420px) {
+    .hc-table thead th { font-size: 11px; }
+}
+.hc-cell {
+    position: relative;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--border-color);
+    text-align: center;
+    cursor: pointer;
+}
+.hc-cell:hover { box-shadow: inset 0 0 0 1px var(--border-soft); }
+.hc-cell[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--accent-strong); }
+.hc-cell:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; z-index: 1; }
+.hc-sign { font-size: 10px; letter-spacing: -2px; margin-right: -2px; }
+.hc-same .hc-sign,
+.hc-unknown .hc-sign { font-size: 12px; color: var(--status-color); }
+.hc-more { color: var(--hc-more); }
+.hc-less { color: var(--hc-less); }
+td.hc-more { background: var(--hc-more-bg); }
+td.hc-less { background: var(--hc-less-bg); }
+td.hc-more.is-strong { background: var(--hc-more-strong-bg); }
+td.hc-less.is-strong { background: var(--hc-less-strong-bg); }
+.hc-day {
+    position: absolute;
+    top: -1px;
+    right: 1px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 11px;
+    color: var(--text-color);
+}
+.hc-today {
+    position: absolute;
+    left: calc(50% - 2px);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--text-color);
+}
+.hc-today.is-above { top: 2px; }
+.hc-today.is-below { bottom: 2px; }
+.hc-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin-top: 6px;
+}
+.hc-detail {
+    margin-top: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-soft);
+    background: var(--field-bg);
+}
+.hc-detail-title { font-weight: 700; }
+.hc-chart { display: block; width: 100%; height: 90px; margin-top: 6px; }
+.hc-chart * { fill: none; vector-effect: non-scaling-stroke; }
+.hc-chart-base { stroke: var(--border-color); }
+.hc-chart-now { stroke: var(--text-color); }
+.hc-curve-here { stroke: var(--hc-more); stroke-width: 2; }
+.hc-curve-home { stroke: var(--hc-less); stroke-width: 2; stroke-dasharray: 5 3; }
+.hc-axis { position: relative; height: 16px; font-family: var(--font-mono); }
+.hc-axis span { position: absolute; }
+.hc-key-here,
+.hc-key-home {
+    display: inline-block;
+    width: 18px;
+    vertical-align: middle;
+    border-top: 2px solid var(--hc-more);
+}
+.hc-key-home { border-top: 2px dashed var(--hc-less); }
+#home-compare-now[aria-pressed="true"] {
+    background: var(--selected-bg);
+    color: var(--selected-text);
+    box-shadow: inset 1px 1px 0 var(--selected-edge);
+}
+/* Forced colors drop backgrounds and box shadows. */
+@media (forced-colors: active) {
+    .hc-today { forced-color-adjust: none; background: CanvasText; }
+    .hc-cell[aria-selected="true"]:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
 .cond-collapsed {
     position: absolute;
     top: 12px;
@@ -2406,10 +2542,11 @@ body[data-theme="dark"] .form-select {
     margin-bottom: 4px;
     font-size: 13px;
 }
-/* Phones: iOS zooms the page into a field with text under 16px. The callsign
-   field is the one field that can be larger. */
+/* Phones: iOS zooms the page into a field with text under 16px. Only
+   the two place fields can be larger. */
 @media (max-width: 575px) {
-    #qth {
+    #qth,
+    #home-qth {
         font-size: 16px;
     }
 }

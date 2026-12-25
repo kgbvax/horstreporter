@@ -26,6 +26,8 @@
     <link rel="modulepreload" href="wspr-matrix.js">
     <link rel="modulepreload" href="wspr-matrix-looks.js">
     <link rel="modulepreload" href="almanac.js">
+    <link rel="modulepreload" href="home-compare.js">
+    <link rel="modulepreload" href="home-compare-view.js">
     <link rel="modulepreload" href="hot-band-indicator.js">
     <link rel="modulepreload" href="cond-now.js">
     <link rel="modulepreload" href="cond-dock.js">
@@ -335,6 +337,8 @@
                     <label class="btn btn-outline-primary btn-sm" for="cond-horizon-now" title="Live conditions">Now</label>
                     <input type="radio" class="btn-check" id="cond-horizon-usual" name="cond-horizon" value="usual" autocomplete="off" />
                     <label class="btn btn-outline-primary btn-sm" for="cond-horizon-usual" title="Typical openings by time of day">Typical</label>
+                    <input type="radio" class="btn-check" id="cond-horizon-home" name="cond-horizon" value="home" autocomplete="off" />
+                    <label class="btn btn-outline-primary btn-sm" for="cond-horizon-home" title="How this place differs from your home">vs Home</label>
                 </div>
             </div>
             <div id="cond-now" class="cond-view">
@@ -367,6 +371,25 @@
                 <div id="almanac-window" role="region" aria-labelledby="almanac-title">
                     <div id="almanac-title" class="visually-hidden">Typical openings from your area</div>
                     <div id="almanac-body" class="almanac-body" aria-busy="false"></div>
+                </div>
+            </div>
+            <div id="cond-home" class="cond-view is-hidden">
+                <div id="home-compare-window" class="home-compare" role="region" aria-label="Compared with home">
+                    <!-- Form and time bar are static, so a redraw never disturbs typing or a slider drag. -->
+                    <form id="home-compare-form" class="hc-form">
+                        <label for="home-qth">Home</label>
+                        <input id="home-qth" class="form-control form-control-sm" type="text" maxlength="15" placeholder="Locator or callsign" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="home-compare-error" />
+                        <button type="submit" class="btn btn-sm btn-outline-secondary">Set</button>
+                        <button id="home-use-current" type="button" class="btn btn-sm btn-outline-secondary" title="Use the current place as home">Use current place</button>
+                    </form>
+                    <div id="home-compare-error" class="hc-error" role="alert" hidden></div>
+                    <div id="home-compare-bar" class="hc-bar" hidden>
+                        <label for="home-compare-time">Local time</label>
+                        <output id="home-compare-time-text" class="hc-time" for="home-compare-time"></output>
+                        <input id="home-compare-time" type="range" class="form-range" min="0" max="47" step="1" value="0" />
+                        <button id="home-compare-now" type="button" class="btn btn-sm btn-outline-secondary" title="Follow the current time" aria-pressed="true">Now</button>
+                    </div>
+                    <div id="home-compare-body" aria-busy="false"></div>
                 </div>
             </div>
         </div>
