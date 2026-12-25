@@ -53,6 +53,10 @@
     <link rel="modulepreload" href="dist/horst-ui.js">
 </head>
 <body class="d-flex vh-100 overflow-hidden m-0 position-relative">
+    <!-- Dark theme: gives the CARTO dark_all tiles the colors of the basemap
+         tokens (style.css). Exact for water #2c353c, land #0e0e0e, main
+         roads #414758 and the gray names, which get lighter. map-tokens.test.js checks it. -->
+    <svg width="0" height="0" class="position-absolute" aria-hidden="true" focusable="false"><filter id="night-tiles" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="6.3413 -4.1629 -0.7584 0 0.0122  6.2563 -3.7792 -0.9413 0 0.0333  6.2178 -3.4718 -1.0029 0 0.0769  0 0 0 1 0"/></filter></svg>
     <div id="controls" class="d-flex flex-column p-3 border-end overflow-auto z-1 position-relative" style="max-width: 320px; width: 100%; transition: margin-left 0.12s, background-color 0.12s, border-color 0.12s;">
         <div class="controls-header d-flex justify-content-between align-items-center mb-3">
             <h2 id="app-title" class="m-0">horstreporter</h2>

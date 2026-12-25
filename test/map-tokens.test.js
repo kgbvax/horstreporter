@@ -96,18 +96,47 @@ describe('map tokens: style.css and the JS fallbacks agree', () => {
         }
     });
 
-    it('water and land are the sampled CARTO tile colors', () => {
+    it('light water and land are the sampled CARTO tile colors', () => {
         expect(MAP_TOKEN_FALLBACKS.light.water).toBe('#d4dadc');
         expect(MAP_TOKEN_FALLBACKS.light.land).toBe('#fafaf8');
-        expect(MAP_TOKEN_FALLBACKS.dark.water).toBe('#262626');
-        expect(MAP_TOKEN_FALLBACKS.dark.land).toBe('#090909');
+    });
+
+    it('the #night-tiles filter gives the dark CARTO tiles the token colors', () => {
+        const html = readFileSync(resolve(here, '../static/index.html'), 'utf8');
+        const filter = html.match(/<filter id="night-tiles"[^>]*color-interpolation-filters="sRGB"[^>]*><feColorMatrix type="matrix" values="([^"]+)"/);
+        expect(filter, 'filter in index.html').not.toBeNull();
+        expect(css).toMatch(/body\[data-theme="dark"\] \.leaflet-tile-pane \{\s*filter: url\(#night-tiles\);/);
+        const m = filter[1].trim().split(/\s+/).map(Number);
+        expect(m).toHaveLength(20);
+        const apply = (hex) => {
+            const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+            return '#' + [0, 5, 10].map((i) => Math.max(0, Math.min(1, (m[i] * r) + (m[i + 1] * g) + (m[i + 2] * b) + m[i + 3] + m[i + 4])))
+                .map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+        };
+        // dark_all as served in December 2026: water, land, main road, full-strength name.
+        expect(apply('#2c353c')).toBe(MAP_TOKEN_FALLBACKS.dark.water);
+        expect(apply('#0e0e0e')).toBe(MAP_TOKEN_FALLBACKS.dark.land);
+        for (const under of [MAP_TOKEN_FALLBACKS.dark.water, MAP_TOKEN_FALLBACKS.dark.land]) {
+            expect(contrast(apply('#5a5b5b'), under)).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(contrast(apply('#414758'), apply('#0e0e0e'))).toBeGreaterThanOrEqual(1.5);
+    });
+});
+
+describe('map tokens: the night side of the grayline', () => {
+    it('dark: night still darkens water and land visibly', () => {
+        for (const base of [MAP_TOKEN_FALLBACKS.dark.water, MAP_TOKEN_FALLBACKS.dark.land]) {
+            const night = mixHexColors(base, '#000000', 0.34);
+            // Contrast ratios say little this close to black: compare light output.
+            expect(luminance(hexToRgb(base)) / luminance(hexToRgb(night))).toBeGreaterThanOrEqual(1.8);
+        }
     });
 });
 
 describe('map tokens: contrast of azimuth map text', () => {
     // Night shading as drawn by the azimuth grayline (azimuth-runtime.js):
     // night fill at its full 0.34 opacity over the water.
-    const NIGHT = { light: '#182534', dark: '#01050a' };
+    const NIGHT = { light: '#182534', dark: '#000000' };
 
     for (const theme of ['light', 'dark']) {
         it(`${theme}: bearing labels keep >= 4.5:1 on water, land, page and night-shaded water`, () => {
@@ -173,7 +202,7 @@ describe('readMapTokens / getMapTokens', () => {
     });
 
     it('shares one country fill opacity per theme', () => {
-        expect(COUNTRY_FILL_OPACITY).toEqual({ light: 0.30, dark: 0.42 });
+        expect(COUNTRY_FILL_OPACITY).toEqual({ light: 0.30, dark: 0.32 });
     });
 });
 

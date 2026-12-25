@@ -1107,7 +1107,7 @@ function drawGrayline(ctx, width, height, dataNowMs) {
 
     const subsolarPoint = getSubsolarPoint(new Date(bucket * GRAYLINE_BUCKET_MS));
     const twilightFill = hexToRgb(state.theme === 'dark' ? '#9a8371' : '#b08b72');
-    const nightFill = hexToRgb(state.theme === 'dark' ? '#01050a' : '#182534');
+    const nightFill = hexToRgb(state.theme === 'dark' ? '#000000' : '#182534');
     const maxDim = Math.max(width, height);
     // Bound the sample count: each sample runs an inverse projection + solar
     // calc (~0.15µs), so a 1920x1080 canvas at the old 0.4 scale was ~332k

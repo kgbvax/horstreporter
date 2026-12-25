@@ -34,7 +34,7 @@ const VERDICT_MIN_CONFIDENCE = 0.4;
 // the dark surface, so pick them per theme. Data-driven colors (band colors,
 // baseline markers) are readable on both and stay fixed.
 const CHART_PALETTE_LIGHT = { axisText: '#2c3d63', grid: '#7385ad', frame: '#7385ad', guide: '#14213a' };
-const CHART_PALETTE_DARK = { axisText: '#a9b8d3', grid: '#7e90b4', frame: '#7e90b4', guide: '#e6ebf4' };
+const CHART_PALETTE_DARK = { axisText: '#becbe2', grid: '#7d90b1', frame: '#7d90b1', guide: '#f0f4fa' };
 function chartPalette() {
     return document.body.getAttribute('data-theme') === 'dark'
         ? CHART_PALETTE_DARK

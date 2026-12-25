@@ -2,9 +2,10 @@
 //
 // Mercator shows CARTO tiles (light_all / dark_all); the azimuthal canvas has
 // no tiles, so it paints water, land, borders, graticule and labels from the
-// --map-* custom properties in style.css, whose values are sampled from those
-// tiles. Mercator's country overlay and the Leaflet container background read
-// the same tokens, so switching projection keeps one basemap.
+// --map-* custom properties in style.css. The light values are sampled from
+// the tiles. The dark tiles get the dark values from the #night-tiles filter in
+// index.html. Mercator's country overlay and the Leaflet container background
+// read the same tokens, so switching projection keeps one basemap.
 //
 // Canvas code can't use var(), so the values are read once per theme via
 // getComputedStyle(document.body) and cached. Reads only trust the computed
@@ -27,15 +28,15 @@ export const MAP_TOKEN_FALLBACKS = Object.freeze({
         labelBorder: 'rgba(70, 86, 98, 0.30)'
     }),
     dark: Object.freeze({
-        water: '#262626',
-        land: '#090909',
-        border: 'rgba(140, 150, 160, 0.4)',
-        graticule: '#d8dde2',
-        label: '#e1e5e9',
-        surface: '#182131',
-        labelBg: 'rgba(18, 28, 38, 0.84)',
-        labelText: '#f3f6fb',
-        labelBorder: 'rgba(216, 226, 236, 0.28)'
+        water: '#101b31',
+        land: '#171e2c',
+        border: 'rgba(150, 170, 205, 0.3)',
+        graticule: '#b3bed2',
+        label: '#cad1df',
+        surface: '#2f3b50',
+        labelBg: 'rgba(18, 24, 36, 0.84)',
+        labelText: '#f0f4fa',
+        labelBorder: 'rgba(190, 203, 226, 0.28)'
     })
 });
 
@@ -57,7 +58,7 @@ const TOKEN_PROPERTIES = Object.freeze({
 // Country-coloring fill opacity over --map-land, shared by the Mercator
 // overlay (drawn over the CARTO land) and the azimuth canvas (pre-blended
 // with --map-land), so a country reads the same tint in both projections.
-export const COUNTRY_FILL_OPACITY = Object.freeze({ light: 0.30, dark: 0.42 });
+export const COUNTRY_FILL_OPACITY = Object.freeze({ light: 0.30, dark: 0.32 });
 
 const tokenCache = new Map();
 
