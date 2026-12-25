@@ -2,16 +2,17 @@ import { panelQth, STREAM_QTH_EVENT } from './state.js';
 import { setBandLabVisible } from './band-lab.js';
 import { setWsprMatrixVisible } from './wspr-matrix.js';
 import { setAlmanacVisible } from './almanac.js';
+import { setHomeCompareVisible } from './home-compare-view.js';
 import { setPanelToggleState } from './panel-toggle.js';
 
 // cond-dock.js — the Conditions dock: one in-flow column right of the map that
 // replaces the Band stats, Propagation and Typical openings panels. Tabs:
-// Conditions (horizon Now / Typical). The dock never overlays the map; closed,
+// Conditions (horizon Now / Typical / vs Home). The dock never overlays the map; closed,
 // it collapses to the hot-band pills plus a Conditions toggle (#cond-collapsed).
 //
 // The dock owns visibility. It switches the data pipelines of the panels it
-// hosts (band-lab.js, wspr-matrix.js, almanac.js) on only while
-// their view is showing, so a closed dock costs no polling.
+// hosts (band-lab.js, wspr-matrix.js, almanac.js, home-compare-view.js) on
+// only while their view is showing, so a closed dock costs no polling.
 
 const OPEN_KEY = 'condDockOpen';
 const HORIZON_KEY = 'condHorizon';
@@ -21,6 +22,7 @@ const LEGACY_ENABLE_KEYS = ['bandLabEnabled', 'wsprMatrixEnabled', 'almanacEnabl
 // Placement storage of the old floating / docked panels; dead now.
 const LEGACY_LAYOUT_KEYS = ['wsprMatrixPos', 'almanacPos', 'bandLabWindowSize'];
 
+const HORIZONS = ['now', 'usual', 'home'];
 const MIN_W = 360;
 const TOGGLE_LABELS = { show: 'Show conditions', hide: 'Hide conditions' };
 
@@ -54,7 +56,8 @@ export function initCondDock({ onLayoutChange } = {}) {
 
     migrateLegacyState();
     runtime.open = localStorage.getItem(OPEN_KEY) === 'true';
-    runtime.horizon = localStorage.getItem(HORIZON_KEY) === 'usual' ? 'usual' : 'now';
+    const savedHorizon = localStorage.getItem(HORIZON_KEY);
+    runtime.horizon = HORIZONS.includes(savedHorizon) ? savedHorizon : 'now';
     runtime.tab = 'conditions';
 
     restoreWidth(dock);
@@ -68,7 +71,7 @@ export function initCondDock({ onLayoutChange } = {}) {
         document.getElementById('cond-tab-conditions')?.addEventListener('click', () => setTab('conditions'));
         document.getElementById('cond-horizon')?.addEventListener('change', (e) => {
             const value = e.target?.value;
-            if (value === 'now' || value === 'usual') setHorizon(value);
+            if (HORIZONS.includes(value)) setHorizon(value);
         });
         // The label names the qth the panels describe (panelQth: the one the
         // stream runs for), so it changes when the stream does, not per keystroke.
@@ -140,6 +143,7 @@ function apply() {
     document.getElementById('cond-conditions')?.classList.toggle('is-hidden', tab !== 'conditions');
     document.getElementById('cond-now')?.classList.toggle('is-hidden', horizon !== 'now');
     document.getElementById('cond-typical')?.classList.toggle('is-hidden', horizon !== 'usual');
+    document.getElementById('cond-home')?.classList.toggle('is-hidden', horizon !== 'home');
 
     // The legend explains the Now view only.
     document.getElementById('band-lab-legend-help-toggle')?.classList.toggle('is-hidden', tab !== 'conditions' || horizon !== 'now');
@@ -148,6 +152,7 @@ function apply() {
     setBandLabVisible(showConditions && horizon === 'now');
     setWsprMatrixVisible(showConditions && horizon === 'now');
     setAlmanacVisible(showConditions && horizon === 'usual');
+    setHomeCompareVisible(showConditions && horizon === 'home');
 
     // The dock is in-flow: the map's box changed, so Leaflet and the azimuth
     // canvas must re-fit.

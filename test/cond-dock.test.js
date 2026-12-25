@@ -3,12 +3,14 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../static/band-lab.js', () => ({ setBandLabVisible: vi.fn() }));
 vi.mock('../static/wspr-matrix.js', () => ({ setWsprMatrixVisible: vi.fn() }));
 vi.mock('../static/almanac.js', () => ({ setAlmanacVisible: vi.fn() }));
+vi.mock('../static/home-compare-view.js', () => ({ setHomeCompareVisible: vi.fn() }));
 
 import { initCondDock, migrateLegacyState, __test } from '../static/cond-dock.js';
 import { state, STREAM_QTH_EVENT } from '../static/state.js';
 import { setBandLabVisible } from '../static/band-lab.js';
 import { setWsprMatrixVisible } from '../static/wspr-matrix.js';
 import { setAlmanacVisible } from '../static/almanac.js';
+import { setHomeCompareVisible } from '../static/home-compare-view.js';
 
 // Node's own localStorage global shadows jsdom's; use a Map-backed one.
 function installLocalStorageMock(initial = {}) {
@@ -37,9 +39,11 @@ function mountDom() {
                 <div id="cond-horizon">
                     <input type="radio" name="cond-horizon" value="now" checked>
                     <input type="radio" name="cond-horizon" value="usual">
+                    <input type="radio" name="cond-horizon" value="home">
                 </div>
                 <div id="cond-now"><select id="band-lab-time-range"></select></div>
                 <div id="cond-typical" class="is-hidden"></div>
+                <div id="cond-home" class="is-hidden"></div>
             </div>
         </aside>`;
 }
@@ -136,6 +140,32 @@ describe('cond dock', () => {
         expect(hidden('cond-dock')).toBe(false);
         expect(document.querySelector('input[value="usual"]').checked).toBe(true);
         expect(setAlmanacVisible).toHaveBeenLastCalledWith(true);
+    });
+
+    it('vs Home runs the comparison alone, survives a reload, and stops with the dock', () => {
+        initCondDock();
+        expect(setHomeCompareVisible).toHaveBeenLastCalledWith(false);
+        click('cond-open');
+        const home = document.querySelector('input[value="home"]');
+        home.checked = true;
+        home.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(hidden('cond-home')).toBe(false);
+        expect(hidden('cond-now')).toBe(true);
+        expect(hidden('cond-typical')).toBe(true);
+        for (const off of [setBandLabVisible, setWsprMatrixVisible, setAlmanacVisible]) expect(off).toHaveBeenLastCalledWith(false);
+        expect(setHomeCompareVisible).toHaveBeenLastCalledWith(true);
+
+        initCondDock();
+        expect(__test.runtime.horizon).toBe('home');
+        expect(setHomeCompareVisible).toHaveBeenLastCalledWith(true);
+        click('cond-close');
+        expect(setHomeCompareVisible).toHaveBeenLastCalledWith(false);
+    });
+
+    it('falls back to Now on an unknown saved horizon', () => {
+        ls.setItem('condHorizon', 'someday');
+        initCondDock();
+        expect(__test.runtime.horizon).toBe('now');
     });
 
     it('closing stops every pipeline and shows the collapsed row again', () => {

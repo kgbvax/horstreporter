@@ -825,6 +825,44 @@ Response:
   but the floor hides it, and the UI shows a note.
   The top-level `m_min` stays 8.
 
+### `GET /api/home_compare`: normal day of two places
+
+Returns the normal day of the current place and of home, for the "vs Home" view of the Conditions dock. The normal day is the mean number of PSKReporter FT8/FT4 reports per 30-minute UTC slot over the last 28 complete UTC days. The source is the same as for `normal_day` of `/api/prop_intel/v2`. In contrast to that endpoint, the response also contains the paths that are quiet now.
+
+Query parameters:
+
+- `qth` (required): the current place, a Maidenhead locator or a callsign.
+- `home` (required): the home place, a Maidenhead locator or a callsign.
+
+Both areas always have 5x5 squares (radius 2) around the resolved square. The block continues across the 180° meridian. Only within two squares of a pole does it have fewer rows. The server does not compare the two places. The browser does that in `static/home-compare.js`.
+
+```json
+{"pending":false,"day":"2026-12-25","normal_days":28,"slot_minutes":30,
+ "here":{"qth":"JM19","grid4":"JM19","approximate":false,"radius":2,"squares":25,
+         "lat":39.5,"lng":3,"width_km":860,"height_km":560},
+ "home":{"qth":"JO32","grid4":"JO32","approximate":false,"radius":2,"squares":25,
+         "lat":52.5,"lng":7,"width_km":680,"height_km":560},
+ "covered_days":[28,28],
+ "paths":[{"band":"20m","region":"NA","here":[12.1,9.4],"home":[3.2,1.1]}]}
+```
+
+- The arrays are shortened here. `covered_days`, `here` and `home` in `paths` always have 48 values, and the first value is the slot from 00:00 UTC.
+- `paths` contains the ten bands from 160m to 10m. A path without reports at both places is absent. A path without reports at one place has zeros there.
+- `covered_days` is the number of reference days with ingest per slot. A slot with 0 covered days has zeros in all curves, and these zeros do not mean silence.
+- `approximate` is true if a callsign was located only by its country.
+- `day` is the UTC day of the request. The reference period ends on the day before.
+
+If the first query for an area takes longer than 2 seconds, the response is `{"pending":true, ...}` without `covered_days` and `paths`. It has the header `Cache-Control: no-store`. Send the same request again after 3 seconds. A complete response has `Cache-Control: max-age=60`.
+
+Errors are JSON: `{"error":"...","place":"home","reason":"not_found"}`. `place` is `qth` or `home`.
+
+| Status | `reason` | Meaning |
+|---|---|---|
+| 400 | `invalid` | The place is missing or malformed. |
+| 400 | `same_place` | Both places are in the same square. `place` is absent. |
+| 404 | `not_found` | Nobody can locate the callsign. |
+| 503 | absent | The server has no Postgres, or the query failed. After a failed query, `Retry-After` is 60. |
+
 ### `GET /api/square_details`: one grid square's reports
 
 Params: `locator` (required, valid Maidenhead or 400), plus the same context

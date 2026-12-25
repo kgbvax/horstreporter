@@ -32,6 +32,9 @@ The transmission mode of a Spot. The PSK Reporter ingest keeps only the FT8 and 
 The operator's own station — the point-of-view for all analysis (live spot matching, DX scoring, hot-band alerts, the map's projection center). Entered as a callsign or as a Maidenhead locator in the QTH field at the top of the UI; the engine derives the QTH locator (via the cty.dat DXCC centroid for callsigns) from it. "Target" is overloaded in ham radio — it can mean the DX station being chased or the operator's own station. We call the latter QTH to keep the meanings distinct; the DX being worked is just the remote station in a Spot.
 *Avoid:* target (deprecated in code/API as of the QTH rename; `?target=` is no longer accepted — use `?qth=`).
 
+### Home
+The place whose propagation the operator knows from experience, used as the reference in the "vs Home" view of the Conditions dock. **QTH** is where the operator is now. Home stays the same when the QTH changes, and the comparison has meaning only when the two differ.
+
 ### Locator
 A Maidenhead grid locator — the compact alphanumeric encoding of a station's position (e.g. JO32, FN31AB) used throughout instead of latitude/longitude.
 *Avoid:* grid.

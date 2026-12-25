@@ -329,6 +329,16 @@ func (e *asyncEntry[T]) wait(d time.Duration) bool {
 	return e.err == nil
 }
 
+// failed reports whether the fetch is over and returned an error.
+func (e *asyncEntry[T]) failed() bool {
+	select {
+	case <-e.done:
+		return e.err != nil
+	default:
+		return false
+	}
+}
+
 // asyncCache shares one background fetch per key between concurrent callers,
 // keeps results until evicted and failures for fromHereErrorTTL.
 type asyncCache[T any] struct {

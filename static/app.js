@@ -6,6 +6,7 @@ import { initUI, attachUITooltipEvents } from './ui.js';
 import { getBandLabLookbackMinutes, getBandNormalRate, initBandLab, updateBandLab } from './band-lab.js';
 import { initWsprMatrix, updateWsprMatrix, clearDrillDown, updateDrillDownButton } from './wspr-matrix.js';
 import { initAlmanac } from './almanac.js';
+import { initHomeCompare } from './home-compare-view.js';
 import { initHotBandIndicator } from './hot-band-indicator.js';
 import { initCondNow } from './cond-now.js';
 import { initCondDock } from './cond-dock.js';
@@ -1157,11 +1158,12 @@ initUI();
 
     attachMapEvents();
     attachUITooltipEvents();
-    // The three panels below live inside the Conditions dock (cond-dock.js),
+    // The panels below live inside the Conditions dock (cond-dock.js),
     // which owns their visibility and switches their data pipelines on/off.
     initBandLab();
     initWsprMatrix();
     initAlmanac();
+    initHomeCompare();
     setBandNormalRateProvider(getBandNormalRate);
     initCondNow({ onRailChange: refreshBandLabels });
     initCondDock({

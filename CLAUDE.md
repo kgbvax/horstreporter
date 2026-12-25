@@ -87,6 +87,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
   - `call_locators.go` — callsign → locator cache, filled from PSKReporter / WSPR history by a background walker (never on the ingest hot path)
   - `qrz_worker.go` + `internal/qrzlookup/` — rate-limited QRZ.com lookups for calls the feeds never showed (`QRZ_USERNAME` / `QRZ_PASSWORD`), persisted in `callsign_locators`
 - `wspr.go` — optional WSPR ingest (wspr.live ClickHouse HTTP poller); `source_type='wspr'`, reference-only (kept out of the FT8-SNR baseline, like RBN)
+- `home_compare.go` — `/api/home_compare`: normal day curves of the current place and of home (5x5 squares each, from the from-here day-curve cache) for the dock's vs Home view
 - `mcp.go` + `mcp_tools_*.go` + `mcp_call.go` — opt-in read-only MCP endpoint at `/mcp` (`-mcp-enable`, `-mcp-default-qth`); tools call the API handlers in-process and return compact "vs normal" answers, see `docs/api.md`
 - `internal/httpx/` — gzip middleware for JSON/static responses + precompressed embedded assets
 - `internal/maidenhead/` — Maidenhead locator arithmetic (validation, square XY, rings/clusters, lat/lng)
@@ -99,7 +100,8 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `ui.js` — UI helpers and control wiring
 - `no-show.js` — texts for `/api/no_show` (Horst-Kevin's sign and panel section), pure
 - `state.js` — shared frontend state
-- `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle
+- `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical / vs Home horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle
+- `home-compare.js` / `home-compare-view.js` — the vs Home horizon: pure comparison rules (scaling, limits, likely reasons; symmetric in both places) and the band × region matrix with a time slider. Check the limits on real data with `node scripts/check-home-compare.mjs <server address>`
 - `settings-panels.js` — the Layers / Display buttons below the band rail and the panels they open beside the sidebar
 - `cond-now.js` — the dock's Now rows: verdict, reports / normal and mini plot columns added to the Propagation matrix (`wspr-matrix.js` row-extras hook, numbers from `band-lab.js`)
 
@@ -118,6 +120,7 @@ Canonical reference: `docs/api.md` (includes response shapes, caches, and explic
 - `GET /api/stream` — SSE; params: `qth`, `minutes` (default 15, max 60), `surroundings`, `rings` (configurable "area of interest": with a locator `qth`, matches any sender/receiver within `rings` grid-squares; capped at 30; `rings=auto` widens a sparse home square server-side, see `live_area.go`, and is what the web app sends to all four live endpoints). A locator `qth` is matched at its 4-char square. Also accepts `v=2` (compact batched frames + `id:` resume via `Last-Event-ID`/`since`, see `stream_wire.go`), `enabled_bands`, `min_snr_mode`/`ssb_min_db`/`cw_min_db` and `include_rbn|wspr`. All sources (WSPR included) are scoped to the client's area; live frames are batched (≤1 s) and heartbeat with `: hb`.
 - `GET /api/dx_conditions` — DX score/conditions per band; params: `qth`, `minutes`, `surroundings`, `cw_min_db`
 - `GET /api/prop_intel` — WSPR propagation-intelligence nowcast per (band × region); params: `qth`, `minutes`, `surroundings`, `cw_min_db`, `surge_threshold`, `from_here`. Sibling summary endpoint `GET /api/prop_intel/summary` (60s cached) feeds the mobile app's home-screen widgets
+- `GET /api/home_compare` — normal day (48 slots) of two places per band × region; params: `qth`, `home`; answers `pending: true` while a cold query runs
 - `GET /api/stats` — active connections, history size/minutes
 
 ## Related repositories

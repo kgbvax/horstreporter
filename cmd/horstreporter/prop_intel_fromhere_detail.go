@@ -166,6 +166,17 @@ var fromHereDayCache = newAsyncCache[fromHereDaySums](fromHereCacheCap, fromHere
 // store or area, or the fetch is not done within wait (it then completes in
 // the background; one fetch per area and UTC day).
 func fromHereDayCurvesFor(grids []string, now int64, wait time.Duration) *fromHereDayCurves {
+	e := fromHereDayEntry(grids, now)
+	if e == nil || !e.wait(wait) {
+		return nil
+	}
+	return computeFromHereDayCurves(e.val.sums, e.val.covered)
+}
+
+// fromHereDayEntry returns the area's day-sums fetch (started if needed), or
+// nil when there is no store or area. Callers that must tell a running fetch
+// from a failed one use it directly (home_compare.go).
+func fromHereDayEntry(grids []string, now int64) *asyncEntry[fromHereDaySums] {
 	src := fromHereDaySource()
 	if src == nil || len(grids) == 0 {
 		return nil
@@ -175,14 +186,10 @@ func fromHereDayCurvesFor(grids []string, now int64, wait time.Duration) *fromHe
 	today := utcDayIndex(now)
 	key := strings.Join(sortedGrids, ",") + "|" + strconv.FormatInt(today, 10)
 	bands := append([]string(nil), inScopeBandNames[:]...)
-	e := fromHereDayCache.get(key, func(ctx context.Context) (fromHereDaySums, error) {
+	return fromHereDayCache.get(key, func(ctx context.Context) (fromHereDaySums, error) {
 		sums, covered, err := src.FromHereDaySums(ctx, sortedGrids, bands, today-fromHereNormalDays, today-1)
 		return fromHereDaySums{sums: sums, covered: covered}, err
 	})
-	if !e.wait(wait) {
-		return nil
-	}
-	return computeFromHereDayCurves(e.val.sums, e.val.covered)
 }
 
 // fromHereTrend counts, per (band, far-end region), the spots the area normal
