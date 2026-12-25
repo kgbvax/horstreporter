@@ -469,7 +469,7 @@ type mcpUnusualIn struct {
 type mcpUnusualItem struct {
 	Kind     string   `json:"kind"`
 	Priority int      `json:"priority"`
-	Band     string   `json:"band"`
+	Band     string   `json:"band,omitempty"`
 	Region   string   `json:"region,omitempty"`
 	Reason   string   `json:"reason"`
 	VsNormal *float64 `json:"vs_normal,omitempty"`
@@ -479,15 +479,19 @@ type mcpUnusualItem struct {
 }
 
 type mcpUnusualOut struct {
-	Summary  string           `json:"summary"`
-	Context  answerContext    `json:"context"`
-	Items    []mcpUnusualItem `json:"items"`
-	Warnings []string         `json:"warnings,omitempty"`
+	Summary string           `json:"summary"`
+	Context answerContext    `json:"context"`
+	Items   []mcpUnusualItem `json:"items"`
+	// NoShow is the /api/no_show answer: magnetic storm and missing usual paths.
+	NoShow   *noShowResponse `json:"no_show,omitempty"`
+	Warnings []string        `json:"warnings,omitempty"`
 }
 
-// Priority of each kind (lower first).
+// Priority of each kind (lower first). "no_show" and "storm" come first: they
+// tell that a dead band is probably not the operator's station.
 var mcpUnusualPriority = map[string]int{
-	"surprise": 0, "dx_surge": 1, "path_surge": 2, "rising": 3, "band_busy": 4, "silent": 5, "band_quiet": 6,
+	"no_show": -2, "storm": -1,
+	"surprise": 0, "dx_surge": 1, "path_surge": 2, "rising": 3, "band_busy": 4, "silent": 5, "path_missing": 5, "band_quiet": 6,
 }
 
 const mcpHFBands = "160m,80m,60m,40m,30m,20m,17m,15m,12m,10m,6m"
@@ -507,9 +511,14 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 		paths  *propIntelV2Response
 		conds  *dxConditionsResponse
 		e1, e2 error
-		e3     error
+		e3, e4 error
+		noShow *noShowResponse
 	)
-	wg.Add(3)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		noShow, e4 = callAPI[noShowResponse](ctx, noShowHandler, "/api/no_show", url.Values{"qth": {qth}})
+	}()
 	go func() {
 		defer wg.Done()
 		q := url.Values{"qth": {qth}, "rings": {"auto"}, "bands": {mcpHFBands}, "max": {"12"}}
@@ -526,15 +535,22 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 	wg.Wait()
 
 	out := mcpUnusualOut{Context: answerContext{QTH: qth}}
-	for _, e := range []error{e1, e2, e3} {
+	for _, e := range []error{e1, e2, e3, e4} {
 		if e != nil {
 			out.Warnings = append(out.Warnings, e.Error())
 		}
 	}
-	if hot == nil && paths == nil && conds == nil {
+	if hot == nil && paths == nil && conds == nil && noShow == nil {
 		return mcpUnusualOut{}, fmt.Errorf("no data: %s", strings.Join(out.Warnings, "; "))
 	}
 
+	if noShow != nil {
+		out.NoShow = noShow
+		out.Items = append(out.Items, noShowItems(noShow)...)
+		if noShow.Paths.Status == noShowBlind {
+			out.Warnings = append(out.Warnings, "usual paths cannot be judged ("+noShow.Paths.Reason+"): low activity can be a feed fault")
+		}
+	}
 	flagged := map[string]bool{}
 	if hot != nil {
 		out.Context.GeneratedAt, out.Context.FeedLagSeconds, out.Context.Area = hot.GeneratedAt, hot.FeedLagSeconds, hot.Area
@@ -607,7 +623,47 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 		out.Items = []mcpUnusualItem{}
 	}
 	out.Summary = unusualSummary(qth, out.Items, out.Context.FeedLagSeconds)
+	if noShow != nil && noShow.Paths.Status == noShowBlind {
+		out.Summary += " The usual paths cannot be judged now, so low activity can be a feed fault."
+	}
 	return out, nil
+}
+
+// noShowItems words the no-show answer for a model: the storm as a fact, the
+// missing paths, and never the storm as the proven cause.
+func noShowItems(n *noShowResponse) []mcpUnusualItem {
+	var items []mcpUnusualItem
+	if n.Storm.Active {
+		items = append(items, mcpUnusualItem{Kind: "storm", Reason: fmt.Sprintf(
+			"magnetic storm: %s %.1f from %s to %s UTC (%s); long paths on the lower bands can fail",
+			n.Storm.Index, n.Storm.Value, time.Unix(n.Storm.From, 0).UTC().Format("2 Jan 15:04"), time.Unix(n.Storm.To, 0).UTC().Format("15:04"), n.Storm.Source)})
+	}
+	if len(n.Paths.Missing) == 0 {
+		return items
+	}
+	names := regionDisplayNames()
+	parts := make([]string, 0, len(n.Paths.Missing))
+	for _, b := range n.Paths.Missing {
+		var to []string
+		for _, r := range b.Regions {
+			word := "far below usual"
+			if r.Closed {
+				word = "closed"
+			}
+			to = append(to, fmt.Sprintf("%s (%d reports, usual %.0f, %s)", names[r.Region], r.Live, r.Usual, word))
+		}
+		parts = append(parts, b.Band+" to "+strings.Join(to, ", "))
+	}
+	list := strings.Join(parts, "; ")
+	switch {
+	case n.State == noShowActive:
+		return append(items, mcpUnusualItem{Kind: "no_show", Reason: "usual paths are missing on several lower bands, probably not the operator's radio: " + list})
+	case n.Paths.AreaQuiet:
+		list = "nearly all usual reports of this area are gone; the bands or one busy local station that stopped can explain it: " + list
+	default:
+		list = "usual paths far below normal, not certain: " + list
+	}
+	return append(items, mcpUnusualItem{Kind: "path_missing", Reason: list})
 }
 
 func unusualSummary(qth string, items []mcpUnusualItem, lag int64) string {
@@ -1079,7 +1135,7 @@ func registerMCPNormalTools(s *mcp.Server) {
 		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode (ssb, cw), and silent paths (usually open, nothing now). Filter by band and/or region. No feed reports phone, so the ssb flag is derived from FT8/FT4 SNR: it is set when the strongest report on the path reaches 0 dB. Use it to answer 'can I work a station in region X on band Y in SSB or CW?', for example for a DX spot or a chase list.",
 		mcpPathConditions)
 	mcpAddTool(s, "whats_unusual", "What is unusual right now",
-		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. Start here for 'anything worth getting on the air for?'.",
+		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. A magnetic storm and usual paths that are missing on several lower bands come first; no_show has the details, and its paths.status says when the feed is too poor to judge. Start here for 'anything worth getting on the air for?'.",
 		mcpWhatsUnusual)
 	mcpAddTool(s, "today_vs_typical", "Today vs a typical day",
 		"The paths that are usually open at this hour or open within the next hours (30-day almanac, 'n of m days'), each with how it is doing right now vs its normal, plus paths open now that are not usually open.",

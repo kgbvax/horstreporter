@@ -123,6 +123,7 @@ const mcpGlossary = `# HorstReporter glossary
 - reach_vs_normal / reach_level: live 90th-percentile path distance against the baseline's: longer (>= 1.3x), typical, shorter.
 - path cell: one band x far-end region, counted from the operator's area (from-here view). expected = mean PSKReporter count for this clock window over the last 28 days; z = how many standard deviations above that mean.
 - silent: a path that usually has at least 5 reports at this hour and has none now.
+- no_show: usual paths (median of at least 10 reports per half hour in the last 14 days, open on 90% of them) on 80m to 20m that now have at most 20% of that median. state: storm (magnetic storm, paths not judged missing on several bands), no_show (probably not the operator's radio), uncertain (one or few paths missing), clear, blind (feed or history not usable), too_little (no usual path here at this hour, or no exact square known). Storm = Kp 5 or more in the last 24 hours; it is context, not a proven cause.
 - open / ssb / cw (paths): see "Mode rules" below; evidence lists per source the best SNR and the floors applied.
 - mode / ssb_share / cw_share (bands): see "Mode rules" below.
 - almanac n of m: of the last 30 days on which the slot could be observed (m), on how many the path was open (n). "Usually open" = n/m >= 0.5.

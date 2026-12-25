@@ -95,6 +95,9 @@ The short-term direction of a band's recent activity — rising, falling, or sta
 ### Hot bands
 A recommender that surfaces a few bands worth attention right now for the QTH, each tagged by why: a "surprise" opening on a normally quiet band, a "dx_surge" of unusually long paths, or a "rising" trend. Bands the operator is already on are suppressed.
 
+### No-show
+A path that is open on almost every day at this **Slot-of-day**, but now has far fewer reports than its normal for the QTH. It is planned as Horst-Kevin's first bad news. A no-show is not the same as a closed path: "closed" needs support from WSPR beacons, because few reports can also mean that few operators are active.
+
 ### Almanac
 The planned from-your-QTH view of *typical* propagation. For each region and band, it shows the Slot-of-day windows in which the path was usually open, expressed as "opened N of M days". It also shows how those windows shift month by month. It describes what is usual, not what is happening now, so it is distinct from the live DX Potential Score and the prop_intel nowcast. "P(open)" is not used for it, because that name belongs to the nowcast.
 

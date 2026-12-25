@@ -1,0 +1,133 @@
+import { describe, it, expect } from 'vitest';
+import { NO_ANSWER, currentNoShow, noShowSection, noShowSignLabel, NO_SHOW_STALE_MS } from './no-show.js';
+
+const storm = { available: true, active: true, index: 'Kp', value: 5.3, from: 1798081200, to: 1798092000, until: 1798178400, source: 'GFZ Potsdam' };
+const missing = (closed = false) => [
+    { band: '30m', regions: [{ region: 'NA', live: 2, usual: 33.9, closed: false }] },
+    { band: '20m', regions: [{ region: 'NA', live: 0, usual: 40, closed }] },
+];
+const answer = (over = {}) => ({
+    state: 'clear', sign: false, not_your_radio: false, generated_at: 1798100000,
+    storm: { available: true, active: false },
+    paths: { status: 'ok', usual: 12, looks_normal: true, missing: [] },
+    ...over,
+});
+const paths = (over) => ({ status: 'ok', usual: 12, looks_normal: false, missing: [], ...over });
+const allText = (s) => [s.title, ...s.lines, ...s.missing.flatMap((m) => m.regions), ...s.outro].join('\n');
+
+describe('noShowSection', () => {
+    it('says nothing on an ordinary evening', () => {
+        expect(noShowSection(answer(), 'en')).toBeNull();
+        expect(noShowSection(null, 'en')).toBeNull();
+    });
+
+    it('warns in a storm and says that the paths look normal only when they do', () => {
+        const calm = allText(noShowSection(answer({ state: 'storm', sign: true, storm }), 'en'));
+        expect(calm).toMatch(/Magnetic storm: Kp 5\.3/);
+        expect(calm).toMatch(/can fail/);
+        expect(calm).toMatch(/look normal/);
+        const unknown = allText(noShowSection(answer({ state: 'storm', sign: true, storm, paths: paths({ status: 'blind', reason: 'feed_low' }) }), 'en'));
+        expect(unknown).not.toMatch(/look normal/);
+        expect(unknown).toMatch(/feed is late or broken/);
+    });
+
+    it('names bands and regions, not the storm as the proven cause', () => {
+        const s = noShowSection(answer({ state: 'no_show', sign: true, storm, paths: paths({ missing: missing() }), works_now: { band: '40m', region: 'EU', live: 120 } }), 'en');
+        expect(s.missing.map((m) => m.band)).toEqual(['30m', '20m']);
+        expect(s.title).toMatch(/not your radio/);
+        expect(allText(s)).toMatch(/North America: 2 reports, usually 34/);
+        expect(allText(s)).toMatch(/40m to Europe works now/);
+        expect(allText(s)).toMatch(/cannot prove/);
+        expect(s.sourceName).toBe('GFZ Potsdam');
+    });
+
+    it('calls a path closed only with beacon support', () => {
+        const build = (closed, lang) => allText(noShowSection(answer({ state: 'uncertain', paths: paths({ missing: missing(closed) }) }), lang));
+        expect(build(false, 'en')).not.toMatch(/closed/i);
+        expect(build(true, 'en')).toMatch(/closed/);
+        expect(build(false, 'de')).not.toMatch(/ist zu\b/);
+        expect(build(true, 'de')).toMatch(/ist zu\b/);
+    });
+
+    it('marks a path without a storm as not certain and states no storm', () => {
+        const s = noShowSection(answer({ state: 'uncertain', paths: paths({ missing: missing() }) }), 'en');
+        expect(allText(s)).toMatch(/Not certain/);
+        expect(allText(s)).not.toMatch(/storm/i);
+        expect(allText(s)).toMatch(/know no path that works now/);
+        expect(s.sourceName).toBe('');
+    });
+
+    it('names the next opening, with a caution in a storm', () => {
+        const next = { band: '17m', region: 'AS', start: '07:30', starts_in_min: 90 };
+        const base = { paths: paths({ missing: missing() }), next_opening: next };
+        expect(allText(noShowSection(answer({ ...base, state: 'uncertain' }), 'en'))).toMatch(/17m to Asia usually opens at about \d\d:\d\d\./);
+        expect(allText(noShowSection(answer({ ...base, state: 'no_show', storm }), 'en'))).toMatch(/if the storm lets it/);
+    });
+
+    it('has every state in both languages', () => {
+        for (const state of ['no_show', 'storm', 'uncertain', 'blind', 'too_little']) {
+            const status = ['blind', 'too_little'].includes(state) ? state : 'ok';
+            const data = answer({ state, storm, sign: true, paths: paths({ status, missing: status === 'ok' ? missing(true) : [] }) });
+            const en = allText(noShowSection(data, 'en'));
+            const de = allText(noShowSection(data, 'de'));
+            expect(en).not.toBe(de);
+            expect(`${en}${de}`).not.toMatch(/undefined|NaN/);
+        }
+    });
+});
+
+describe('honest limits', () => {
+    const uncertain = (over) => answer({ state: 'uncertain', paths: paths({ missing: missing() }), ...over });
+
+    it('does not clear the radio when the whole area went quiet', () => {
+        const s = allText(noShowSection(uncertain({ paths: paths({ missing: missing(), area_quiet: true }) }), 'en'));
+        expect(s).toMatch(/one busy station that stopped/);
+        expect(s).not.toMatch(/not your radio/);
+    });
+
+    it('does not call an unread Almanac "no opening"', () => {
+        const s = allText(noShowSection(uncertain({ openings_unknown: true }), 'en'));
+        expect(s).toMatch(/cannot look up/);
+        expect(s).not.toMatch(/Go to bed/);
+    });
+
+    it('asks for a locator when the place is not known', () => {
+        const little = (reason) => allText(noShowSection(answer({ state: 'too_little', paths: paths({ status: 'too_little', reason }) }), 'en'));
+        expect(little('no_square')).toMatch(/Enter a locator/);
+        expect(little('short_history')).toMatch(/ten days/);
+        expect(little('')).toMatch(/too few reports/);
+    });
+
+    it('uses the singular and the article of a region', () => {
+        const one = [{ band: '30m', regions: [{ region: 'NA', live: 1, usual: 12, closed: false }] }];
+        const data = uncertain({ paths: paths({ missing: one }), works_now: { band: '20m', region: 'CAR', live: 30 } });
+        expect(allText(noShowSection(data, 'de'))).toMatch(/1 Meldung, sonst 12[^]*20m in die Karibik geht jetzt/);
+        expect(allText(noShowSection(data, 'en'))).toMatch(/1 report, usually 12[^]*20m to the Caribbean works now/);
+    });
+
+    it('says that he cannot see when the server never answered', () => {
+        expect(currentNoShow(NO_ANSWER, 0, NO_SHOW_STALE_MS)).toBeNull();
+        expect(allText(noShowSection(currentNoShow(NO_ANSWER, 0, NO_SHOW_STALE_MS + 1), 'en'))).toMatch(/no fresh answer/);
+    });
+});
+
+describe('sign and age of the answer', () => {
+    it('labels only an answer with a sign', () => {
+        expect(noShowSignLabel(answer(), 'en')).toBe('');
+        expect(noShowSignLabel(answer({ state: 'storm', sign: true }), 'en')).toMatch(/storm/);
+        expect(noShowSignLabel(answer({ state: 'no_show', sign: true }), 'de')).toMatch(/Funkgerät/);
+    });
+
+    it('drops path statements after five minutes and keeps the storm until its end', () => {
+        const data = answer({ state: 'no_show', sign: true, storm, paths: paths({ missing: missing() }), works_now: { band: '40m', region: 'EU', live: 9 } });
+        const at = 1798100000_000;
+        expect(currentNoShow(data, at, at + NO_SHOW_STALE_MS)).toBe(data);
+        const old = currentNoShow(data, at, at + NO_SHOW_STALE_MS + 1);
+        expect(old).toMatchObject({ state: 'storm', sign: true, works_now: null });
+        expect(old.paths.missing).toEqual([]);
+        expect(allText(noShowSection(old, 'en'))).toMatch(/no fresh answer/);
+        expect(currentNoShow(data, at, storm.until * 1000 + 1)).toMatchObject({ state: 'blind', sign: false });
+        const noStorm = answer({ state: 'no_show', sign: true });
+        expect(currentNoShow(noStorm, at, at + NO_SHOW_STALE_MS + 1)).toMatchObject({ state: 'blind', sign: false });
+    });
+});
