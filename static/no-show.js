@@ -9,6 +9,12 @@ import { WSPR_REGION_NAMES } from './utils.js';
 // An answer older than this no longer says anything about paths.
 export const NO_SHOW_STALE_MS = 5 * 60_000;
 
+// Stands in for the answer while none arrived; receivedAt is then the first try.
+export const NO_ANSWER = {
+    state: 'blind', sign: false, not_your_radio: false, storm: { active: false },
+    paths: { status: 'blind', reason: 'stale', usual: 0, looks_normal: false, missing: [] },
+};
+
 const REGIONS_DE = {
     EU: 'Europa', NA: 'Nordamerika', SA: 'Südamerika', AF: 'Afrika', AS: 'Asien',
     JA: 'Japan', OC: 'Ozeanien', VK: 'Australien', KH6: 'Hawaii', CAR: 'Karibik', AN: 'Antarktis',
@@ -23,18 +29,21 @@ const TEXT = {
             storm: 'Magnetic storm. Do not blame your radio yet',
             uncertain: 'Something is missing',
             blind: 'I cannot see right now',
-            too_little: 'Too quiet around you to judge',
+            too_little: 'I cannot judge your paths',
         },
         storm: (s, when) => `Magnetic storm: ${s.index} ${s.value}, ${when}.`,
-        stormWarns: 'Long paths on the lower bands can fail, and they can fail fast.',
+        stormWarns: 'Long paths on the lower bands can fail in the next hours, and they can fail fast.',
         stormContext: 'The storm can be the reason. I cannot prove it.',
         looksNormal: 'So far the usual paths from your area look normal.',
         severalMissing: 'Paths that are here almost every day are missing on several bands.',
         notCertain: 'Not certain yet. A gap like this can be chance.',
-        less: (r, live, usual) => `${r}: ${live} reports, usually ${usual}`,
+        areaQuiet: 'Nearly everything from your area is gone, short paths too. That can be the bands. It can also be one busy station that stopped. Make sure that it is not yours.',
+        less: (r, live, usual) => `${r}: ${live} ${live === 1 ? 'report' : 'reports'}, usually ${usual}`,
         closed: (r, usual) => `${r}: closed, usually ${usual}. The beacons fail too`,
+        to: (code) => (['CAR'].includes(code) ? `the ${WSPR_REGION_NAMES[code]}` : TEXT.en.region(code)),
         works: (band, r, live) => `${band} to ${r} works now (${live} reports). Go there.`,
         next: (band, r, at, storm) => `${band} to ${r} usually opens at about ${at}${storm ? ', if the storm lets it' : ''}.`,
+        noAlmanac: 'I know no path that works now, and I cannot look up the next opening.',
         nothing: 'I know no path that works now and no opening in the next hours. Go to bed.',
         blind: {
             history: 'I cannot read my records, so I do not know which paths are missing.',
@@ -42,6 +51,8 @@ const TEXT = {
             feed: 'The report feed is late or broken, so I do not know which paths are missing.',
         },
         tooLittle: 'There are too few reports from your area at this hour. I do not know what is normal here, so I do not say that the bands are fine.',
+        noSquare: 'I do not know exactly where you are. Enter a locator, then I can look at your paths.',
+        shortHistory: 'I have less than ten days of records. I do not know yet what is normal here.',
         source: 'Magnetic index:',
         sign: { storm: 'Horst-Kevin warns: magnetic storm. Open his panel', no_show: 'Horst-Kevin says: it is probably not your radio. Open his panel' },
     },
@@ -53,18 +64,21 @@ const TEXT = {
             storm: 'Magnetsturm. Schimpf noch nicht auf dein Funkgerät',
             uncertain: 'Da fehlt etwas',
             blind: 'Ich sehe gerade nichts',
-            too_little: 'Zu ruhig bei dir für ein Urteil',
+            too_little: 'Über deine Wege kann ich nichts sagen',
         },
         storm: (s, when) => `Magnetsturm: ${s.index} ${String(s.value).replace('.', ',')}, ${when}.`,
-        stormWarns: 'Weite Wege auf den unteren Bändern können ausfallen, und zwar schnell.',
+        stormWarns: 'Weite Wege auf den unteren Bändern können in den nächsten Stunden ausfallen, und zwar schnell.',
         stormContext: 'Der Sturm kann der Grund sein. Beweisen kann ich es nicht.',
         looksNormal: 'Bisher sehen die üblichen Wege aus deiner Gegend normal aus.',
         severalMissing: 'Wege, die sonst fast jeden Tag da sind, fehlen auf mehreren Bändern.',
         notCertain: 'Noch nicht sicher. So eine Lücke kann Zufall sein.',
-        less: (r, live, usual) => `${r}: ${live} Meldungen, sonst ${usual}`,
+        areaQuiet: 'Aus deiner Gegend fehlt fast alles, auch die kurzen Wege. Das können die Bänder sein. Es kann aber auch eine fleißige Station sein, die gerade aus ist. Schau nach, ob es deine ist.',
+        less: (r, live, usual) => `${r}: ${live} ${live === 1 ? 'Meldung' : 'Meldungen'}, sonst ${usual}`,
         closed: (r, usual) => `${r}: Band ist zu, sonst ${usual}. Baken fehlen auch`,
-        works: (band, r, live) => `${band} nach ${r} geht jetzt (${live} Meldungen). Ab dahin.`,
-        next: (band, r, at, storm) => `${band} nach ${r} öffnet meist gegen ${at}${storm ? ', falls der Sturm es zulässt' : ''}.`,
+        to: (code) => (['CAR', 'AN'].includes(code) ? `in die ${REGIONS_DE[code]}` : `nach ${TEXT.de.region(code)}`),
+        works: (band, r, live) => `${band} ${r} geht jetzt (${live} Meldungen). Ab dahin.`,
+        next: (band, r, at, storm) => `${band} ${r} öffnet meist gegen ${at}${storm ? ', falls der Sturm es zulässt' : ''}.`,
+        noAlmanac: 'Ich kenne keinen Weg, der jetzt geht. Die nächste Öffnung kann ich gerade nicht nachsehen.',
         nothing: 'Ich kenne keinen Weg, der jetzt geht, und keine Öffnung in den nächsten Stunden. Geh ins Bett.',
         blind: {
             history: 'Ich komme nicht an meine Aufzeichnungen. Welche Wege fehlen, weiß ich nicht.',
@@ -72,6 +86,8 @@ const TEXT = {
             feed: 'Die Meldungen kommen zu spät oder gar nicht. Welche Wege fehlen, weiß ich nicht.',
         },
         tooLittle: 'Aus deiner Gegend kommen um diese Zeit zu wenige Meldungen. Was hier normal ist, weiß ich nicht. Also sage ich auch nicht, dass alles gut ist.',
+        noSquare: 'Ich weiß nicht genau, wo du bist. Gib einen Locator ein, dann sehe ich mir deine Wege an.',
+        shortHistory: 'Ich habe erst Aufzeichnungen von weniger als zehn Tagen. Was hier normal ist, weiß ich noch nicht.',
         source: 'Magnetindex:',
         sign: { storm: 'Horst-Kevin warnt: Magnetsturm. Öffne sein Fenster', no_show: 'Horst-Kevin sagt: Es liegt wohl nicht an deinem Funkgerät. Öffne sein Fenster' },
     },
@@ -86,6 +102,8 @@ const TEXT = {
  */
 export function currentNoShow(data, receivedAt, now) {
     if (!data) return null;
+    // This server has never answered, or not for this place.
+    if (data === NO_ANSWER) return now - receivedAt > NO_SHOW_STALE_MS ? NO_ANSWER : null;
     if (now - receivedAt <= NO_SHOW_STALE_MS) return data;
     const active = Boolean(data.storm?.active) && now < (data.storm.until || 0) * 1000;
     return {
@@ -120,7 +138,7 @@ export function noShowSection(data, lang) {
         lines.push(data.state === 'no_show' ? t.stormContext : t.stormWarns);
     }
     if (paths.status === 'blind') lines.push(t.blind[paths.reason] || t.blind.feed);
-    if (paths.status === 'too_little') lines.push(t.tooLittle);
+    if (paths.status === 'too_little') lines.push({ no_square: t.noSquare, short_history: t.shortHistory }[paths.reason] || t.tooLittle);
     if (paths.looks_normal) lines.push(t.looksNormal);
 
     const missing = (paths.missing || []).map((b) => ({
@@ -131,12 +149,12 @@ export function noShowSection(data, lang) {
         }),
     }));
     if (missing.length) {
-        if (data.state !== 'no_show') outro.push(t.notCertain);
+        if (data.state !== 'no_show') outro.push(paths.area_quiet ? t.areaQuiet : t.notCertain);
         const w = data.works_now;
         const n = data.next_opening;
-        if (w) outro.push(t.works(w.band, t.region(w.region), w.live));
-        else if (n) outro.push(t.next(n.band, t.region(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
-        else outro.push(t.nothing);
+        if (w) outro.push(t.works(w.band, t.to(w.region), w.live));
+        else if (n) outro.push(t.next(n.band, t.to(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
+        else outro.push(data.openings_unknown ? t.noAlmanac : t.nothing);
     }
     return { title: t.titles[data.state], lines, missing, outro, source: active ? t.source : '', sourceName: active ? storm.source || '' : '' };
 }

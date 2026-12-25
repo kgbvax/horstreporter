@@ -29,6 +29,20 @@ func TestGeomagStormAt(t *testing.T) {
 		{"Hp30 after the last Kp", &geomagSeries{Kp: []geomagSample{kp(12, 3)}, Hp30: []geomagSample{kp(15.5, 5)}, FetchedAt: h(16)}, h(16), true, true, "Hp30"},
 		{"Hp30 inside a published Kp", &geomagSeries{Kp: []geomagSample{kp(12, 4)}, Hp30: []geomagSample{kp(13, 5)}, FetchedAt: h(16)}, h(16), true, false, ""},
 	}
+	cases = append(cases, []struct {
+		name   string
+		g      *geomagSeries
+		now    int64
+		avail  bool
+		active bool
+		index  string
+	}{
+		{"Hp30 inside a running Kp", &geomagSeries{Kp: []geomagSample{kp(21, 4.333)}, Hp30: []geomagSample{kp(21.5, 5.333)}, FetchedAt: h(22.1)}, h(22.1), true, true, "Hp30"},
+		{"a running Kp at storm level", &geomagSeries{Kp: []geomagSample{kp(21, 5)}, FetchedAt: h(22.1)}, h(22.1), true, true, "Kp"},
+	}...)
+	if running := (&geomagSeries{Kp: []geomagSample{kp(21, 5)}, FetchedAt: h(22)}).stormAt(h(22)); running.To != h(22) {
+		t.Errorf("a running interval must not end in the future: %+v", running)
+	}
 	for _, c := range cases {
 		got := c.g.stormAt(c.now)
 		if got.Available != c.avail || got.Active != c.active || got.Index != c.index {
@@ -68,8 +82,8 @@ func TestPollGeomag(t *testing.T) {
 	if err := pollGeomag(srv.Client(), 2000); err == nil {
 		t.Error("a failed Hp30 read must be reported")
 	}
-	if g := geomagLatest.Load(); g.FetchedAt != 2000 || len(g.Kp) != 1 {
-		t.Errorf("a good Kp answer is kept without Hp30: %+v", g)
+	if g := geomagLatest.Load(); g.FetchedAt != 2000 || len(g.Kp) != 1 || len(g.Hp30) != 1 {
+		t.Errorf("a failed Hp30 read keeps the new Kp and the old Hp30: %+v", g)
 	}
 	status["Kp"] = 503
 	if err := pollGeomag(srv.Client(), 3000); err == nil {

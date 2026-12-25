@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { currentNoShow, noShowSection, noShowSignLabel, NO_SHOW_STALE_MS } from './no-show.js';
+import { NO_ANSWER, currentNoShow, noShowSection, noShowSignLabel, NO_SHOW_STALE_MS } from './no-show.js';
 
 const storm = { available: true, active: true, index: 'Kp', value: 5.3, from: 1798081200, to: 1798092000, until: 1798178400, source: 'GFZ Potsdam' };
 const missing = (closed = false) => [
@@ -73,6 +73,41 @@ describe('noShowSection', () => {
             expect(en).not.toBe(de);
             expect(`${en}${de}`).not.toMatch(/undefined|NaN/);
         }
+    });
+});
+
+describe('honest limits', () => {
+    const uncertain = (over) => answer({ state: 'uncertain', paths: paths({ missing: missing() }), ...over });
+
+    it('does not clear the radio when the whole area went quiet', () => {
+        const s = allText(noShowSection(uncertain({ paths: paths({ missing: missing(), area_quiet: true }) }), 'en'));
+        expect(s).toMatch(/one busy station that stopped/);
+        expect(s).not.toMatch(/not your radio/);
+    });
+
+    it('does not call an unread Almanac "no opening"', () => {
+        const s = allText(noShowSection(uncertain({ openings_unknown: true }), 'en'));
+        expect(s).toMatch(/cannot look up/);
+        expect(s).not.toMatch(/Go to bed/);
+    });
+
+    it('asks for a locator when the place is not known', () => {
+        const little = (reason) => allText(noShowSection(answer({ state: 'too_little', paths: paths({ status: 'too_little', reason }) }), 'en'));
+        expect(little('no_square')).toMatch(/Enter a locator/);
+        expect(little('short_history')).toMatch(/ten days/);
+        expect(little('')).toMatch(/too few reports/);
+    });
+
+    it('uses the singular and the article of a region', () => {
+        const one = [{ band: '30m', regions: [{ region: 'NA', live: 1, usual: 12, closed: false }] }];
+        const data = uncertain({ paths: paths({ missing: one }), works_now: { band: '20m', region: 'CAR', live: 30 } });
+        expect(allText(noShowSection(data, 'de'))).toMatch(/1 Meldung, sonst 12[^]*20m in die Karibik geht jetzt/);
+        expect(allText(noShowSection(data, 'en'))).toMatch(/1 report, usually 12[^]*20m to the Caribbean works now/);
+    });
+
+    it('says that he cannot see when the server never answered', () => {
+        expect(currentNoShow(NO_ANSWER, 0, NO_SHOW_STALE_MS)).toBeNull();
+        expect(allText(noShowSection(currentNoShow(NO_ANSWER, 0, NO_SHOW_STALE_MS + 1), 'en'))).toMatch(/no fresh answer/);
     });
 });
 

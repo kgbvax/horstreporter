@@ -19,6 +19,17 @@ import (
 //	Kp.json, Hp30.json answers of the GFZ service for the same days
 //
 // The live window of a replayed half hour is that half hour itself.
+func missesRegion(r noShowResponse, region string) bool {
+	for _, b := range r.Paths.Missing {
+		for _, p := range b.Regions {
+			if p.Region == region {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestNoShowReplay(t *testing.T) {
 	dir := os.Getenv("HORST_NO_SHOW_REPLAY")
 	if dir == "" {
@@ -101,7 +112,7 @@ func TestNoShowReplay(t *testing.T) {
 			if day == 20811 && storm.Active && now <= unixAt(day, 17, 0) {
 				signBefore17 = true
 			}
-			if day == 20811 && now > unixAt(day, 17, 0) && got.State == noShowActive && messageAt == 0 {
+			if day == 20811 && now > unixAt(day, 17, 0) && got.State == noShowActive && missesRegion(got, "NA") && messageAt == 0 {
 				messageAt = now
 			}
 			if day != 20811 {

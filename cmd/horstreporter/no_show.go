@@ -28,6 +28,7 @@ const (
 	noShowOpenShare      = 0.9
 	noShowMissingShare   = 0.2
 	noShowFeedMinShare   = 0.6 // of the world's usual reports; below it the feed is broken
+	noShowAreaMinShare   = 0.4 // of the area's usual reports; below it the area itself went quiet
 	noShowStormBands     = 2   // missing bands to one region during a storm
 	noShowSustainedBands = 3   // missing bands with or without a storm ...
 	noShowSustainedSlots = 3   // ... in this many complete half hours
@@ -74,9 +75,10 @@ type noShowPaths struct {
 	// Reason) or too_little (no usual path at this hour, which includes less
 	// than 10 days of history, or no known square for the QTH).
 	Status      string       `json:"status"`
-	Reason      string       `json:"reason,omitempty"` // feed_late | feed_low | history
+	Reason      string       `json:"reason,omitempty"` // feed_late | feed_low | history | short_history | no_square
 	Usual       int          `json:"usual"`
 	LooksNormal bool         `json:"looks_normal"`
+	AreaQuiet   bool         `json:"area_quiet"` // most of the area's usual reports are gone: no statement about the radio
 	Missing     []noShowBand `json:"missing"`
 }
 
@@ -106,6 +108,9 @@ type noShowResponse struct {
 	Paths          noShowPaths    `json:"paths"`
 	WorksNow       *noShowOption  `json:"works_now,omitempty"`
 	NextOpening    *noShowOpening `json:"next_opening,omitempty"`
+	// OpeningsUnknown: the Almanac was not readable, so a missing next_opening
+	// does not mean that there is none.
+	OpeningsUnknown bool `json:"openings_unknown,omitempty"`
 }
 
 // noShowHistory holds the area's half-hour counts per path and the world's
@@ -261,14 +266,20 @@ func evaluateNoShow(in noShowInput) noShowResponse {
 	if base.world > 0 && in.LiveWorld < noShowFeedMinShare*base.world {
 		return quiet(noShowBlind, "feed_low")
 	}
+	if len(base.days) < noShowMinHistoryDays {
+		return quiet(noShowTooLittle, "short_history")
+	}
 	if len(base.usual) == 0 {
 		return quiet(noShowTooLittle, "")
 	}
 
 	missing := map[propIntelCellKey]bool{}
 	healthy := 0
+	areaLive, areaUsual := 0.0, 0.0
 	for k := range base.usual {
 		live := float64(in.Live[k])
+		areaLive += live
+		areaUsual += base.median[k]
 		if live <= noShowMissingShare*base.median[k] {
 			missing[k] = true
 		}
@@ -279,6 +290,10 @@ func evaluateNoShow(in noShowInput) noShowResponse {
 	out.Paths.Status, out.Paths.Usual = noShowPathsOK, len(base.usual)
 	out.Paths.LooksNormal = len(missing) == 0 && float64(healthy) >= noShowNormalShare*float64(len(base.usual))
 
+	// When nearly everything is gone, short paths too, one busy station that
+	// stopped explains it as well as the bands do, and it can be the operator's
+	// own. Then the radio is not cleared.
+	out.Paths.AreaQuiet = areaLive < noShowAreaMinShare*areaUsual
 	perRegion := map[string]int{}
 	regions := map[string]bool{}
 	for k := range missing {
@@ -290,7 +305,7 @@ func evaluateNoShow(in noShowInput) noShowResponse {
 		stormNoShow = stormNoShow || (in.Storm.Active && n >= noShowStormBands)
 	}
 	switch {
-	case stormNoShow || in.History.sustained(missing, in.Now):
+	case !out.Paths.AreaQuiet && (stormNoShow || in.History.sustained(missing, in.Now)):
 		out.State, out.Sign, out.NotYourRadio = noShowActive, true, true
 	case in.Storm.Active:
 		out.State, out.Sign = noShowStormOnly, true
@@ -418,11 +433,15 @@ func noShowWorldTotal(history []MQTTMessage, from, to int64) float64 {
 			continue
 		}
 		sl, rl := strings.TrimSpace(m.SL), strings.TrimSpace(m.RL)
-		if regions.get(sl) < 0 || regions.get(rl) < 0 {
-			continue // a key needs a square at one end and a region at the other
+		// A key needs a square at one end and a region at the other.
+		_, _, okS := maidenhead.SquareXYFold(sl)
+		_, _, okR := maidenhead.SquareXYFold(rl)
+		fromS := okS && regions.get(rl) >= 0
+		fromR := okR && regions.get(sl) >= 0
+		if fromS {
+			n++
 		}
-		n++
-		if !strings.EqualFold(sl[:4], rl[:4]) {
+		if fromR && !(fromS && strings.EqualFold(sl[:4], rl[:4])) {
 			n++
 		}
 	}

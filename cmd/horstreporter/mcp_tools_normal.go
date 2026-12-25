@@ -491,7 +491,7 @@ type mcpUnusualOut struct {
 // tell that a dead band is probably not the operator's station.
 var mcpUnusualPriority = map[string]int{
 	"no_show": -2, "storm": -1,
-	"surprise": 0, "dx_surge": 1, "path_surge": 2, "rising": 3, "band_busy": 4, "silent": 5, "band_quiet": 6,
+	"surprise": 0, "dx_surge": 1, "path_surge": 2, "rising": 3, "band_busy": 4, "silent": 5, "path_missing": 5, "band_quiet": 6,
 }
 
 const mcpHFBands = "160m,80m,60m,40m,30m,20m,17m,15m,12m,10m,6m"
@@ -547,6 +547,9 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 	if noShow != nil {
 		out.NoShow = noShow
 		out.Items = append(out.Items, noShowItems(noShow)...)
+		if noShow.Paths.Status == noShowBlind {
+			out.Warnings = append(out.Warnings, "usual paths cannot be judged ("+noShow.Paths.Reason+"): low activity can be a feed fault")
+		}
 	}
 	flagged := map[string]bool{}
 	if hot != nil {
@@ -620,6 +623,9 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 		out.Items = []mcpUnusualItem{}
 	}
 	out.Summary = unusualSummary(qth, out.Items, out.Context.FeedLagSeconds)
+	if noShow != nil && noShow.Paths.Status == noShowBlind {
+		out.Summary += " The usual paths cannot be judged now, so low activity can be a feed fault."
+	}
 	return out, nil
 }
 
@@ -632,7 +638,7 @@ func noShowItems(n *noShowResponse) []mcpUnusualItem {
 			"magnetic storm: %s %.1f from %s to %s UTC (%s); long paths on the lower bands can fail",
 			n.Storm.Index, n.Storm.Value, time.Unix(n.Storm.From, 0).UTC().Format("2 Jan 15:04"), time.Unix(n.Storm.To, 0).UTC().Format("15:04"), n.Storm.Source)})
 	}
-	if n.State != noShowActive {
+	if len(n.Paths.Missing) == 0 {
 		return items
 	}
 	names := regionDisplayNames()
@@ -648,7 +654,16 @@ func noShowItems(n *noShowResponse) []mcpUnusualItem {
 		}
 		parts = append(parts, b.Band+" to "+strings.Join(to, ", "))
 	}
-	return append(items, mcpUnusualItem{Kind: "no_show", Reason: "usual paths are missing on several lower bands, probably not the operator's radio: " + strings.Join(parts, "; ")})
+	list := strings.Join(parts, "; ")
+	switch {
+	case n.State == noShowActive:
+		return append(items, mcpUnusualItem{Kind: "no_show", Reason: "usual paths are missing on several lower bands, probably not the operator's radio: " + list})
+	case n.Paths.AreaQuiet:
+		list = "nearly all usual reports of this area are gone; the bands or one busy local station that stopped can explain it: " + list
+	default:
+		list = "usual paths far below normal, not certain: " + list
+	}
+	return append(items, mcpUnusualItem{Kind: "path_missing", Reason: list})
 }
 
 func unusualSummary(qth string, items []mcpUnusualItem, lag int64) string {

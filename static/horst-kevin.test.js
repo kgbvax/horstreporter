@@ -691,6 +691,8 @@ describe('initHorstKevin', () => {
         expect(document.querySelector('.hk-panel-body').firstElementChild.className).toContain('hk-no-show');
         expect(document.querySelector('.hk-no-show').textContent).toMatch(/look normal/);
         expect(button.hidden).toBe(true);
+        expect(document.activeElement).toBe(document.querySelector('.hk-panel'));
+        expect(document.querySelector('[role="status"]').textContent).toMatch(/magnetic storm/);
 
         // No answer for more than five minutes: the storm stays, the paths go.
         up = false;
@@ -698,8 +700,9 @@ describe('initHorstKevin', () => {
         expect(avatar.classList.contains('is-warning')).toBe(true);
         expect(document.querySelector('.hk-no-show').textContent).not.toMatch(/look normal/);
 
-        // Another place: the old answer is gone at once.
+        // Another place: the old answer is gone at once, also while the new one is on its way.
         qth = 'JM19';
+        fetchMock.mockImplementation(() => new Promise(() => {}));
         await vi.advanceTimersByTimeAsync(P);
         expect(avatar.classList.contains('is-warning')).toBe(false);
         expect(document.querySelector('.hk-no-show')).toBeNull();

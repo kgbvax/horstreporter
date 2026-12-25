@@ -22,7 +22,7 @@
 
 import { bandColors } from './utils.js';
 import { fetchHotBands } from './hot-bands-client.js';
-import { currentNoShow, noShowSection, noShowSignLabel } from './no-show.js';
+import { NO_ANSWER, currentNoShow, noShowSection, noShowSignLabel } from './no-show.js';
 
 export const TUNING = {
     POLL_MS: 30_000,
@@ -990,8 +990,14 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     const signButton = document.createElement('button');
     signButton.type = 'button';
     signButton.className = 'hk-sign hk-sign-button';
+    signButton.setAttribute('aria-haspopup', 'dialog');
     signButton.hidden = true;
     layer.prepend(signButton);
+    // Tells a screen reader about a new sign; silent for everybody else.
+    const signStatus = document.createElement('span');
+    signStatus.className = 'visually-hidden';
+    signStatus.setAttribute('role', 'status');
+    layer.append(signStatus);
 
     let params;
     try {
@@ -1174,6 +1180,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         signButton.title = label;
         signButton.setAttribute('aria-label', label);
         if (label) avatar.title = label;
+        if (signStatus.textContent !== label) signStatus.textContent = label;
         schedulePosition();
         return Boolean(label);
     }
@@ -1267,6 +1274,8 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         return day ? `${day} ${hm}` : hm;
     }
 
+    let panelHtml = '';
+
     function noShowHtml(now) {
         const s = noShowSection(currentNoShow(noShow.data, noShow.receivedAt, now), lang);
         if (!s) return '';
@@ -1302,7 +1311,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
                 <span class="hk-chips">${outcomeChip(u, r.outcome)}${youChip(u, r.you)}</span>
             </li>`).join('');
 
-        panel.querySelector('.hk-panel-body').innerHTML = `${noShowHtml(now)}
+        const html = `${noShowHtml(now)}
             <section class="hk-section">
                 <p class="hk-intro">${escapeHtml(u.intro)}</p>
                 <div class="hk-stats">
@@ -1316,6 +1325,9 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
                 <h4>${escapeHtml(u.recentTitle)}</h4>
                 ${rows ? `<ul class="hk-list">${rows}</ul>` : `<p class="hk-muted hk-empty">${escapeHtml(u.noCalls)}</p>`}
             </section>`;
+        if (html === panelHtml) return; // keep the focus on a link in the body
+        panelHtml = html;
+        panel.querySelector('.hk-panel-body').innerHTML = html;
     }
 
     function togglePanel(force) {
@@ -1353,8 +1365,13 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         if (document.visibilityState === 'hidden') return; // nobody sees the sign
         const now = Date.now();
         if (noShow.qth === qth && now - noShow.fetchedAt < TUNING.NO_SHOW_REFRESH_MS) return;
-        if (noShow.qth !== qth) noShow.data = null; // another place, another answer
-        noShow.qth = qth;
+        if (noShow.qth !== qth) {
+            // Another place: the old answer goes at once, not when the new one is here.
+            noShow.data = null;
+            noShow.qth = qth;
+            setMood();
+            renderPanel();
+        }
         noShow.fetchedAt = now;
         if (qth) {
             try {
@@ -1366,6 +1383,12 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
                 noShow.receivedAt = Date.now();
             } catch (err) {
                 if (traceOn) console.log('[hk-trace] no_show unavailable:', err?.message || err);
+                if (noShow.qth !== qth) return;
+                noShow.fetchedAt = 0; // try again at the next poll
+                if (!noShow.data) {
+                    noShow.data = NO_ANSWER;
+                    noShow.receivedAt = now;
+                }
             }
         }
         setMood();
@@ -1447,7 +1470,14 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     // ── wiring ───────────────────────────────────────────────────────────────
 
     avatar.addEventListener('click', () => togglePanel());
-    signButton.addEventListener('click', () => togglePanel(true));
+    let openedFromSign = false;
+    signButton.addEventListener('click', () => {
+        togglePanel(true);
+        // The button hides while the panel is open: the focus moves into it.
+        openedFromSign = true;
+        panel.tabIndex = -1;
+        panel.focus({ preventScroll: true });
+    });
     bubbleAct.addEventListener('click', () => {
         const band = bubbleAct.dataset.band;
         if (band && typeof onBandSwitch === 'function' && onBandSwitch(band) === true) {
@@ -1464,7 +1494,14 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     });
 
     panel.addEventListener('click', (e) => {
-        if (e.target.closest('.hk-panel-close')) togglePanel(false);
+        if (e.target.closest('.hk-panel-close')) {
+            togglePanel(false);
+            if (openedFromSign) {
+                openedFromSign = false;
+                positionLayer();
+                (signButton.hidden ? avatar : signButton).focus({ preventScroll: true });
+            }
+        }
     });
     panel.addEventListener('change', (e) => {
         if (e.target.classList.contains('hk-meanness')) {

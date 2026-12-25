@@ -58,8 +58,9 @@ type geomagStorm struct {
 }
 
 // stormAt decides the storm state. An interval counts while its end is less
-// than 24 hours ago. Hp30 counts only after the newest published Kp interval:
-// once Kp is out, it decides for its three hours.
+// than 24 hours ago. GFZ publishes a preliminary Kp for the interval that still
+// runs and corrects it until the end: at storm level it counts at once, below
+// it Hp30 still decides. A complete Kp interval decides for its three hours.
 func (g *geomagSeries) stormAt(now int64) geomagStorm {
 	if g == nil || now-g.FetchedAt > geomagMaxAgeSec || len(g.Kp) == 0 {
 		return geomagStorm{}
@@ -76,12 +77,14 @@ func (g *geomagSeries) stormAt(now int64) geomagStorm {
 		}
 		peak = s.Value
 		out.Active, out.Index, out.Value, out.Source = true, index, r1(s.Value), geomagSource
-		out.From, out.To = s.Start, s.Start+length
+		out.From, out.To = s.Start, min(s.Start+length, now)
 	}
 	var kpEnd int64
 	for _, s := range g.Kp {
 		take("Kp", s, geomagKpSec)
-		kpEnd = max(kpEnd, s.Start+geomagKpSec)
+		if end := s.Start + geomagKpSec; end <= now {
+			kpEnd = max(kpEnd, end)
+		}
 	}
 	for _, s := range g.Hp30 {
 		if s.Start >= kpEnd {
@@ -131,8 +134,8 @@ func fetchGeomagIndex(client *http.Client, index string, now int64) ([]geomagSam
 	return out, nil
 }
 
-// pollGeomag replaces the series when Kp arrives. Hp30 is only the bridge to
-// the next Kp value, so its failure does not discard a good Kp answer.
+// pollGeomag replaces the series when Kp arrives. If only Hp30 fails, its old
+// values stay: a storm that only Hp30 shows must not end with one bad read.
 func pollGeomag(client *http.Client, now int64) error {
 	kp, err := fetchGeomagIndex(client, "Kp", now)
 	if err != nil {
@@ -142,6 +145,9 @@ func pollGeomag(client *http.Client, now int64) error {
 		return fmt.Errorf("Kp: no values")
 	}
 	hp, err := fetchGeomagIndex(client, "Hp30", now)
+	if old := geomagLatest.Load(); err != nil && old != nil {
+		hp = old.Hp30
+	}
 	geomagLatest.Store(&geomagSeries{Kp: kp, Hp30: hp, FetchedAt: now})
 	return err
 }
@@ -151,6 +157,10 @@ func runGeomagPoller() {
 	for {
 		if err := pollGeomag(client, time.Now().Unix()); err != nil {
 			logInfo("Magnetic index poll failed: %v", err)
+		}
+		if geomagLatest.Load() == nil {
+			time.Sleep(time.Minute) // no value yet: do not wait for the full interval
+			continue
 		}
 		time.Sleep(geomagPollInterval)
 	}

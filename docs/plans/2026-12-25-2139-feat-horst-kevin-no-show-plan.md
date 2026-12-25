@@ -55,7 +55,7 @@ In the operator's words, information that comes 90 minutes later is worthless.
 - **Usual path:** a lower band to one far-end region that had at least 10 reports in the median of the previous 14 days at the same half hour, and that was open (at least 3 reports) on at least 90% of those days.
 - **Missing path:** a usual path that now has at most 20% of that median.
 - **Storm:** Kp 5 or more in the last 24 hours. Kp 5 starts at the published value 4.667 ("5-").
-  Kp covers three hours and is published after they end. For the hours that Kp does not cover yet, the half-hour index Hp30 counts instead, on the same scale.
+  Kp covers three hours. GFZ publishes a preliminary value while they run and corrects it until they end. At storm level the preliminary value counts at once. For the hours without a complete Kp interval, the half-hour index Hp30 also counts, on the same scale.
 
 These values are the tested starting point. The replay in the success criteria can change them.
 
@@ -227,7 +227,8 @@ The evaluation decides in this order:
 
 - The storm rule is proven on one storm. The replay test (U2) stays in the repository, so later data can be checked with the shipped code.
 - A path near the 20% limit can switch the message at each update. A second limit for "back" would need stored state or more test data.
-- Hp30 can start a storm that the later Kp value takes back. The sign then ends.
+- Hp30 or a preliminary Kp can start a storm that the final Kp value takes back. The sign then ends.
+- The rule counts reports, not stations. If the usual paths of the area together have less than 40% of their usual reports, the answer does not clear the radio (`area_quiet`). During the storm of 24 December, the lowest value in a half hour with two or more missing paths was 44%. The limit thus has a small margin and is based on one storm.
 - A much stronger storm can push the world total below the 60% guard. He then says that he cannot see, and the storm sign stays.
 - The endpoint adds one scan of 30 minutes of history per area. The answer is cached for 20 seconds per area, and the browser asks at most once per minute.
 

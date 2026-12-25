@@ -329,19 +329,22 @@ rather than treat absence from `recommendations` as "closed".
 ### `GET /api/no_show`: magnetic storm and missing usual paths
 
 Params: `qth` (required, locator or callsign). The area is always the 3×3
-squares around the QTH: `surroundings` and `rings` have no effect. Horst-Kevin
-and the MCP tool `whats_unusual` read this answer.
+squares around the QTH: `surroundings` and `rings` have no effect. A callsign
+resolves to the center of its country only. That is not the place of the
+operator, so the answer then has the storm part only. Horst-Kevin and the MCP
+tool `whats_unusual` read this answer.
 
 A **usual path** is one of 80m, 60m, 40m, 30m, 20m to one far-end region with a
 median of at least 10 PSKReporter reports in this half hour of the day in the
-last 14 days, and at least 3 reports on 90% of them. It is **missing** when the
+last 14 days, and at least 3 reports on 90% of them. Days on which the feed was
+broken do not count, and at least 10 days are necessary. A path is **missing** when the
 last 30 minutes have at most 20% of that median.
 
 Response: `{qth, grid4?, generated_at, feed_lag_seconds, window_minutes, state,
 sign, not_your_radio, storm: {available, active, index?, value?, from?, to?,
-until?, source?}, paths: {status, reason?, usual, looks_normal, missing:
+until?, source?}, paths: {status, reason?, usual, looks_normal, area_quiet, missing:
 [{band, regions: [{region, live, usual, closed}]}]}, works_now?: {band, region,
-live}, next_opening?: {band, region, start (UTC), starts_in_min}}`.
+live}, next_opening?: {band, region, start (UTC), starts_in_min}, openings_unknown?}`.
 
 | `state` | Meaning | `sign` |
 |---|---|---|
@@ -350,20 +353,27 @@ live}, next_opening?: {band, region, start (UTC), starts_in_min}}`.
 | `uncertain` | at least one path is missing | false |
 | `clear` | no usual path is missing | false |
 | `blind` | the feed is more than 10 minutes late or below 60% of its usual world total, or the history is not readable (`paths.reason`: `feed_late`, `feed_low`, `history`) | false |
-| `too_little` | the area has no usual path at this hour | false |
+| `too_little` | the area has no usual path at this hour, or `paths.reason` is `short_history` (less than 10 days of records) or `no_square` (the exact square is not known) | false |
 
 `paths.status` is `ok`, `blind` or `too_little` in every state, so a `storm`
 answer also tells whether the paths could be judged. `closed` is true only when
 WSPR beacons are active at both ends and no report of any source crosses.
+`area_quiet` is true when the usual paths together have less than 40% of their
+usual reports. One busy station that stopped can cause that, so the state is then
+never `no_show`. `openings_unknown` is true when the Almanac was not readable, so
+a missing `next_opening` does not mean that there is none.
 
 A storm is Kp 5 or more (published value ≥ 4.66) in the last 24 hours. The
-half-hour index Hp30 counts for the hours that Kp does not cover yet. The server
+half-hour index Hp30 counts for the hours without a complete Kp interval. GFZ also
+publishes a preliminary Kp for the interval that still runs: it counts when it is
+at storm level. The server
 polls both every 10 minutes from GFZ Potsdam (`https://kp.gfz.de`, CC BY 4.0;
 no operator data is sent). `-geomag-enable=false` turns the poll off:
 `storm.available` is then false and the path rules still work. The index also
 counts as not available when no poll succeeded for 6 hours.
 
-One answer per area is reused for up to 20 seconds.
+One answer per area is reused for up to 20 seconds. At most 3 areas are evaluated
+at once. A request that gets no answer within 15 seconds returns 503.
 
 ### `GET /api/prop_intel`: propagation intelligence nowcast (v1, frozen)
 
@@ -916,7 +926,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 |---|---|---|
 | `band_conditions` | each band vs its own normal (activity, reach, trend) | `dx_conditions` |
 | `path_conditions` | band x far-end region vs normal, open flags, silent paths | `prop_intel/v2` from-here, `silent=1` |
-| `whats_unusual` | one ranked list: no_show, storm, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
+| `whats_unusual` | one ranked list: no_show, storm, path_missing, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
 | `today_vs_typical` | usual openings now and in the next hours vs live | `almanac`, `prop_intel/v2` |
 | `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
 | `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |

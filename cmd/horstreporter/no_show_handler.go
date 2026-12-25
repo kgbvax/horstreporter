@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"horstreporter/internal/maidenhead"
 )
 
 const (
@@ -39,18 +37,43 @@ func (m *noShowWorldMemo) total(history []MQTTMessage, from, now int64) float64 
 	return m.value
 }
 
+// noShowSlots limits the evaluations of different areas that run at once: each
+// one reads the history from Postgres and walks the live window.
+var noShowSlots = make(chan struct{}, 3)
+
 // noShowGrid resolves a locator or a callsign to its 4-character square, ""
-// when the place is not known.
+// when the place is not known. The centre of a callsign's country is not the
+// operator's place, so it does not count.
 func noShowGrid(qth string) string {
-	if maidenhead.IsLocator(qth) {
+	if validAlmanacLocator(qth) {
 		return qth[:4]
 	}
 	if s := almanacSvc; s != nil && s.resolve != nil {
-		if area, err := s.resolve(qth); err == nil {
+		if area, err := s.resolve(qth); err == nil && !area.Approximate() {
 			return area.Grid4
 		}
 	}
 	return ""
+}
+
+// noShowAlmanac reads the Almanac, nil when it is not there within
+// noShowAlmanacWait. A cold read takes longer and then fills its cache.
+func noShowAlmanac(ctx context.Context, grid4 string) *almanacSnapshot {
+	done := make(chan *almanacSnapshot, 1)
+	go func() {
+		snap, err := almanacSvc.get(ctx, grid4, -1)
+		if err != nil {
+			done <- nil
+			return
+		}
+		done <- &snap
+	}()
+	select {
+	case snap := <-done:
+		return snap
+	case <-time.After(noShowAlmanacWait):
+		return nil
+	}
 }
 
 // noShowAt evaluates one square at wall-clock second wallNow.
@@ -59,6 +82,7 @@ func noShowAt(ctx context.Context, grid4 string, wallNow int64) noShowResponse {
 	if lag < feedLagApplyMinSec {
 		lag = 0
 	}
+	openingsUnknown := false
 	in := noShowInput{Now: wallNow - min(lag, noShowMaxLagSec), LagSec: lag, Storm: geomagLatest.Load().stormAt(wallNow)}
 	if grid4 != "" && lag <= noShowMaxLagSec {
 		squares := noShowSquares(grid4)
@@ -75,10 +99,9 @@ func noShowAt(ctx context.Context, grid4 string, wallNow int64) noShowResponse {
 				return noShowClosed(history, squares, from, wallNow, missing)
 			}
 			in.NextOpening = func(skip map[propIntelCellKey]bool, prefer map[string]bool) *noShowOpening {
-				actx, cancel := context.WithTimeout(ctx, noShowAlmanacWait)
-				defer cancel()
-				snap, err := almanacSvc.get(actx, grid4, -1)
-				if err != nil {
+				snap := noShowAlmanac(ctx, grid4)
+				if snap == nil {
+					openingsUnknown = true
 					return nil
 				}
 				u := time.Unix(wallNow, 0).UTC()
@@ -87,9 +110,10 @@ func noShowAt(ctx context.Context, grid4 string, wallNow int64) noShowResponse {
 		}
 	}
 	out := evaluateNoShow(in)
+	out.OpeningsUnknown = openingsUnknown
 	if grid4 == "" {
 		// A callsign without a known square: there is no area to look at.
-		out.Paths.Status, out.Paths.Reason = noShowTooLittle, ""
+		out.Paths.Status, out.Paths.Reason = noShowTooLittle, "no_square"
 		if !out.Storm.Active {
 			out.State = noShowTooLittle
 		}
@@ -109,6 +133,12 @@ func noShowHandler(w http.ResponseWriter, r *http.Request) {
 	grid4 := noShowGrid(qth)
 	now := time.Now().Unix()
 	e := noShowAnswers.get(grid4+"|"+strconv.FormatInt(now/noShowAnswerSec, 10), func(ctx context.Context) (noShowResponse, error) {
+		select {
+		case noShowSlots <- struct{}{}:
+			defer func() { <-noShowSlots }()
+		case <-ctx.Done():
+			return noShowResponse{}, ctx.Err()
+		}
 		return noShowAt(ctx, grid4, now), nil
 	})
 	if !e.wait(noShowAnswerWait) {

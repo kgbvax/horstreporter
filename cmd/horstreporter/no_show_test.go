@@ -97,6 +97,8 @@ func TestEvaluateNoShowStates(t *testing.T) {
 		{"no index, three bands for three half hours", noShowScene(geomagStorm{}, three...).gone(3, three...), noShowActive, noShowPathsOK, true, true, 3},
 		{"calm, back now after three half hours", noShowScene(calm).gone(3, three...), noShowClear, noShowPathsOK, false, false, 0},
 		{"calm, two bands for three half hours", noShowScene(calm, na20, na30).gone(3, na20, na30), noShowUncertain, noShowPathsOK, false, false, 2},
+		{"storm, the whole area went quiet", with(noShowScene(stormNow, na20, na30), func(in *noShowInput) { clear(in.Live) }), noShowStormOnly, noShowPathsOK, true, false, 15},
+		{"calm, the whole area went quiet", with(noShowScene(calm, three...).gone(3, three...), func(in *noShowInput) { clear(in.Live) }), noShowUncertain, noShowPathsOK, false, false, 15},
 		{"feed low", with(noShowScene(calm, three...), func(in *noShowInput) { in.LiveWorld = 590 }), noShowBlind, noShowBlind, false, false, 0},
 		{"feed low in a storm", with(noShowScene(stormNow, three...), func(in *noShowInput) { in.LiveWorld = 0 }), noShowStormOnly, noShowBlind, true, false, 0},
 		{"feed late", with(noShowScene(calm, three...), func(in *noShowInput) { in.LagSec = 601 }), noShowBlind, noShowBlind, false, false, 0},
@@ -254,6 +256,7 @@ func TestNoShowWorldTotalMatchesBaselineUnit(t *testing.T) {
 		{T: 100, SL: "jo32we", RL: "JO32aa", B: "20m"},
 		{T: 100, SL: "JO32", RL: "", B: "40m"},
 		{T: 100, SL: "PM95", RL: "QF56", B: "15m"},
+		{T: 100, SL: "OI33", RL: "JO32", B: "20m"}, // Jakarta: a square in no region
 		{T: 100, SL: "ZZ99", RL: "JO32", B: "15m"},
 	}
 	want := 0
@@ -331,12 +334,15 @@ func TestNoShowHandler(t *testing.T) {
 			src.world[fromHereDaySlot{Day: d, Slot: s}] = 60
 			for _, k := range []propIntelCellKey{cellKey("40m", "NA"), cellKey("30m", "NA"), cellKey("40m", "EU")} {
 				src.rows = append(src.rows, fromHereCountRow{Band: k.band, Region: k.region, Slot: s, Day: d, Count: 40})
+				if k.region == "EU" {
+					src.rows[len(src.rows)-1].Count = 80
+				}
 			}
 		}
 	}
 	var history []MQTTMessage
-	for i := 0; i < 40; i++ {
-		history = append(history, MQTTMessage{T: now - 1500 + int64(i)*30, SC: "DL1AAA", SL: "JO32AA", RC: "G4ABC", RL: "IO91AA", B: "40m", MD: "FT8", RP: -3})
+	for i := 0; i < 80; i++ {
+		history = append(history, MQTTMessage{T: now - 1500 + int64(i)*15, SC: "DL1AAA", SL: "JO32AA", RC: "G4ABC", RL: "IO91AA", B: "40m", MD: "FT8", RP: -3})
 	}
 	withHubHistory(t, history)
 	withNoShow(t, src, storm)
@@ -344,7 +350,7 @@ func TestNoShowHandler(t *testing.T) {
 	if got.State != noShowActive || !got.NotYourRadio || len(got.Paths.Missing) != 2 {
 		t.Fatalf("no-show expected: %+v", got)
 	}
-	if got.WorksNow == nil || *got.WorksNow != (noShowOption{Band: "40m", Region: "EU", Live: 40}) {
+	if got.WorksNow == nil || *got.WorksNow != (noShowOption{Band: "40m", Region: "EU", Live: 80}) {
 		t.Errorf("way out: %+v", got.WorksNow)
 	}
 

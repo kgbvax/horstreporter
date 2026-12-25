@@ -1887,7 +1887,7 @@ body[data-theme="dark"] .band-row {
 }
 .hk-sign[hidden] { display: none; }
 .hk-sign svg { width: 20px; height: 20px; fill: currentColor; }
-.hk-sign-button { position: static; width: 44px; height: 44px; padding: 0; pointer-events: auto; cursor: pointer; }
+.hk-sign-button { position: static; flex-shrink: 0; width: 44px; height: 44px; padding: 0; pointer-events: auto; cursor: pointer; }
 .hk-sign-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Bubble + panel, anchored by horst-kevin.js (positionLayer) just right of
@@ -1902,6 +1902,7 @@ body[data-theme="dark"] .band-row {
     align-items: flex-start;
     gap: 8px;
     max-width: calc(100vw - var(--hk-left, 14px) - 8px);
+    max-height: calc(100dvh - var(--hk-bottom, 14px) - 14px);
     pointer-events: none;
 }
 .hk-layer[hidden] { display: none; }
@@ -1909,6 +1910,7 @@ body[data-theme="dark"] .band-row {
 .hk-bubble {
     pointer-events: auto;
     position: relative;
+    flex-shrink: 0;
     max-width: 280px;
     padding: 9px 12px;
     border: 1px solid var(--control-border);
@@ -1959,9 +1961,10 @@ body[data-theme="dark"] .band-row {
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    max-height: calc(100dvh - var(--hk-bottom, 14px) - 14px);
+    min-height: 0;
 }
 .hk-panel[hidden] { display: none; }
+.hk-panel:focus { outline: none; }
 
 .hk-panel-head {
     display: flex;
