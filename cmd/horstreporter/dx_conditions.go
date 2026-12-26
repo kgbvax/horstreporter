@@ -295,6 +295,10 @@ type dxConditionsResponse struct {
 	Trend                   string            `json:"trend"`
 	TrendDelta              float64           `json:"trend_delta"`
 	Bands                   []dxBandCondition `json:"bands"`
+	// StationBands compares the reports per station with their usual value, one
+	// entry per in-scope band, also for a band without a live report. The
+	// handler adds it (station_reading.go); absent while the switch is off.
+	StationBands []stationBand `json:"station_bands,omitempty"`
 	// liveSpanMin is the live span (minutes) every band's SpotsPerMinute was
 	// divided by. Not serialized; hot_bands reads it so its Poisson
 	// expectation covers the same minutes as CurrentLinks.
@@ -479,7 +483,7 @@ func (e *DxBaselineEngine) PruneRawSpotsOlderThan(cutoff int64) (int64, error) {
 }
 
 // PruneRegionBaselinesOlderThan removes the rows older than cutoffDayIndex from
-// dx_region_baseline_daily. No-op if Postgres isn't configured. The reader
+// dx_region_baseline_daily and from the two station count tables. No-op if Postgres isn't configured. The reader
 // (regionCalendarStats) only ever queries a ~30-day window, so older rows are
 // dead weight that grows the table unbounded without this prune.
 func (e *DxBaselineEngine) PruneRegionBaselinesOlderThan(cutoffDayIndex int64) (int64, error) {

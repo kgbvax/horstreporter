@@ -22,7 +22,7 @@
 
 import { bandColors } from './utils.js';
 import { fetchHotBands } from './hot-bands-client.js';
-import { GOOD_NEWS, bandLineText, pickBandLine } from './band-line.js';
+import { GOOD_NEWS, bandLevels, bandLineText, pickBandLine } from './band-line.js';
 import { NO_ANSWER, currentNoShow, noShowSection, noShowSignLabel } from './no-show.js';
 import { pageStart, settings } from './settings-store.js';
 
@@ -1559,7 +1559,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
             const holding = Array.isArray(data?.holding) ? data.holding : [];
             lastGoodTs = Date.now();
             waitingSince = 0;
-            seen = { ...seen, at: lastGoodTs, failed: false, levels: Object.fromEntries(holding.map((h) => [norm(h?.band), h?.activity_level || ''])) };
+            seen = { ...seen, at: lastGoodTs, failed: false, levels: bandLevels(data) };
             step(recs, Date.now(), {
                 ctxKey,
                 answeredBands: [getCurrentBand?.() || ''],

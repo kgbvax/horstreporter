@@ -647,7 +647,8 @@ body #band-lab-time-range.is-pointer-focus:focus {
     padding-left: 6px;
 }
 
-.wspr-matrix-cell {
+.wspr-matrix-cell,
+.wspr-reason-cell {
     border-radius: 3px;
     cursor: pointer;
 }
@@ -657,14 +658,17 @@ body #band-lab-time-range.is-pointer-focus:focus {
    state as a two-tone ring (colour + page-colour halo) in a pseudo-element
    stacked above the neighbours; the two use different insets so a selected
    AND focused cell shows both. */
-.wspr-matrix-cell {
+.wspr-matrix-cell,
+.wspr-reason-cell {
     position: relative;
 }
-.wspr-matrix-cell:focus-visible {
+.wspr-matrix-cell:focus-visible,
+.wspr-reason-cell:focus-visible {
     outline: none;
 }
 .wspr-matrix-cell[aria-selected="true"]::before,
-.wspr-matrix-cell:focus-visible::after {
+.wspr-matrix-cell:focus-visible::after,
+.wspr-reason-cell:focus-visible::after {
     content: "";
     position: absolute;
     pointer-events: none;
@@ -676,7 +680,8 @@ body #band-lab-time-range.is-pointer-focus:focus {
     border: 2px solid var(--accent-strong);
     box-shadow: 0 0 0 1px var(--bg-color), inset 0 0 0 1px var(--bg-color);
 }
-.wspr-matrix-cell:focus-visible::after {
+.wspr-matrix-cell:focus-visible::after,
+.wspr-reason-cell:focus-visible::after {
     inset: -5px;
     border: 2px solid var(--focus);
     box-shadow: 0 0 0 1px var(--bg-color), inset 0 0 0 1px var(--bg-color);
@@ -684,6 +689,47 @@ body #band-lab-time-range.is-pointer-focus:focus {
 
 .wspr-matrix-cell-empty {
     color: transparent;
+}
+
+/* An empty cell with a reason: muted ink, quieter than the marks. In the Day
+   and Trend looks a <td> with a glyph, in the dot strip a region code in the
+   line under the strip. */
+.wspr-matrix-table .wspr-reason-cell {
+    color: var(--status-color);
+}
+.wspr-matrix-table td.wspr-reason-cell {
+    padding: 2px 1px;
+}
+.wspr-reason-cell[aria-expanded="true"] {
+    background: var(--selected-bg);
+}
+/* The region codes stick out up to 8px below the strip. */
+.wspr-reason-line {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 14px;
+    margin: 8px 0 4px;
+    font-size: 12px;
+    line-height: 18px;
+    text-align: left;
+    color: var(--status-color);
+}
+.wspr-reason-line .wspr-reason-cell {
+    display: inline-block;
+    padding: 0 3px;
+}
+.wspr-reason-box {
+    display: grid;
+    place-items: center;
+    height: 34px;
+}
+.wspr-reason-legend { margin-top: 4px; }
+@media (pointer: coarse) {
+    .wspr-reason-line .wspr-reason-cell {
+        min-width: 28px;
+        line-height: 28px;
+        text-align: center;
+    }
 }
 
 .wspr-matrix-legend { margin-top: 4px; padding: 2px 4px; }
@@ -1392,9 +1438,57 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     font-size: 14px;
 }
 .cond-now-matrix .cond-band-verdict,
+.cond-now-matrix .cond-band-note,
 .cond-now-matrix .cond-band-pair {
     font-size: 13px;
 }
+/* The band name opens the row details; the whole row header takes the tap. */
+.cond-now-matrix th.wspr-matrix-band {
+    cursor: pointer;
+}
+.wspr-band-btn {
+    display: block;
+    margin: 0 0 0 -2px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 3px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+}
+.wspr-band-btn:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+}
+.wspr-band-btn[aria-expanded="true"] {
+    background: var(--selected-bg);
+    color: var(--selected-text);
+}
+/* Details of a band or of an empty cell. The table can be higher than the view,
+   so the box sticks to the lower edge. wspr-matrix.js scrolls the row that
+   opened it above the box. */
+.cond-detail {
+    position: sticky;
+    bottom: -20px; /* the padding of .cond-view */
+    z-index: 3;
+    max-height: 45vh;
+    overflow-y: auto;
+    margin-top: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-soft);
+    background: var(--field-bg);
+    font-size: 13px;
+}
+.cond-detail-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.cond-detail-title { font-weight: 700; }
+.cond-detail-text p { margin: 4px 0 0; }
 .cond-now-matrix .wspr-matrix-table tbody tr {
     /* Even rows for the Day / Trend looks (34px plots). */
     height: 60px;
@@ -1404,12 +1498,14 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     height: 75px;
 }
 .cond-band-verdict,
+.cond-band-note,
 .cond-band-pair {
     display: block;
     font-weight: 400;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
+.cond-band-note,
 .cond-band-pair {
     color: color-mix(in srgb, var(--text-color) 70%, transparent);
 }
@@ -1433,8 +1529,13 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
    the width (about 20% narrower on a typical evening, rows grow a line where
    a verdict wraps). */
 .cond-now-matrix th.wspr-matrix-band,
-.cond-now-matrix .cond-band-verdict {
+.cond-now-matrix .cond-band-verdict,
+.cond-now-matrix .cond-band-note {
     white-space: normal;
+}
+/* The factor alone would shrink the column to one word of the note per line. */
+.cond-band-note {
+    min-width: 7.4em;
 }
 canvas.cond-mini {
     display: block;
@@ -1475,6 +1576,10 @@ canvas.cond-mini {
     }
     .cond-now-matrix th.wspr-matrix-region {
         font-size: 12px;
+    }
+    /* Day / Trend: the nine region columns need the room. */
+    .wspr-matrix-table:not(.wspr-look-dots) .cond-band-note {
+        min-width: 0;
     }
 }
 /* "vs Home" view (home-compare-view.js), the third horizon of the dock. The

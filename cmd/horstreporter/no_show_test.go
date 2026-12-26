@@ -445,6 +445,16 @@ func TestNoShowHandler(t *testing.T) {
 	if n := out["no_show"].(map[string]any); n["state"] != noShowActive {
 		t.Errorf("no_show object: %v", n)
 	}
+	// The assistant never reads "closed" for a usual path (R21), nowhere in the
+	// answer. The rest of the object is that of /api/no_show.
+	paths := out["no_show"].(map[string]any)["paths"].(map[string]any)
+	if missing := paths["missing"].([]any); len(missing) != 2 || paths["status"] != "ok" ||
+		missing[0].(map[string]any)["regions"].([]any)[0].(map[string]any)["beacons_fail_too"] == nil {
+		t.Errorf("no_show paths: %v", paths)
+	}
+	if all := mustJSON(t, out) + mcpErrText(res); strings.Contains(all, "closed") {
+		t.Errorf("the answer calls a usual path closed: %s", all)
+	}
 }
 
 func TestNoShowItemsRecovery(t *testing.T) {

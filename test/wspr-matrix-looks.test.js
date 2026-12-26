@@ -280,6 +280,17 @@ describe('wspr-matrix-looks legend', () => {
         expect(lookLegendHtml('dots', all, true)).not.toContain('wspr-look-note');
     });
 
+    it('explains both reasons of an empty cell in every look, with the limit of "closed"', () => {
+        for (const style of ['dots', 'day', 'trend']) {
+            const html = lookLegendHtml(style, all, true);
+            expect(html).toContain('closed = ');
+            expect(html).toContain('nobody there = ');
+            expect(html).toMatch(/digital or CW report[^]*nothing about SSB/);
+            // The glyphs need a key, the text line of the strip does not.
+            expect((html.match(/<svg/g) || []).length).toBe(style === 'dots' ? 1 : 3);
+        }
+    });
+
     it('says what is missing', () => {
         expect(lookLegendHtml('dots', all, false)).toContain('Select PSKR to compare with the normal.');
         expect(lookLegendHtml('dots', { ...all, normal: false }, true)).toContain('The normal for your area is loading.');

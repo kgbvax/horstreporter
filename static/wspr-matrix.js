@@ -6,6 +6,7 @@ import { scheduleAddress } from './view-address.js';
 import {
     LOOKS, payloadHas, stripAxisHtml, stripRowHtml, layoutStripLabels,
     dayStripSvg, sparklineSvg, lookLegendHtml, heatCss,
+    REASON_WORDS, reasonSvg, reasonLineHtml,
 } from './wspr-matrix-looks.js';
 
 // wspr-matrix.js — the unified Propagation panel: band × region propagation-
@@ -34,10 +35,19 @@ import {
 // Home/End jump within the row (with Ctrl: within the grid), Enter/Space
 // toggle the drill-down like a click. Re-renders put focus back on the same
 // band × region cell when it was inside the panel.
+//
+// An empty cell with a reason (cell_reasons: closed, nobody there) is part of
+// this grid too, but Enter/Space or a tap open its sentence in the detail region
+// below the table and leave the map filter alone. With row extras the band names
+// are buttons that open the row details in the same region. They have one tab
+// stop of their own, and the Up/Down keys move between them.
 
 const PANEL_ID = 'wspr-matrix-window';
 const BODY_ID = 'wspr-matrix-body';
 const CHIPS_ID = 'wspr-matrix-chips';
+const DETAIL_ID = 'wspr-matrix-detail';
+// What the arrow keys can reach besides the band buttons.
+const GRID_CELL = '.wspr-matrix-cell, .wspr-reason-cell';
 const SOURCES_KEY = 'wsprMatrixSources';
 const STYLE_KEY = 'wsprMatrixStyle';
 // Heat chip: colour the cells by reports now (wspr-matrix-looks.js heatCss).
@@ -98,6 +108,10 @@ function surgeStrength(cell) {
 
 const runtime = {
     hoverRegion: '',
+    // What the detail region shows: a band (region '') or an empty cell with a
+    // reason. null = closed.
+    detail: null,
+    detailHtml: '',      // the lines as last written
     enabled: false,
     pollTimer: null,
     abortController: null,
@@ -259,7 +273,10 @@ async function pollMatrix(force) {
     const qth = currentQth();
     const body = document.getElementById(BODY_ID);
     if (!qth) {
-        if (body) body.innerHTML = '<div class="text-muted small">Enter your locator to see propagation.</div>';
+        if (body) {
+            body.innerHTML = '<div class="text-muted small">Enter your locator to see propagation.</div>';
+            renderDetail(body);
+        }
         return;
     }
 
@@ -307,6 +324,8 @@ async function pollMatrix(force) {
     params.set('silent', '1');
     params.set('normal_day', '1');
     params.set('trend', '1');
+    // Why an empty cell is empty.
+    params.set('reasons', '1');
 
     try {
         const resp = await fetch(`/api/prop_intel/v2?${params.toString()}`, { signal: controller.signal });
@@ -417,24 +436,37 @@ function captureFocus(body) {
     if (el.classList.contains('wspr-matrix-cell')) {
         return { band: el.getAttribute('data-band'), region: el.getAttribute('data-region') };
     }
+    if (el.classList.contains('wspr-reason-cell')) {
+        return { band: el.getAttribute('data-band'), region: el.getAttribute('data-region'), reason: true };
+    }
+    if (el.classList.contains('wspr-band-btn')) return { bandButton: el.getAttribute('data-band') };
     if (el.classList.contains('wspr-src-chip')) {
         return { source: el.getAttribute('data-source'), style: el.getAttribute('data-style'), toggle: el.getAttribute('data-toggle') };
     }
     return {};
 }
 
-function findCell(root, band, region) {
-    for (const td of root.querySelectorAll('.wspr-matrix-cell')) {
+function findCell(root, band, region, selector = '.wspr-matrix-cell') {
+    for (const td of root.querySelectorAll(selector)) {
         if (td.getAttribute('data-band') === band && td.getAttribute('data-region') === region) return td;
     }
     return null;
+}
+
+function findBandButton(root, band) {
+    return Array.from(root.querySelectorAll('.wspr-band-btn')).find((b) => b.getAttribute('data-band') === band) || null;
 }
 
 function restoreFocus(body, focus) {
     if (!focus) return;
     let target = null;
     if (focus.band) {
-        target = findCell(body, focus.band, focus.region);
+        // In the dot strip a silent region can have a dot and a code in the text
+        // line: stay on the one that had the focus.
+        target = (focus.reason && findCell(body, focus.band, focus.region, '.wspr-reason-cell')) ||
+            findCell(body, focus.band, focus.region, GRID_CELL);
+    } else if (focus.bandButton) {
+        target = findBandButton(body, focus.bandButton);
     } else if (focus.source || focus.style || focus.toggle) {
         target = Array.from(body.querySelectorAll('.wspr-src-chip')).find((chip) =>
             chip.getAttribute('data-source') === focus.source && chip.getAttribute('data-style') === focus.style &&
@@ -442,9 +474,9 @@ function restoreFocus(body, focus) {
     }
     // The cell may be gone (band disabled, path closed): keep focus in the
     // grid on its tab stop rather than losing it to <body>.
-    if (!target) target = body.querySelector('.wspr-matrix-cell[tabindex="0"]');
+    if (!target) target = Array.from(body.querySelectorAll(GRID_CELL)).find((c) => c.tabIndex === 0);
     if (!target) return;
-    if (target.classList.contains('wspr-matrix-cell')) setRovingCell(target);
+    if (target.matches(`${GRID_CELL}, .wspr-band-btn`)) setRovingCell(target);
     target.focus();
 }
 
@@ -460,7 +492,11 @@ function renderMatrix() {
     // Rows follow the band rail's enabled set (when the rail is present).
     const enabled = document.querySelector('.band-enable') ? getEnabledBands() : null;
     const cells = enabled ? allCells.filter((c) => enabled.has(c.band)) : allCells;
-    if (cells.length === 0 && !(runtime.rowExtras && enabled && enabled.size > 0)) {
+    const extras = runtime.rowExtras;
+    const hidden = new Set(extras?.hiddenRegions || []);
+    const regions = WSPR_REGIONS.filter((r) => !hidden.has(r));
+    const reasons = reasonMap(data, enabled, regions);
+    if (cells.length === 0 && reasons.size === 0 && !(runtime.rowExtras && enabled && enabled.size > 0)) {
         runtime.lastRenderKey = '';
         const empty = stale ? 'Loading propagation for this locator…' : allCells.length > 0
             ? 'No paths open on the enabled bands.'
@@ -469,6 +505,7 @@ function renderMatrix() {
         body.innerHTML = `<div class="text-muted small">${empty}</div>` +
             lookLegendHtml(runtime.style, payloadHas(data), runtime.sources.includes('pskr'));
         restoreFocus(body, focus);
+        renderDetail(body);
         return;
     }
 
@@ -482,6 +519,11 @@ function renderMatrix() {
         }
         matrix.get(cell.band).set(cell.region, cell);
     }
+    for (const band of reasons.keys()) {
+        if (matrix.has(band)) continue;
+        matrix.set(band, new Map());
+        activeBands.push(band);
+    }
     // With row extras (Conditions dock) every enabled band gets a row, even
     // without a path, so the verdict / count / plot columns stay glanceable.
     if (runtime.rowExtras && enabled) {
@@ -493,9 +535,6 @@ function renderMatrix() {
         }
     }
     activeBands.sort((a, b) => BAND_ORDER.indexOf(a) - BAND_ORDER.indexOf(b));
-    const extras = runtime.rowExtras;
-    const hidden = new Set(extras?.hiddenRegions || []);
-    const regions = WSPR_REGIONS.filter((r) => !hidden.has(r));
 
     // Fingerprint for skip-rebuild (drill-down included: it sets
     // aria-selected and the tab stop; region names included: they are in the
@@ -511,9 +550,13 @@ function renderMatrix() {
             `${r}${c.spot_count}${c.ssb_open ? 'S' : ''}${c.cw_open ? 'C' : ''}${c.rising ? 'R' : ''}${c.silent ? 'Q' : ''}` +
             `${c.atypical ? `${c.atypical.z_score}~${c.atypical.confidence}` : ''}` +
             `${(c.active_sources || []).join('+')}@${c.open_agreement ?? ''}~${c.atypical_agreement ?? ''}`
-        ).join('')}`)
+        ).join('')}!${Array.from(reasons.get(b) || []).join('+')}`)
         .join('|')}`;
-    if (renderKey === runtime.lastRenderKey) return;
+    if (renderKey === runtime.lastRenderKey) {
+        // The details can have newer numbers than the row texts.
+        renderDetail(body);
+        return;
+    }
     runtime.lastRenderKey = renderKey;
 
     const extraHead = extras ? extras.columns.map((c) => `<th scope="col" role="columnheader" class="${c.className || ''}">${c.label}</th>`).join('') : '';
@@ -546,19 +589,25 @@ function renderMatrix() {
 
     for (const band of activeBands) {
         const bandMap = matrix.get(band);
+        const why = reasons.get(band);
         const color = bandColors[band] || bandColors.all || '#555';
-        html += `<tr role="row"><th scope="row" role="rowheader" class="wspr-matrix-band" style="border-left: 3px solid ${color}">${band}${extras?.rowHeader ? extras.rowHeader(band) : ''}</th>`;
+        const name = extras?.detail
+            ? `<button type="button" class="wspr-band-btn" data-band="${band}" tabindex="-1" aria-expanded="false" aria-controls="${DETAIL_ID}" title="Show details of ${band}">${band}</button>`
+            : band;
+        html += `<tr role="row"><th scope="row" role="rowheader" class="wspr-matrix-band" style="border-left: 3px solid ${color}">${name}${extras?.rowHeader ? extras.rowHeader(band) : ''}</th>`;
         if (extras) html += extras.cells(band);
         if (strip) {
             const dots = regions.filter((r) => bandMap.has(r)).map((region) => {
                 const cell = bandMap.get(region);
-                return { region, cell, attrs: cellAttrs(band, region, cell, regionNames) };
+                return { region, cell, attrs: cellAttrs(band, region, cell, regionNames, why?.get(region)) };
             });
-            html += `<td class="wspr-strip-td" role="presentation">${stripRowHtml(dots, heatMax, stripTrail)}</td>`;
+            const line = regions.filter((r) => why?.has(r)).map((region) => (
+                { region, reason: why.get(region), attrs: reasonAttrs(band, region, why.get(region), regionNames) }));
+            html += `<td class="wspr-strip-td" role="presentation">${stripRowHtml(dots, heatMax, stripTrail)}${reasonLineHtml(line)}</td>`;
         } else {
             for (const region of regions) {
                 const cell = bandMap.get(region);
-                html += renderLookCell(band, region, cell, data, regionNames, heatMax);
+                html += renderLookCell(band, region, cell, data, regionNames, heatMax, why?.get(region));
             }
         }
         html += '</tr>';
@@ -577,11 +626,121 @@ function renderMatrix() {
     attachGridHandlers(table);
     if (runtime.hoverRegion) setHoverColumn(table, runtime.hoverRegion);
     const drill = findCell(table, state.drillDownBand, state.drillDownRegion);
-    const first = table.querySelector('.wspr-matrix-cell');
+    const first = table.querySelector('.wspr-matrix-cell') || table.querySelector('.wspr-reason-cell');
     if (drill || first) setRovingCell(drill || first);
+    const button = findBandButton(table, runtime.detail?.band) || table.querySelector('.wspr-band-btn');
+    if (button) setRovingCell(button);
     restoreFocus(body, focus);
+    renderDetail(body);
     extras?.after(body);
     return true;
+}
+
+// The reasons to draw: band → region → reason, for the bands and regions of the
+// table and only for cells without reports. Empty without cell_reasons (the
+// server cannot judge).
+function reasonMap(data, enabled, regions) {
+    const out = new Map();
+    const cells = new Map((data?.cells || []).map((c) => [`${c.band}|${c.region}`, c]));
+    for (const { band, region, reason } of data?.cell_reasons || []) {
+        if (!REASON_WORDS[reason] || !regions.includes(region) || !BAND_ORDER.includes(band)) continue;
+        if (enabled && !enabled.has(band)) continue;
+        // A silent path is usually open, so it is never called closed.
+        const cell = cells.get(`${band}|${region}`);
+        if (cell?.spot_count > 0 || (reason === 'closed' && isSilent(cell))) continue;
+        if (!out.has(band)) out.set(band, new Map());
+        out.get(band).set(region, reason);
+    }
+    return out;
+}
+
+// --- Detail region below the table ----------------------------------------------
+// It stays in place while the table is rebuilt, so only its texts change.
+
+const REASON_TEXTS = {
+    closed: ['Stations are active at both ends, but no digital or CW report connected them in the last 60 minutes. That is usual at this hour.',
+        'This does not tell if SSB works.'],
+    nobody: ['No stations heard now: in the last 30 minutes no digital or CW report shows a station there on this band.',
+        'Stations near you are active. Somebody can still be there and not be heard.'],
+};
+
+// Accessible name and tooltip of an empty cell with a reason.
+function reasonLabel(band, region, reason, regionNames = {}) {
+    const short = reason === 'closed' ? 'no digital and CW reports between active stations' : 'no stations heard now';
+    return `${band} to ${regionNames[region] || region}: ${REASON_WORDS[reason]}, ${short}`;
+}
+
+function reasonAttrs(band, region, reason, regionNames) {
+    const label = escapeHtml(reasonLabel(band, region, reason, regionNames));
+    return `role="gridcell" title="${label}" aria-label="${label}" tabindex="-1" aria-expanded="false" aria-controls="${DETAIL_ID}" ` +
+        `data-band="${band}" data-region="${region}" data-reason="${reason}"`;
+}
+
+// Draw the open detail from the current table, or close it when its band or its
+// reason is gone. While the cells load, the reason is only not known: the box
+// hides and comes back.
+function renderDetail(body) {
+    const root = document.getElementById(DETAIL_ID);
+    if (!root) return;
+    const { band, region } = runtime.detail || {};
+    const opener = findOpener(body);
+    const hadFocus = root.contains(document.activeElement);
+    const loading = Boolean(region) && !(runtime.cache && runtime.cacheKey === matrixKey());
+    if (!opener && !loading) runtime.detail = null;
+    for (const el of body.querySelectorAll('.wspr-band-btn, .wspr-reason-cell')) {
+        const open = Boolean(opener) && el.getAttribute('data-band') === band && (el.getAttribute('data-region') || '') === region;
+        el.setAttribute('aria-expanded', String(open));
+    }
+    root.hidden = !opener;
+    const view = root.closest('.cond-view');
+    if (!opener) {
+        if (view) view.style.scrollPaddingBottom = '';
+        // Do not lose the focus with the close button.
+        if (hadFocus) Array.from(body.querySelectorAll(GRID_CELL)).find((c) => c.tabIndex === 0)?.focus();
+        return;
+    }
+    let detail;
+    if (region) {
+        const reason = opener.getAttribute('data-reason');
+        const name = (runtime.cache?.region_names || {})[region] || region;
+        detail = { title: `${band} to ${name}: ${REASON_WORDS[reason]}`, lines: REASON_TEXTS[reason] };
+    } else {
+        detail = runtime.rowExtras.detail(band);
+    }
+    root.querySelector('.cond-detail-title').textContent = detail.title;
+    // This runs with every live update: write only a change, so that a text
+    // selection survives. innerHTML reads back with other escapes than written.
+    const html = detail.lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('');
+    const text = root.querySelector('.cond-detail-text');
+    if (runtime.detailHtml !== html) {
+        runtime.detailHtml = html;
+        text.innerHTML = html;
+    }
+    // The box covers the lower part of the view: nothing may scroll or take the
+    // focus behind it.
+    if (view) view.style.scrollPaddingBottom = `${root.offsetHeight}px`;
+    root.querySelector('.cond-detail-close').onclick = () => {
+        toggleDetail(band, region);
+        opener.focus();
+    };
+}
+
+function toggleDetail(band, region = '') {
+    const open = runtime.detail?.band === band && runtime.detail.region === region;
+    runtime.detail = open ? null : { band, region };
+    const body = document.getElementById(BODY_ID);
+    if (!body) return;
+    renderDetail(body);
+    // The box can cover the row that opened it. Only here, never on an update.
+    if (!open) findOpener(body)?.closest('tr')?.scrollIntoView?.({ block: 'nearest' });
+}
+
+// The element that opened the detail, null when it is not in the table.
+function findOpener(body) {
+    const { band, region } = runtime.detail || {};
+    if (!band) return null;
+    if (!region) return findBandButton(body, band);
+    return findCell(body, band, region, '.wspr-reason-cell') || findCell(body, band, region, '[data-reason]');
 }
 
 // Time anchor in the table's top-left corner for the looks that draw time:
@@ -646,9 +805,9 @@ function expectedLine(cell) {
 
 // Accessible name for a data cell: path, spot count, top mode, rising and
 // surge.
-function cellLabel(band, region, cell, regionNames = {}) {
+function cellLabel(band, region, cell, regionNames = {}, reason = '') {
     if (isSilent(cell)) {
-        return `${band} to ${regionNames[region] || region}: no reports now, usually about ${Math.round(Number(cell.expected)).toLocaleString('en-US')} at this hour`;
+        return `${band} to ${regionNames[region] || region}: no reports now, usually about ${Math.round(Number(cell.expected)).toLocaleString('en-US')} at this hour${reason === 'nobody' ? `; ${REASON_WORDS.nobody}, no stations heard now` : ''}`;
     }
     const parts = [pathSummary(band, region, cell, regionNames)];
     if (cell.ssb_open) parts.push('SSB open');
@@ -668,8 +827,8 @@ function isSilent(cell) {
 
 // Tooltip lines for a data cell: path and count, modes, rising, surge, the
 // from-here normal and one line per source.
-function cellTitle(band, region, cell, regionNames = {}) {
-    if (isSilent(cell)) return cellLabel(band, region, cell, regionNames);
+function cellTitle(band, region, cell, regionNames = {}, reason = '') {
+    if (isSilent(cell)) return cellLabel(band, region, cell, regionNames, reason);
     const titleParts = [pathSummary(band, region, cell, regionNames)];
     if (cell.ssb_open) titleParts.push('SSB open');
     if (cell.cw_open) titleParts.push('CW open');
@@ -695,20 +854,22 @@ function cellTitle(band, region, cell, regionNames = {}) {
 
 // Shared gridcell attributes (role, name, tooltip, selection, roving tab
 // stop, band × region) for a look's mark.
-function cellAttrs(band, region, cell, regionNames) {
+function cellAttrs(band, region, cell, regionNames, reason = '') {
     const selected = state.drillDownBand === band && state.drillDownRegion === region;
-    return `role="gridcell" title="${escapeHtml(cellTitle(band, region, cell, regionNames))}" ` +
-        `aria-label="${escapeHtml(cellLabel(band, region, cell, regionNames))}" aria-selected="${selected}" tabindex="-1" ` +
-        `data-band="${band}" data-region="${region}"`;
+    return `role="gridcell" title="${escapeHtml(cellTitle(band, region, cell, regionNames, reason))}" ` +
+        `aria-label="${escapeHtml(cellLabel(band, region, cell, regionNames, reason))}" aria-selected="${selected}" tabindex="-1" ` +
+        `data-band="${band}" data-region="${region}"${reason ? ` data-reason="${reason}"` : ''}`;
 }
 
 // Day strip / sparkline cell (wspr-matrix-looks.js draws the SVG). heatMax > 0:
-// the Heat overlay tints the cell by its reports now.
-function renderLookCell(band, region, cell, data, regionNames, heatMax = 0) {
+// the Heat overlay tints the cell by its reports now. reason: why a cell without
+// reports is empty ('' = no proof, the cell stays blank).
+function renderLookCell(band, region, cell, data, regionNames, heatMax = 0, reason = '') {
     if (!cell || (!(cell.spot_count > 0) && !isSilent(cell))) {
+        if (reason) return `<td class="wspr-reason-cell" ${reasonAttrs(band, region, reason, regionNames)}>${reasonSvg(reason)}</td>`;
         return `<td role="gridcell" class="wspr-matrix-cell-empty" data-band="${band}" data-region="${region}"></td>`;
     }
-    const label = cellLabel(band, region, cell, regionNames);
+    const label = cellLabel(band, region, cell, regionNames, reason);
     const now = Number(data?.now) || Math.floor(Date.now() / 1000);
     const minutes = Number(data?.minutes) || 15;
     const svg = runtime.style === 'day'
@@ -718,7 +879,7 @@ function renderLookCell(band, region, cell, data, regionNames, heatMax = 0) {
         : sparklineSvg(cell, Number(data?.trend_now) || now, minutes, Number(data?.trend_bin_minutes) || 5, label);
     const heat = isSilent(cell) ? '' : heatCss(cell.spot_count, heatMax);
     return `<td class="wspr-matrix-cell wspr-look-cell${isSilent(cell) ? ' is-silent' : ''}${heat ? ' has-heat' : ''}"${heat ? ` style="--heat:${heat}"` : ''} ` +
-        `${cellAttrs(band, region, cell, regionNames)}>${svg}</td>`;
+        `${cellAttrs(band, region, cell, regionNames, reason)}>${svg}</td>`;
 }
 
 function attachSourceChipHandlers(body) {
@@ -734,21 +895,26 @@ function attachSourceChipHandlers(body) {
 }
 
 // --- Grid keyboard model ----------------------------------------------------
-// Roving tabindex over the data cells (.wspr-matrix-cell); empty cells are
-// never focusable, so every move skips them. A data cell is a <td>, or in the
+// Roving tabindex over the data cells and the empty cells with a reason
+// (GRID_CELL); other empty cells are never focusable, so every move skips them. A data cell is a <td>, or in the
 // dot strip a dot inside the row's one strip cell: its row is the enclosing
-// <tr> and its column the dot's position (data-col).
+// <tr> and its column the dot's position (data-col). The band buttons are a
+// column of their own with its own tab stop.
+function isBandButton(el) {
+    return el.classList.contains('wspr-band-btn');
+}
+
 function setRovingCell(td) {
     const table = td.closest('table');
     if (!table) return;
-    table.querySelectorAll('.wspr-matrix-cell[tabindex="0"]').forEach((c) => {
+    table.querySelectorAll(isBandButton(td) ? '.wspr-band-btn' : GRID_CELL).forEach((c) => {
         if (c !== td) c.setAttribute('tabindex', '-1');
     });
     td.setAttribute('tabindex', '0');
 }
 
 function dataCells(row) {
-    return Array.from(row.querySelectorAll('.wspr-matrix-cell'));
+    return Array.from(row.querySelectorAll(GRID_CELL));
 }
 
 function rowOf(el) {
@@ -781,7 +947,7 @@ function cellInColumnStep(table, td, dir) {
     const col = colOf(td);
     for (let i = start + dir; td.tagName === 'TD' && i >= 0 && i < rows.length; i += dir) {
         const c = rows[i].cells[col];
-        if (c && c.classList.contains('wspr-matrix-cell')) return c;
+        if (c && c.matches(GRID_CELL)) return c;
     }
     for (let i = start + dir; i >= 0 && i < rows.length; i += dir) {
         const c = closestInRow(rows[i], col);
@@ -790,30 +956,49 @@ function cellInColumnStep(table, td, dir) {
     return null;
 }
 
+// Arrow keys on a band button: Up/Down to the next one, Right into the row.
+// Enter and Space are the button's own click.
+function onBandButtonKeydown(e, button) {
+    const buttons = Array.from(e.currentTarget.querySelectorAll('.wspr-band-btn'));
+    const i = buttons.indexOf(button);
+    const next = {
+        ArrowDown: () => buttons[i + 1], ArrowUp: () => buttons[i - 1], ArrowRight: () => dataCells(rowOf(button))[0],
+        Home: () => buttons[0], End: () => buttons[buttons.length - 1], ArrowLeft: () => null,
+    }[e.key];
+    if (!next) return;
+    e.preventDefault();
+    next()?.focus();
+}
+
 function onGridKeydown(e) {
-    const td = e.target.closest?.('.wspr-matrix-cell');
+    const button = e.target.closest?.('.wspr-band-btn');
+    if (button) {
+        onBandButtonKeydown(e, button);
+        return;
+    }
+    const td = e.target.closest?.(GRID_CELL);
     const table = e.currentTarget;
     if (!td || !table.contains(td)) return;
     let next = null;
     switch (e.key) {
         case 'ArrowRight': next = cellInRowStep(td, 1); break;
-        case 'ArrowLeft': next = cellInRowStep(td, -1); break;
+        case 'ArrowLeft': next = cellInRowStep(td, -1) || rowOf(td).querySelector('.wspr-band-btn'); break;
         case 'ArrowDown': next = cellInColumnStep(table, td, 1); break;
         case 'ArrowUp': next = cellInColumnStep(table, td, -1); break;
         case 'Home': {
-            const cells = e.ctrlKey ? Array.from(table.querySelectorAll('.wspr-matrix-cell')) : dataCells(rowOf(td));
+            const cells = e.ctrlKey ? Array.from(table.querySelectorAll(GRID_CELL)) : dataCells(rowOf(td));
             next = cells[0] || null;
             break;
         }
         case 'End': {
-            const cells = e.ctrlKey ? Array.from(table.querySelectorAll('.wspr-matrix-cell')) : dataCells(rowOf(td));
+            const cells = e.ctrlKey ? Array.from(table.querySelectorAll(GRID_CELL)) : dataCells(rowOf(td));
             next = cells[cells.length - 1] || null;
             break;
         }
         case 'Enter':
         case ' ':
             e.preventDefault();
-            toggleDrillDown(td.getAttribute('data-band'), td.getAttribute('data-region'));
+            activateCell(td);
             return;
         default:
             return;
@@ -826,12 +1011,36 @@ function onGridKeydown(e) {
     }
 }
 
+// Click, Enter or Space on a cell: a reason opens its sentence, a cell with
+// reports or a silent one sets the map filter. A silent cell with a reason does
+// both, because its mark does not show the reason.
+function activateCell(td) {
+    const band = td.getAttribute('data-band');
+    const region = td.getAttribute('data-region');
+    if (td.classList.contains('wspr-reason-cell')) {
+        toggleDetail(band, region);
+        return;
+    }
+    if (td.hasAttribute('data-reason')) {
+        const filtered = state.drillDownBand === band && state.drillDownRegion === region;
+        const open = runtime.detail?.band === band && runtime.detail.region === region;
+        if (open === filtered) toggleDetail(band, region);
+    }
+    toggleDrillDown(band, region);
+}
+
 function attachGridHandlers(table) {
     if (!table) return;
     table.addEventListener('click', (e) => {
-        const td = e.target.closest?.('.wspr-matrix-cell');
-        if (!td || !table.contains(td)) return;
-        toggleDrillDown(td.getAttribute('data-band'), td.getAttribute('data-region'));
+        // The whole row header is the target of a tap, not only the band name.
+        const button = e.target.closest?.('.wspr-matrix-band')?.querySelector('.wspr-band-btn');
+        if (button) {
+            setRovingCell(button);
+            toggleDetail(button.getAttribute('data-band'));
+            return;
+        }
+        const td = e.target.closest?.(GRID_CELL);
+        if (td && table.contains(td)) activateCell(td);
     });
     table.addEventListener('keydown', onGridKeydown);
     // Column hover (Day / Trend): tint the hovered region's whole column so
@@ -844,7 +1053,7 @@ function attachGridHandlers(table) {
     table.addEventListener('pointerleave', () => setHoverColumn(table, ''));
     // A clicked (or otherwise focused) cell becomes the tab stop.
     table.addEventListener('focusin', (e) => {
-        const td = e.target.closest?.('.wspr-matrix-cell');
+        const td = e.target.closest?.(`${GRID_CELL}, .wspr-band-btn`);
         if (td) setRovingCell(td);
     });
 }
@@ -902,7 +1111,8 @@ export function clearDrillDown() {
 
 // Conditions dock hooks. `extras` = { columns: [{label, className}],
 // cells(band) -> '<td>…</td>' per column, optional rowHeader(band) -> HTML
-// stacked under the band name in the row header, key(bands) -> string that
+// stacked under the band name in the row header, optional detail(band) ->
+// {title, lines} that the band name opens below the table, key(bands) -> string that
 // changes when the extra markup would, after(body) -> draw into the fresh DOM,
 // optional hiddenRegions -> region codes left out of the table }.
 export function setRowExtras(extras) {
@@ -951,6 +1161,8 @@ export const __test = {
         runtime.rowExtras = null;
         runtime.detailRetryKey = '';
         runtime.hoverRegion = '';
+        runtime.detail = null;
+        runtime.detailHtml = '';
     },
     invalidateCache,
     toggleSource,
@@ -959,6 +1171,7 @@ export const __test = {
     PANEL_ID,
     BODY_ID,
     CHIPS_ID,
+    DETAIL_ID,
     SOURCES_KEY,
     STYLE_KEY,
 };

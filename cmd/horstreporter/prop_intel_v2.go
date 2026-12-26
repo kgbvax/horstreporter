@@ -160,6 +160,11 @@ type propIntelV2Response struct {
 	// trend=1; Now, where the PSKReporter window ends, is earlier while the
 	// feed runs late.
 	TrendNow int64 `json:"trend_now,omitempty"`
+	// CellReasons says why a cell is empty (cell_reasons.go). Only on request
+	// (reasons=1): nil when the server cannot judge, empty when no cell has a
+	// reason. It is not part of Cells, where each entry is a path with reports
+	// or a silent one.
+	CellReasons *[]cellReason `json:"cell_reasons,omitempty"`
 }
 
 // propIntelV2CellKey indexes accumulators by (band × region × source).
@@ -884,6 +889,7 @@ func propIntelV2Handler(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	var resp propIntelV2Response
+	var reasons *cellReasonsRequest // nil: no cell_reasons in the answer
 	if p.fromHere {
 		// From-here view: only spots touching the area, compared with the
 		// area's own normal (prop_intel_fromhere.go), plus the optional detail
@@ -894,8 +900,12 @@ func propIntelV2Handler(w http.ResponseWriter, r *http.Request) {
 		if wantDay {
 			fromHereDayCurvesFor(grids, now, 0) // start the fetch alongside the window normals
 		}
+		normals := startFromHereNormals(grids, now, propIntelNormalMinutes(now, wallNow, p.minutes))
+		if q.Get("reasons") == "1" {
+			reasons = startCellReasons(p.qth, p.surroundings, area, wallNow)
+		}
 		fh := propIntelV2FromHere{
-			normals:    fromHereNormalsFor(grids, now, propIntelNormalMinutes(now, wallNow, p.minutes)),
+			normals:    normals(fromHereWait),
 			withSilent: q.Get("silent") == "1",
 		}
 		if wantDay {
@@ -916,6 +926,7 @@ func propIntelV2Handler(w http.ResponseWriter, r *http.Request) {
 	if resp.TrendBinMinutes > 0 {
 		resp.TrendNow = wallNow
 	}
+	resp.CellReasons = reasons.finish(resp.Cells)
 
 	// Count atypical detection events per request.
 	for _, c := range resp.Cells {

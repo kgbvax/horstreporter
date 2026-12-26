@@ -2619,20 +2619,22 @@ func (s *dxPostgresStore) pruneDayIndexedBaselineOlderThan(table string, cutoffD
 	return total, nil
 }
 
-// pruneRegionBaselinesOlderThan prunes dx_region_baseline_daily. Its small
+// pruneRegionBaselinesOlderThan prunes dx_region_baseline_daily and the
+// two station count tables (station_store.go). The small
 // siblings wspr_region_baseline_daily and prop_region_baseline_daily are kept
 // for good (~0.8 GB a year); their readers bound the days they read.
 //
 // The cutoff is gated by the Almanac fold (dxRegionPruneCutoff): unfolded and
 // unrepaired days are kept past it for a grace period. If the gate cannot be
-// evaluated the table is not pruned this round.
+// evaluated that table is not pruned this round. The station count tables
+// always keep the plain cutoff.
 func (s *dxPostgresStore) pruneRegionBaselinesOlderThan(cutoffDayIndex int64) (int64, error) {
 	gate := func() (int64, error) {
 		gateCtx, cancel := context.WithTimeout(context.Background(), almanacFoldDayTimeout)
 		defer cancel()
 		return s.dxRegionPruneCutoff(gateCtx, cutoffDayIndex)
 	}
-	return pruneRegionBaselinesGated(gate, s.pruneDayIndexedBaselineOlderThan, &s.pruneGateFailStreak)
+	return pruneRegionBaselinesGated(cutoffDayIndex, gate, s.pruneDayIndexedBaselineOlderThan, &s.pruneGateFailStreak)
 }
 
 // PruneGateFailStreak is the number of consecutive region-baseline prunes
@@ -2654,12 +2656,14 @@ func pruneGateEscalate(n int64) bool {
 // dependencies injected. A gate error skips the dx table (never prune it
 // ungated: that would drop unfolded days without recording them as lost),
 // bumps streak and escalates to ERROR on a persistent failure; a gate
-// success resets streak.
+// success resets streak. The station count tables are always pruned.
 func pruneRegionBaselinesGated(
+	cutoffDayIndex int64,
 	gate func() (int64, error),
 	prune func(table string, cutoffDayIndex int64) (int64, error),
 	streak *atomic.Int64,
 ) (int64, error) {
+	var total int64
 	dxCutoff, gateErr := gate()
 	if gateErr != nil {
 		n := streak.Add(1)
@@ -2667,14 +2671,24 @@ func pruneRegionBaselinesGated(
 		if pruneGateEscalate(n) {
 			logError("dx_region_baseline_daily prune has been skipped %d times consecutively (almanac fold gate failing: %v); the table is growing past retention", n, gateErr)
 		}
-		return 0, nil
+	} else {
+		streak.Store(0)
+		n, err := prune("dx_region_baseline_daily", dxCutoff)
+		if err != nil {
+			return n, fmt.Errorf("dx_region_baseline_daily: %w", err)
+		}
+		total = n
 	}
-	streak.Store(0)
-	n, err := prune("dx_region_baseline_daily", dxCutoff)
-	if err != nil {
-		return n, fmt.Errorf("dx_region_baseline_daily: %w", err)
+	// Coverage first: a coverage row without block rows would read as a half
+	// hour without stations.
+	for _, table := range []string{"dx_station_halfhour_coverage", "dx_station_halfhour"} {
+		n, err := prune(table, cutoffDayIndex)
+		total += n
+		if err != nil {
+			return total, fmt.Errorf("%s: %w", table, err)
+		}
 	}
-	return n, nil
+	return total, nil
 }
 
 // regionCalendarStatRow is one (band, region, slot) cell with daily-distribution
