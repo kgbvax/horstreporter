@@ -132,6 +132,51 @@ describe('setting the locator from code restarts the stream on it', () => {
         expect(lastQth()).toBe('JN58');
     });
 
+    describe('city names', () => {
+        const type = (value) => {
+            const input = document.getElementById('qth');
+            input.focus();
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            return input;
+        };
+        const cityList = () => document.querySelectorAll('.place-list:not([hidden]) .place-option');
+        beforeEach(async () => {
+            await boot('mercator');
+            // In the page the field and the button are inside the form.
+            const form = document.getElementById('fetch-form');
+            form.append(document.getElementById('qth'), document.getElementById('btn-submit'));
+            fetch.mockImplementation(async (url) => (String(url).startsWith('/api/places')
+                ? { ok: true, json: async () => ({ places: [{ name: 'Palma', country: 'ES', locator: 'JM19' }] }) }
+                : { ok: false, status: 404, json: async () => ({}), text: async () => '' }));
+        });
+
+        it('Enter shows the cities, a second Enter starts the stream on the locator', async () => {
+            const input = type('Palma');
+            const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            enter();
+            await vi.waitFor(() => expect(cityList()).toHaveLength(1));
+            expect(streams).toHaveLength(0);
+            enter();
+            expect(streams).toHaveLength(1);
+            expect(lastQth()).toBe('JM19');
+            expect(input.value).toBe('JM19');
+            expect(localStorage.getItem('qth')).toBe('JM19');
+        });
+
+        it('a click on Go takes the city, a submit by other code does not', async () => {
+            type('Palma');
+            await vi.waitFor(() => expect(cityList()).toHaveLength(1));
+            const button = document.getElementById('btn-submit');
+            button.dataset.mode = 'go';
+            document.getElementById('fetch-form').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+            expect(streams).toHaveLength(0);
+            expect(document.getElementById('stream-status').textContent).toContain('Choose a city from the list');
+            button.click();
+            expect(lastQth()).toBe('JM19');
+        });
+    });
+
     it('geolocation button', async () => {
         await boot('mercator');
         vi.stubGlobal('navigator', {

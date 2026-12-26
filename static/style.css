@@ -2324,6 +2324,41 @@ body[data-theme="dark"] .band-row {
     --bs-btn-box-shadow: none;
 }
 
+/* City suggestions below a place field (place-search.js). Body-level and fixed,
+   so that no scrolling panel clips them. */
+.place-list {
+    position: fixed;
+    z-index: 3100;
+    max-height: 60vh;
+    overflow-y: auto;
+    background: var(--field-bg);
+    color: var(--text-color);
+    border: 1px solid var(--field-inset);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 35%);
+    font-size: 14px;
+}
+.place-list[hidden] { display: none; }
+.place-option {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 10px;
+    cursor: pointer;
+}
+.place-option b { font-family: var(--font-mono); font-weight: 400; }
+.place-option[aria-selected="true"] {
+    background: var(--selected-bg);
+    color: var(--selected-text);
+    box-shadow: inset 1px 1px 0 var(--selected-edge);
+}
+.place-note { padding: 6px 10px; }
+@media (pointer: coarse) {
+    .place-option { padding-block: 11px; }
+}
+@media (forced-colors: active) {
+    .place-option[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
 /* Locator field, pin and Go stay on one line. */
 .target-input-container {
     flex-wrap: nowrap;

@@ -186,6 +186,35 @@ describe('home setting', () => {
         expect(localStorage.getItem(HOME_KEY)).toBe('EA6XYZ');
     });
 
+    it('stores the locator of a chosen city, and keeps the home until then', async () => {
+        localStorage.setItem(HOME_KEY, 'JO32');
+        await show();
+        live = () => reply(200, { places: [{ name: 'Köln', country: 'DE', locator: 'JO30' }] });
+        await setHome('Köln');
+        expect(localStorage.getItem(HOME_KEY)).toBe('JO32');
+        expect(calls('home=K')).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(0);
+        document.querySelector('.place-option').click();
+        await flush();
+        expect(localStorage.getItem(HOME_KEY)).toBe('JO30');
+        expect(document.getElementById('home-qth').value).toBe('JO30');
+        expect(calls('home=JO30')).toHaveLength(1);
+    });
+
+    it('does not take a half-typed city of the main field, or a city of the home field, as the current place', async () => {
+        localStorage.setItem(HOME_KEY, 'JO32');
+        state.streamQth = 'PAL';
+        await show();
+        live = () => reply(200, { places: [{ name: 'Berlin', country: 'DE', locator: 'JO62' }] });
+        const field = document.getElementById('home-qth');
+        field.value = 'Ber';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(300);
+        document.getElementById('home-use-current').click();
+        expect(localStorage.getItem(HOME_KEY)).toBe('JO32');
+        expect(errorText()).toContain('not a locator or a callsign yet');
+    });
+
     it('an empty entry drops a candidate that is still being checked', async () => {
         localStorage.setItem(HOME_KEY, 'JO32');
         await show();
@@ -262,6 +291,12 @@ describe('loading', () => {
         expect(text()).not.toContain('JN58');
     });
 
+    it('shows no place lines for two locators', async () => {
+        await show();
+        expect(cell('20m|NA')).not.toBe(null);
+        expect(document.querySelector('.hc-places').textContent).toBe('');
+    });
+
     it('offers a retry when the data is not available', async () => {
         compare = () => reply(503, { error: 'x' });
         await show();
@@ -290,12 +325,6 @@ describe('loading', () => {
         expect(calls('home_compare')).toHaveLength(2);
         expect(cell('20m|NA')).not.toBe(null);
         await vi.advanceTimersByTimeAsync(TICK_MS);
-    it('shows no place lines for two locators', async () => {
-        await show();
-        expect(cell('20m|NA')).not.toBe(null);
-        expect(document.querySelector('.hc-places').textContent).toBe('');
-    });
-
         expect(calls('home_compare')).toHaveLength(2);
         release();
         await flush();

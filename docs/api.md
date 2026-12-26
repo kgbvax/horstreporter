@@ -863,6 +863,31 @@ Errors are JSON: `{"error":"...","place":"home","reason":"not_found"}`. `place` 
 | 404 | `not_found` | Nobody can locate the callsign. |
 | 503 | absent | The server has no Postgres, or the query failed. After a failed query, `Retry-After` is 60. |
 
+### `GET /api/places`: cities by name
+
+Finds a city, so that an operator who does not know the locator of a place can
+enter its name. The other endpoints accept only a locator or a callsign, so the
+client sends them the `locator` from this answer.
+
+- **`q`**: 2 to 60 characters. Accents, upper case and punctuation have no
+  effect on what matches. Other spellings in Latin script also match (`Köln`,
+  `koln`, `Cologne`), and `St.` matches `Saint` and `Sankt`. A comma and a
+  country code limit the answer to that country (`Victoria, SC`). A text outside these limits gives an empty list, not an error.
+
+```json
+{"places":[{"name":"Palma","country":"ES","locator":"JM19"}]}
+```
+
+The list has at most 8 places. If the text has accents, a name with the same
+accents comes first (`Artà` before `Árta`). A few well-known names come first
+too (`Cologne` gives `Köln`, not Cologne in Italy). After that, a full name comes before the beginning of a name,
+the name of the city before its other spellings, and a match in a later word
+comes last. Inside each of these groups, the larger city comes first.
+`country` is the ISO code with two letters. `Cache-Control` allows one day.
+
+The data is a shortened copy of GeoNames `cities5000` (places above about 5000
+people, CC BY 4.0). It is part of the binary.
+
 ### `GET /api/square_details`: one grid square's reports
 
 Params: `locator` (required, valid Maidenhead or 400), plus the same context

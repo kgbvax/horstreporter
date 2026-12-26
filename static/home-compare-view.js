@@ -1,6 +1,7 @@
 import { panelQth, STREAM_QTH_EVENT } from './state.js';
 import { WSPR_REGIONS, WSPR_REGION_NAMES, bandColors } from './utils.js';
 import { escapeHtml } from './ui-helpers.js';
+import { addPlaceSearch, takePlace } from './place-search.js';
 import { HF_BANDS, QUIET, SLOTS, buildModel, dayMark, likelyReason, pathOf, readingAt, todayMark } from './home-compare.js';
 
 // home-compare-view.js — the "vs Home" horizon of the Conditions dock: a
@@ -87,9 +88,21 @@ export function initHomeCompare() {
     if (!panel) return;
     el('home-compare-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
-        submitHome(el('home-qth')?.value);
+        const value = el('home-qth')?.value;
+        // A city name: the suggestions call back with its locator.
+        if (!takePlace('home-qth', value)) submitHome(value);
     });
-    el('home-use-current')?.addEventListener('click', () => submitHome(panelQth()));
+    addPlaceSearch('home-qth', submitHome);
+    el('home-use-current')?.addEventListener('click', () => {
+        const qth = panelQth();
+        // Before the first start this is the raw text of the main field.
+        if (qth && !/\d/.test(qth)) {
+            runtime.homeError = 'The current place is not a locator or a callsign yet. Choose it at the top left first.';
+            renderForm();
+        } else {
+            submitHome(qth);
+        }
+    });
     el('home-compare-time')?.addEventListener('input', (e) => {
         // Back on the current half hour, the view follows the clock again.
         const slot = toUtcSlot(Number(e.target.value));
@@ -183,7 +196,7 @@ function submitHome(value) {
     runtime.candidate = '';
     const field = el('home-qth');
     if (!home) {
-        runtime.homeError = 'Enter a locator or a callsign.';
+        runtime.homeError = 'Enter a locator, a callsign or a city.';
         // Drops the request that still runs for the candidate.
         if (hadCandidate) update();
         else renderForm();
