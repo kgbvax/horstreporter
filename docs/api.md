@@ -1298,6 +1298,19 @@ With `-record-copy-status`, a top-level `record_copy` block reports the last
 good copy of the permanent tables (`docs/runbooks/permanent-record-copies.md`):
 `last_good_unix` (0 = none yet), `age_seconds` (-1 = none yet) and `bytes`.
 
+With `-report-archive-dir`, a top-level `report_archive` block reports the daily
+files of all PSKReporter reports (`docs/runbooks/report-archive.md`). It holds
+only dates and counts of days:
+
+| Field | Meaning |
+|---|---|
+| `last_written_day` | last UTC day with a good file (`""` = none yet) |
+| `last_home_day` | last day that arrived at the home machine (`""` = none yet, needs `-report-archive-arrived-file`) |
+| `days_not_home` | days with a file on the server that did not arrive at home |
+| `days_to_write` | finished days without a good file. Their raw reports are kept |
+| `days_lost` | days whose raw reports were deleted before the last count, because the volume was 90% full |
+| `days_with_holes` | days with a file that misses half hours, because the database held no report of them |
+
 #### Complete counts
 
 `almanac_complete_days` has one row per day and layer whose stored counts are

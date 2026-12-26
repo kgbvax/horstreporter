@@ -52,6 +52,7 @@ type dxPostgresStore struct {
 	pendingRegion   map[dxPulseRegionBaselineDailyKey]regionDelta
 	pendingCluster  map[clusterBaselineKey]baselineDelta
 	pendingRawSpots []rawSpotRow
+	gaps            gapRecord // ingest_gaps.go
 
 	flushCh   chan struct{}
 	stopCh    chan struct{}
@@ -200,6 +201,8 @@ type rawSpotRow struct {
 	// Such a row also stores its reporter (sc) as spotter_callsign and m.F as
 	// frequency_khz (observeRawSource).
 	sourceType string
+	quarter    uint32 // arrival quarter in the gap record (ingest_gaps.go)
+	rejected   bool   // Postgres refused the row
 }
 
 type dxPulseRegionBaselineDailyKey struct {
@@ -239,6 +242,7 @@ func newDxPostgresStore(ctx context.Context, dsn string) (*dxPostgresStore, erro
 		return nil, err
 	}
 	st.startBatchFlusher()
+	st.startGapSaver()
 	return st, nil
 }
 
@@ -267,12 +271,24 @@ func (s *dxPostgresStore) Close() {
 	if s == nil {
 		return
 	}
-	// Guard against double-close: close(s.stopCh) panics if called twice.
-	s.closeOnce.Do(func() { close(s.stopCh) })
-	s.wg.Wait()
+	s.stop()
 	if s.pool != nil {
 		s.pool.Close()
 	}
+}
+
+// stop ends the background work after a last flush and records the stop.
+func (s *dxPostgresStore) stop() {
+	// Guard against double-close: close(s.stopCh) panics if called twice.
+	s.closeOnce.Do(func() {
+		close(s.stopCh)
+		s.wg.Wait()
+		if s.pool != nil {
+			if err := s.saveGaps(true); err != nil {
+				logError("Gap record: the stop is not recorded: %v", err)
+			}
+		}
+	})
 }
 
 func (s *dxPostgresStore) startBatchFlusher() {
@@ -906,6 +922,8 @@ func initSchemaStmts() []string {
 	}
 	stmts = append(stmts, almanacSeasonSchemaStmts()...)
 	stmts = append(stmts, geomagSchemaStmt)
+	stmts = append(stmts, gapSchemaStmts...)
+	stmts = append(stmts, reportArchiveSchemaStmt)
 	return stmts
 }
 
@@ -1352,7 +1370,9 @@ func pgInt32(v int) int {
 func (s *dxPostgresStore) observeRawOnly(m MQTTMessage, band string) {
 	row := newRawSpotRow(m, band)
 	row.rawOnly = true
+	now := time.Now().Unix()
 	s.mu.Lock()
+	row.quarter = s.gaps.arrive(gapPSKR, m.T, now)
 	s.pendingRawSpots = append(s.pendingRawSpots, row)
 	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
 	shouldFlush := s.flushDueLocked()
@@ -1375,7 +1395,9 @@ func (s *dxPostgresStore) observeRawSource(m MQTTMessage, band, sourceType strin
 	if row.sourceType == "mqtt" {
 		row.sourceType = ""
 	}
+	now := time.Now().Unix()
 	s.mu.Lock()
+	row.quarter = s.gaps.arrive(gapSourceOf(row.sourceType), m.T, now)
 	s.pendingRawSpots = append(s.pendingRawSpots, row)
 	s.trimPendingRawSpotsLocked(rawSpotTrimSlack)
 	shouldFlush := s.flushDueLocked()
@@ -1398,9 +1420,11 @@ func (s *dxPostgresStore) observe(m MQTTMessage, band string, slotOfDay, distTie
 	// stays unclamped for the raw-spot rebuild. Keys and the clamp only
 	// depend on m, so they are computed before taking the lock.
 	regionKeys := dxPulseRegionBaselineKeysForSpot(m.T, band, m.SL, m.RL)
-	regionAccepted := len(regionKeys) > 0 && almanacRegionTimestampAccepted(m.T, time.Now().Unix())
+	now := time.Now().Unix()
+	regionAccepted := len(regionKeys) > 0 && almanacRegionTimestampAccepted(m.T, now)
 
 	s.mu.Lock()
+	row.quarter = s.gaps.arrive(gapPSKR, m.T, now)
 	gk := baselineGlobalKey{
 		Band:         band,
 		SlotOfDay:    slotOfDay,
@@ -1548,6 +1572,9 @@ func (s *dxPostgresStore) flushRawSpotsVia(budget time.Duration, chunkRows int, 
 	for start := 0; start < len(rows); {
 		chunk := rows[start:min(start+chunkRows, len(rows))]
 		stored, err := insertIsolatingBadData(chunk, write)
+		s.mu.Lock()
+		s.gaps.settle(chunk[:stored], false)
+		s.mu.Unlock()
 		for _, row := range chunk[:stored] {
 			if !row.rawOnly && row.m.T > 0 && almanacRegionTimestampAccepted(row.m.T, flushNow) &&
 				(minSpotTime == 0 || row.m.T < minSpotTime) {
@@ -1582,6 +1609,9 @@ func insertIsolatingBadData(rows []rawSpotRow, write func([]rawSpotRow) error) (
 	}
 	if len(rows) <= 1 {
 		logError("DX postgres raw spot flush: dropped a row that Postgres rejects (%+q): %v", fmt.Sprint(rows), err)
+		for i := range rows {
+			rows[i].rejected = true
+		}
 		return len(rows), nil
 	}
 	half := len(rows) / 2
@@ -1622,6 +1652,7 @@ func (s *dxPostgresStore) trimPendingRawSpotsLocked(slack int) {
 	}
 	trimmed, excess := trimRawSpotRows(s.pendingRawSpots, rawSpotMaxPendingRows)
 	if excess > 0 {
+		s.gaps.settle(s.pendingRawSpots[:excess], true)
 		s.pendingRawSpots = trimmed
 		logInfo("Raw spot retry buffer overflowed; dropped %d oldest rows (Postgres persisting slower than ingest)", excess)
 	}
