@@ -179,7 +179,7 @@ Replay of the rule for the sign: calm days with at least one hit, out of 21 (2 t
 | CN87 | 13 | 9 | 2 | 0 |
 | Share of all days | 70% | 40% | 16% | 8% |
 
-- [Ideation document](../ideation/2026-12-26-database-discoveries-ideation.html), idea 1: the three-year test, its rules and its control.
+- Ideation document of 26 December 2026 (local file, not in this repository), idea 1: the three-year test, its rules and its control.
 - [Storm sign plan](2026-12-25-2139-feat-horst-kevin-no-show-plan.md): the current rules. This work replaces its deferred item "a storm history over several days" in part.
 - `cmd/horstreporter/geomag.go:22`: the index history is 30 hours long.
 - `cmd/horstreporter/geomag.go:23`: a storm ends 24 hours after its last interval.
