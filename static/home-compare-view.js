@@ -387,16 +387,18 @@ function renderForm() {
     if (use) use.disabled = !panelQth();
 }
 
-function placeText(p) {
-    const name = p.qth && !p.qth.startsWith(p.grid4) ? `${p.qth} (${p.grid4})` : p.grid4;
-    return `<strong>${escapeHtml(name)}</strong>, about ${p.width_km} by ${p.height_km} km` +
-        (p.approximate ? ', <strong>approximate location</strong>' : '');
+// Says where the server located a callsign. A locator already stands in the dock
+// title or in the home field, so it gets no line.
+function placeLine(label, p) {
+    const isCall = p.qth && !p.qth.startsWith(p.grid4);
+    if (!isCall && !p.approximate) return '';
+    return `<div>${label}: <strong>${escapeHtml(isCall ? `${p.qth} (${p.grid4})` : p.grid4)}</strong>` +
+        `${p.approximate ? ', <strong>approximate location</strong>' : ''}</div>`;
 }
 
 function placesHtml() {
-    if (!runtime.places) return '';
-    return `<div class="hc-places"><div>Here: ${placeText(runtime.places.here)}</div>` +
-        `<div>Home: ${placeText(runtime.places.home)}</div></div>`;
+    const p = runtime.places;
+    return `<div class="hc-places">${p ? placeLine('Here', p.here) + placeLine('Home', p.home) : ''}</div>`;
 }
 
 const LEGEND = `<div class="hc-legend">

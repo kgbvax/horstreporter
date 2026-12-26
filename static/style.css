@@ -1446,7 +1446,7 @@ body[data-theme="dark"] .home-compare {
 .hc-bar input { flex: 1 1 110px; min-width: 0; width: auto; }
 .hc-time { font-family: var(--font-mono); }
 .hc-error { margin-bottom: 6px; color: var(--status-danger); }
-.hc-places { margin-bottom: 6px; }
+.hc-places:not(:empty) { margin-bottom: 6px; }
 .hc-message { margin: 6px 0; }
 .hc-note { margin-top: 6px; color: var(--status-color); }
 .hc-note:empty { display: none; }
