@@ -2204,6 +2204,8 @@ body[data-theme="dark"] .band-row {
     --bs-btn-border-radius: var(--btn-radius);
     --bs-btn-font-size: 14px;
     min-height: 28px;
+    /* A <label> does not center its text in the min-height as a <button> does. */
+    align-content: center;
 }
 .target-input-container .btn {
     min-height: 32px;
