@@ -464,10 +464,51 @@ export function sparklineSvg(cell, nowSec, minutes, binMinutes, label) {
     return `${s}${SVG_CLOSE}`;
 }
 
+// --- Reasons of empty cells ------------------------------------------------------------
+// Why a cell has no reports (backend cell_reasons.go). Quieter than the marks:
+// in the Day and Trend looks a small glyph, in the dot strip a text line.
+
+export const REASON_WORDS = { closed: 'closed', nobody: 'nobody there' };
+
+const REASON_GLYPHS = {
+    closed: '<path d="M3 3 L11 11 M11 3 L3 11"/>',
+    nobody: '<path d="M2 7 L12 7"/>',
+};
+
+function reasonGlyph(reason, className = '') {
+    return `<svg class="${className}" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">${REASON_GLYPHS[reason]}</svg>`;
+}
+
+// Day / Trend cell content. The glyph has one size, also in a wide column.
+export function reasonSvg(reason) {
+    return `<span class="wspr-reason-box">${reasonGlyph(reason)}</span>`;
+}
+
+// Text line under a band's strip: "closed: JA OC  nobody there: CAR".
+// reasons: [{ region, reason, attrs }] in column order, attrs as in stripRowHtml.
+// The codes continue the row to the right of the dots for the arrow keys.
+const REASON_COL = 10_000;
+
+export function reasonLineHtml(reasons) {
+    const groups = Object.entries(REASON_WORDS).map(([reason, word]) => {
+        const codes = reasons.filter((r) => r.reason === reason);
+        if (!codes.length) return '';
+        return `<span class="wspr-reason-group"><span aria-hidden="true">${word}:</span> ${codes.map((r) =>
+            `<span class="wspr-reason-cell" data-col="${REASON_COL + reasons.indexOf(r)}" ${r.attrs}>${escapeHtml(r.region)}</span>`).join(' ')}</span>`;
+    }).filter(Boolean);
+    return groups.length ? `<div class="wspr-reason-line">${groups.join(' ')}</div>` : '';
+}
+
 // --- Legend -----------------------------------------------------------------------------
 
 function keySvg(w, h, body) {
     return `<svg class="wspr-look-key" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${body}</svg>`;
+}
+
+function reasonLegendHtml(style) {
+    const key = (reason) => (style === 'dots' ? '' : `${reasonGlyph(reason, 'wspr-look-key')} `);
+    return `<div class="wspr-reason-legend">${key('closed')}closed = stations are active at both ends, but no digital or CW report connects them. This says nothing about SSB. ` +
+        `${key('nobody')}nobody there = no stations heard there now.</div>`;
 }
 
 // Legend line for a look, with a note when its data is missing and the
@@ -495,5 +536,5 @@ export function lookLegendHtml(style, has, pskrSelected, heatMax = 0) {
         text = `${key} line = PSKReporter reports per 5 minutes over the last hour; dashed = normal; heavier line = more reports; dotted = CW only, ring = surge`;
     }
     const heat = heatLegendHtml(heatMax);
-    return `<div class="wspr-matrix-legend wspr-look-legend small text-muted">${note ? `<span class="wspr-look-note">${escapeHtml(note)}</span> ` : ''}${text}${heat ? `; ${heat}` : ''}</div>`;
+    return `<div class="wspr-matrix-legend wspr-look-legend small text-muted">${note ? `<span class="wspr-look-note">${escapeHtml(note)}</span> ` : ''}${text}${heat ? `; ${heat}` : ''}${reasonLegendHtml(style)}</div>`;
 }

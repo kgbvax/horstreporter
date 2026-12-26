@@ -1,3 +1,5 @@
+import { settings } from './settings-store.js';
+
 export function formatNumber(num) {
     if (num == null) return '';
     return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -464,9 +466,7 @@ export function getCountryColoringEnabled() {
     const toggle = document.getElementById('show-country-coloring');
     if (toggle) return toggle.checked;
 
-    const saved = (typeof localStorage !== 'undefined' && localStorage)
-        ? localStorage.getItem('countryColoringEnabled')
-        : null;
+    const saved = settings.getItem('countryColoringEnabled');
     if (saved === null) return true;
     return saved === 'true';
 }
@@ -474,7 +474,7 @@ export function getCountryColoringEnabled() {
 export function getMercatorDxccLabelsEnabled() {
     const toggle = document.getElementById('show-dxcc-labels');
     if (toggle) return toggle.checked;
-    return localStorage.getItem('mercatorDxccLabelsEnabled') === 'true';
+    return settings.getItem('mercatorDxccLabelsEnabled') === 'true';
 }
 
 // --- WSPR region classification + cluster anchor ---

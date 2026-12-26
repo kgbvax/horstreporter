@@ -7,6 +7,7 @@ import MapStyle from './MapStyle.svelte';
 import Projection from './Projection.svelte';
 import TargetInput from './TargetInput.svelte';
 import { uiStore } from './store.js';
+import { settings } from './settings.js';
 // Mount the Svelte UI shell into a stable host node if present. The node does
 // not exist yet (U2 migrates panels into it); guard so the bundle is inert
 // until then. Expose the store for vanilla modules to interop during migration.
@@ -39,29 +40,18 @@ if (minSnrHost) new MinSnr({ target: minSnrHost });
 const styleHost = document.getElementById('style-group');
 if (styleHost) new MapStyle({ target: styleHost });
 
-// Legacy localStorage seeding.
-// One-time migration: the legacy 'target' key is now 'qth'.
+// Seed the store from the settings with their own keys. The settings store has
+// already moved the old ones (static/settings-store.js).
 {
-    const savedProjection = localStorage.getItem('mapProjection');
+    const savedProjection = settings.getItem('mapProjection');
     if (savedProjection === 'mercator' || savedProjection === 'azimuthal') {
         uiStore.update((s) => ({ ...s, projection: savedProjection }));
     }
-    const savedSurroundings = localStorage.getItem('surroundings');
-    if (savedSurroundings !== null) {
-        uiStore.update((s) => ({ ...s, surroundings: savedSurroundings === 'true' }));
-    }
-    const savedCountry = localStorage.getItem('countryColoringEnabled');
+    const savedCountry = settings.getItem('countryColoringEnabled');
     if (savedCountry !== null) {
         uiStore.update((s) => ({ ...s, countryColoring: savedCountry === 'true' }));
     }
-    // Migrate from the legacy 'target' key to 'qth' on first load; otherwise
-    // use the current 'qth' key.
-    const legacyTarget = localStorage.getItem('target');
-    if (legacyTarget) {
-        localStorage.setItem('qth', legacyTarget);
-        localStorage.removeItem('target');
-    }
-    const savedQth = localStorage.getItem('qth');
+    const savedQth = settings.getItem('qth');
     if (savedQth) uiStore.update((s) => ({ ...s, qth: savedQth }));
 }
 

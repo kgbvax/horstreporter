@@ -41,12 +41,16 @@ describe('noShowSection', () => {
         expect(s.sourceName).toBe('GFZ Potsdam');
     });
 
-    it('calls a path closed only with beacon support', () => {
+    it('AE9: never calls a usual path closed, and names the beacons only when they fail too', () => {
         const build = (closed, lang) => allText(noShowSection(answer({ state: 'uncertain', paths: paths({ missing: missing(closed) }) }), lang));
-        expect(build(false, 'en')).not.toMatch(/closed/i);
-        expect(build(true, 'en')).toMatch(/closed/);
-        expect(build(false, 'de')).not.toMatch(/ist zu\b/);
-        expect(build(true, 'de')).toMatch(/ist zu\b/);
+        for (const closed of [false, true]) {
+            expect(build(closed, 'en')).not.toMatch(/closed/i);
+            expect(build(closed, 'de')).not.toMatch(/\bzu\b/);
+        }
+        expect(build(true, 'en')).toMatch(/North America: no reports, usually 40\. The beacons fail too/);
+        expect(build(true, 'de')).toMatch(/Nordamerika: keine Meldungen, sonst 40\. Baken fehlen auch/);
+        expect(build(false, 'en')).not.toMatch(/beacons/);
+        expect(build(false, 'de')).not.toMatch(/Baken/);
     });
 
     it('marks a path without a storm as not certain and states no storm', () => {

@@ -4,7 +4,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 // of M days" per 30-min UTC slot), a UTC now line, the schedule above the
 // lanes, and the area header. Fixtures mirror the BACKEND /api/almanac JSON
 // (snake_case, see docs/api.md) so a naming mismatch surfaces here.
-import { initAlmanac, setAlmanacVisible, scheduleHtml, retimeAgenda, __test } from '../static/almanac.js';
+import { initAlmanac, linkDetail, setAlmanacVisible, shownDetail, scheduleHtml, retimeAgenda, __test } from '../static/almanac.js';
 import { state, STREAM_QTH_EVENT } from '../static/state.js';
 
 beforeEach(() => { state.streamQth = ''; });
@@ -777,6 +777,35 @@ describe('almanac seasonal drill-down (U8)', () => {
         expect(body().querySelector('.almanac-drill')).toBeNull();
         expect(body().querySelector('.almanac-area').textContent).toContain('JO62');
         expect(body().querySelector('.almanac-lanes')).not.toBeNull();
+    });
+
+    it('a linked detail opens after the first answer, without the focus', async () => {
+        const pending = deferredFetch();
+        initAlmanac();
+        setAlmanacVisible(true);
+        linkDetail({ band: '20m', region: 'OC' });
+        expect(runtime.drilldown).toBeNull();
+        expect(shownDetail()).toEqual({ band: '20m', region: 'OC' });
+        pending[0].resolve(response(makePayload()));
+        await flush();
+        expect(runtime.drilldown).toMatchObject({ band: '20m', region: 'OC' });
+        expect(document.activeElement).toBe(document.body);
+        expect(shownDetail()).toEqual({ band: '20m', region: 'OC' });
+    });
+
+    it('a linked detail waits through a failed answer, and ends with the panel or without a lane', async () => {
+        mockFetchOnce({}, 503);
+        await openPanel();
+        linkDetail({ band: '20m', region: 'OC' });
+        expect(shownDetail()).toEqual({ band: '20m', region: 'OC' });
+        setAlmanacVisible(false);
+        expect(shownDetail()).toBeNull();
+
+        mockFetchOnce(makePayload());
+        await openPanel();
+        linkDetail({ band: '6m', region: 'OC' }); // Typical has no 6m
+        expect(shownDetail()).toBeNull();
+        expect(body().querySelector('.almanac-drill')).toBeNull();
     });
 
     it('a quiet same-QTH refresh that fails keeps the open drill-down', async () => {

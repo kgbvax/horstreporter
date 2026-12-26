@@ -79,6 +79,8 @@ type hotBandsResponse struct {
 	Recommendations []hotBandRecommendation `json:"recommendations"`
 	// Holding is present only when the request named bands in include=.
 	Holding []hotBandHolding `json:"holding,omitempty"`
+	// StationBands is the list of dx_conditions, present only with include=.
+	StationBands []stationBand `json:"station_bands,omitempty"`
 }
 
 // hotBandsOptions are the opt-in request knobs. The zero value reproduces the

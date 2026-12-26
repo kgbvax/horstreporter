@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,6 +213,27 @@ type mcpBandRow struct {
 	CWShare     float64 `json:"cw_share"`
 	Advice      string  `json:"advice,omitempty"`
 	Widened     bool    `json:"area_widened,omitempty"`
+	mcpBandMeaning
+}
+
+// mcpBandMeaning says what vs_normal and level compare. It is empty while the
+// server has no station_bands: then both compare all reports.
+type mcpBandMeaning struct {
+	Meaning         string   `json:"meaning,omitempty"`        // per_station | all_reports
+	MeaningReason   string   `json:"meaning_reason,omitempty"` // why all_reports: learning | few_stations | incomplete
+	StationsNote    string   `json:"stations_note,omitempty"`  // more | fewer stations heard than usual
+	PerStation      *float64 `json:"reports_per_station,omitempty"`
+	UsualPerStation *float64 `json:"usual_reports_per_station,omitempty"`
+	Stations        *int     `json:"stations,omitempty"`
+	UsualStations   *int     `json:"usual_stations,omitempty"`
+}
+
+func bandMeaningFrom(e *stationBand) mcpBandMeaning {
+	if e == nil {
+		return mcpBandMeaning{}
+	}
+	return mcpBandMeaning{Meaning: e.Meaning, MeaningReason: e.Reason, StationsNote: e.Note, PerStation: e.PerStation,
+		UsualPerStation: e.UsualPerStation, Stations: e.Stations, UsualStations: e.UsualStations}
 }
 
 type mcpBandConditionsOut struct {
@@ -223,9 +245,10 @@ type mcpBandConditionsOut struct {
 
 func bandRowsFrom(resp *dxConditionsResponse) []mcpBandRow {
 	rows := make([]mcpBandRow, 0, len(resp.Bands))
+	listed := map[string]bool{}
 	for i := range resp.Bands {
 		b := &resp.Bands[i]
-		rows = append(rows, mcpBandRow{
+		row := mcpBandRow{
 			Band: b.Band, VsNormal: r2(b.ActivityRatio), Level: b.ActivityLevel,
 			ReachVs: r2(b.ReachRatio), ReachLevel: b.ReachLevel,
 			Trend: b.Trend, SpotsPerMin: r2(b.SpotsPerMinute), P90Km: int(math.Round(b.P90DistanceKm)),
@@ -233,15 +256,37 @@ func bandRowsFrom(resp *dxConditionsResponse) []mcpBandRow {
 			Regional: b.RegionalSpots, Expected: r1(b.RegionalExpected),
 			Status: b.Status, Mode: b.Mode, SSBShare: b.SSBViableShare, CWShare: b.CWViableShare,
 			Advice: b.Recommendation, Widened: b.AreaWidened,
-		})
+		}
+		e := stationEntryFor(resp.StationBands, b.Band)
+		row.mcpBandMeaning = bandMeaningFrom(e)
+		if e != nil && e.Meaning == stationMeaningPerStation {
+			row.Level, row.VsNormal = e.Level, 0
+			if e.Ratio != nil {
+				row.VsNormal = *e.Ratio
+			}
+		}
+		listed[b.Band] = true
+		rows = append(rows, row)
+	}
+	// A weak band often has no live report from the operator's squares.
+	for i := range resp.StationBands {
+		if e := &resp.StationBands[i]; e.Level == stationLevelWeak && !listed[e.Band] {
+			rows = append(rows, mcpBandRow{Band: e.Band, Level: e.Level, mcpBandMeaning: bandMeaningFrom(e)})
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return bandRank(rows[i].Band) < bandRank(rows[j].Band) })
 	return rows
 }
 
 func bandConditionsSummary(qth string, minutes int, rows []mcpBandRow, lag int64) string {
-	var above, below, normal []string
+	var above, below, normal, weak, perStation, allReports []string
 	for _, r := range rows {
+		switch r.Meaning {
+		case stationMeaningPerStation:
+			perStation = append(perStation, r.Band)
+		case stationMeaningAllReports:
+			allReports = append(allReports, r.Band+" ("+r.MeaningReason+")")
+		}
 		switch r.Level {
 		case activityLevelAbove:
 			above = append(above, r.Band+" "+fmtRatio(r.VsNormal))
@@ -249,6 +294,8 @@ func bandConditionsSummary(qth string, minutes int, rows []mcpBandRow, lag int64
 			below = append(below, r.Band+" "+fmtRatio(r.VsNormal))
 		case activityLevelNormal:
 			normal = append(normal, r.Band)
+		case stationLevelWeak:
+			weak = append(weak, r.Band)
 		}
 	}
 	var sb strings.Builder
@@ -262,7 +309,10 @@ func bandConditionsSummary(qth string, minutes int, rows []mcpBandRow, lag int64
 	if len(below) > 0 {
 		sb.WriteString(" below " + strings.Join(below, ", ") + ";")
 	}
-	if len(above)+len(below)+len(normal) == 0 {
+	if len(weak) > 0 {
+		sb.WriteString(" weak " + strings.Join(weak, ", ") + " (far fewer stations heard than usual);")
+	}
+	if len(above)+len(below)+len(normal)+len(weak) == 0 {
 		sb.WriteString(" no band has enough reports to compare;")
 	}
 	var ssb, cw []string
@@ -275,6 +325,12 @@ func bandConditionsSummary(qth string, minutes int, rows []mcpBandRow, lag int64
 		}
 	}
 	out := strings.TrimSuffix(sb.String(), ";") + "."
+	if len(perStation) > 0 {
+		out += " Reports per station (last 30 min): " + strings.Join(perStation, ", ") + "."
+	}
+	if len(allReports) > 0 {
+		out += " All reports, so more operators also raise it: " + strings.Join(allReports, ", ") + "."
+	}
 	if len(ssb) > 0 {
 		out += " Strong enough for SSB: " + strings.Join(ssb, ", ") + "."
 	}
@@ -476,6 +532,28 @@ type mcpUnusualItem struct {
 	Live     *float64 `json:"live,omitempty"`
 	Expected *float64 `json:"expected,omitempty"`
 	Z        *float64 `json:"z,omitempty"`
+	// Meaning is what vs_normal of a band compares: per_station or all_reports.
+	// Empty for a path and while the server has no station_bands.
+	Meaning string `json:"meaning,omitempty"`
+}
+
+// stationBandItem is the item of a band that is judged by the reports per
+// station, ok is false when it is not unusual.
+func stationBandItem(e *stationBand) (it mcpUnusualItem, ok bool) {
+	it = mcpUnusualItem{Kind: "band_quiet", Band: e.Band, Meaning: e.Meaning, VsNormal: e.Ratio, Live: e.PerStation, Expected: e.UsualPerStation}
+	switch e.Level {
+	case stationLevelWeak:
+		it.Live, it.Expected = ptrF(float64(*e.Stations)), ptrF(float64(*e.UsualStations))
+		it.Reason = fmt.Sprintf("%s is weak: only %d stations of this area are heard, usually %d, while others are still reported from here", e.Band, *e.Stations, *e.UsualStations)
+		return it, true
+	case activityLevelAbove:
+		it.Kind = "band_busy"
+	case activityLevelBelow:
+	default:
+		return it, false
+	}
+	it.Reason = fmt.Sprintf("%s: %s the usual reports per station (%.0f vs %.0f, %d stations heard, usually %d)", e.Band, fmtRatio(*e.Ratio), *e.PerStation, *e.UsualPerStation, *e.Stations, *e.UsualStations)
+	return it, true
 }
 
 type mcpUnusualOut struct {
@@ -483,8 +561,8 @@ type mcpUnusualOut struct {
 	Context answerContext    `json:"context"`
 	Items   []mcpUnusualItem `json:"items"`
 	// NoShow is the /api/no_show answer: magnetic storm and missing usual paths.
-	NoShow   *noShowResponse `json:"no_show,omitempty"`
-	Warnings []string        `json:"warnings,omitempty"`
+	NoShow   *mcpNoShow `json:"no_show,omitempty"`
+	Warnings []string   `json:"warnings,omitempty"`
 }
 
 // Priority of each kind (lower first). "no_show" and the storm kinds come first: they
@@ -545,7 +623,7 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 	}
 
 	if noShow != nil {
-		out.NoShow = noShow
+		out.NoShow = mcpNoShowFrom(noShow)
 		out.Items = append(out.Items, noShowItems(noShow)...)
 		if noShow.Paths.Status == noShowBlind {
 			out.Warnings = append(out.Warnings, "usual paths cannot be judged ("+noShow.Paths.Reason+"): low activity can be a feed fault")
@@ -597,15 +675,39 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 		out.Context.WindowMinutes = conds.WindowMinutes
 		for i := range conds.Bands {
 			b := &conds.Bands[i]
+			meaning := ""
+			if e := stationEntryFor(conds.StationBands, b.Band); e != nil {
+				if meaning = e.Meaning; meaning == stationMeaningPerStation {
+					continue // below
+				}
+			}
 			switch {
 			case b.ActivityLevel == activityLevelAbove && !flagged[b.Band]:
-				out.Items = append(out.Items, mcpUnusualItem{Kind: "band_busy", Band: b.Band,
+				out.Items = append(out.Items, mcpUnusualItem{Kind: "band_busy", Band: b.Band, Meaning: meaning,
 					Reason:   fmt.Sprintf("%s activity %s normal (%d reports vs %.0f expected)", b.Band, fmtRatio(b.ActivityRatio), b.RegionalSpots, b.RegionalExpected),
 					VsNormal: ptrF(r2(b.ActivityRatio)), Live: ptrF(float64(b.RegionalSpots)), Expected: ptrF(r1(b.RegionalExpected))})
 			case b.ActivityLevel == activityLevelBelow:
-				out.Items = append(out.Items, mcpUnusualItem{Kind: "band_quiet", Band: b.Band,
+				out.Items = append(out.Items, mcpUnusualItem{Kind: "band_quiet", Band: b.Band, Meaning: meaning,
 					Reason:   fmt.Sprintf("%s activity only %s normal (%d reports vs %.0f expected)", b.Band, fmtRatio(b.ActivityRatio), b.RegionalSpots, b.RegionalExpected),
 					VsNormal: ptrF(r2(b.ActivityRatio)), Live: ptrF(float64(b.RegionalSpots)), Expected: ptrF(r1(b.RegionalExpected))})
+			}
+		}
+		for i := range conds.StationBands {
+			e := &conds.StationBands[i]
+			// A band without a live report from here is only unusual when weak.
+			live := slices.ContainsFunc(conds.Bands, func(b dxBandCondition) bool { return b.Band == e.Band })
+			if e.Meaning != stationMeaningPerStation || (!live && e.Level != stationLevelWeak) {
+				continue
+			}
+			if it, ok := stationBandItem(e); ok && !(it.Kind == "band_busy" && flagged[e.Band]) {
+				out.Items = append(out.Items, it)
+			}
+		}
+		if len(conds.StationBands) > 0 {
+			for i := range out.Items {
+				if k := out.Items[i].Kind; k == "surprise" || k == "dx_surge" || k == "rising" {
+					out.Items[i].Meaning = stationMeaningAllReports
+				}
 			}
 		}
 	}
@@ -627,6 +729,43 @@ func mcpWhatsUnusual(ctx context.Context, in mcpUnusualIn) (mcpUnusualOut, error
 		out.Summary += " The usual paths cannot be judged now, so low activity can be a feed fault."
 	}
 	return out, nil
+}
+
+// mcpNoShow is the /api/no_show answer without the word "closed", which means a
+// path that is usually empty at this hour. These paths are usually open.
+type mcpNoShow struct {
+	noShowResponse
+	Paths mcpNoShowPaths `json:"paths"`
+}
+
+type mcpNoShowPaths struct {
+	noShowPaths
+	Missing []mcpNoShowBand `json:"missing"`
+}
+
+type mcpNoShowBand struct {
+	Band    string          `json:"band"`
+	Regions []mcpNoShowPath `json:"regions"`
+}
+
+type mcpNoShowPath struct {
+	Region string  `json:"region"`
+	Live   int     `json:"live"`
+	Usual  float64 `json:"usual"`
+	// BeaconsFailToo is noShowPath.Closed.
+	BeaconsFailToo bool `json:"beacons_fail_too"`
+}
+
+func mcpNoShowFrom(n *noShowResponse) *mcpNoShow {
+	out := &mcpNoShow{noShowResponse: *n, Paths: mcpNoShowPaths{noShowPaths: n.Paths, Missing: []mcpNoShowBand{}}}
+	for _, b := range n.Paths.Missing {
+		band := mcpNoShowBand{Band: b.Band}
+		for _, r := range b.Regions {
+			band.Regions = append(band.Regions, mcpNoShowPath{Region: r.Region, Live: r.Live, Usual: r.Usual, BeaconsFailToo: r.Closed})
+		}
+		out.Paths.Missing = append(out.Paths.Missing, band)
+	}
+	return out
 }
 
 // noShowItems words the no-show answer for a model: the storm as a fact, the
@@ -652,11 +791,12 @@ func noShowItems(n *noShowResponse) []mcpUnusualItem {
 	for _, b := range n.Paths.Missing {
 		var to []string
 		for _, r := range b.Regions {
-			word := "far below usual"
+			// Never "closed": the path is usually open at this hour.
 			if r.Closed {
-				word = "closed"
+				to = append(to, fmt.Sprintf("%s (no reports, usual %.0f, the beacons fail too)", names[r.Region], r.Usual))
+				continue
 			}
-			to = append(to, fmt.Sprintf("%s (%d reports, usual %.0f, %s)", names[r.Region], r.Live, r.Usual, word))
+			to = append(to, fmt.Sprintf("%s (%d reports, usual %.0f, far below usual)", names[r.Region], r.Live, r.Usual))
 		}
 		parts = append(parts, b.Band+" to "+strings.Join(to, ", "))
 	}
@@ -1204,13 +1344,13 @@ func mcpSeasonalPattern(ctx context.Context, in mcpSeasonIn) (mcpSeasonOut, erro
 
 func registerMCPNormalTools(s *mcp.Server) {
 	mcpAddTool(s, "band_conditions", "Bands vs their normal",
-		"Every band from the operator's area, compared with its own normal for this time of day: vs_normal ratio and level, reach vs normal, trend, spots per minute, 90th-percentile distance. Use for an overview of the bands now.",
+		"Every band from the operator's area, compared with its own normal for this time of day: vs_normal ratio and level, reach vs normal, trend, spots per minute, 90th-percentile distance. When a row has a meaning, it says what vs_normal compares: per_station (do stations get out better or worse) or all_reports (more operators also raise it). Use for an overview of the bands now.",
 		mcpBandConditions)
 	mcpAddTool(s, "path_conditions", "Paths (band x region) vs normal",
 		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode (ssb, cw), and silent paths (usually open, nothing now). Filter by band and/or region. No feed reports phone, so the ssb flag is derived from FT8/FT4 SNR: it is set when the strongest report on the path reaches 0 dB. Use it to answer 'can I work a station in region X on band Y in SSB or CW?', for example for a DX spot or a chase list.",
 		mcpPathConditions)
 	mcpAddTool(s, "whats_unusual", "What is unusual right now",
-		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. A magnetic storm, the days after one, and usual paths that are missing on several lower bands come first; no_show has the details, and its paths.status says when the feed is too poor to judge. Start here for 'anything worth getting on the air for?'.",
+		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet or weak bands. When a band item has a meaning, vs_normal compares the reports per station (per_station) or all reports (all_reports). A magnetic storm, the days after one, and usual paths that are missing on several lower bands come first; no_show has the details, and its paths.status says when the feed is too poor to judge. Start here for 'anything worth getting on the air for?'.",
 		mcpWhatsUnusual)
 	mcpAddTool(s, "today_vs_typical", "Today vs a typical day",
 		"The paths that are usually open at this hour or open within the next hours (30-day almanac, 'n of m days'), each with how it is doing right now vs its normal, plus paths open now that are not usually open. state says what is true today: open, open_earlier (closed now, but open since the usual start) or not_open. judgment is likely or doubtful for an opening that starts within 2 hours, and may_end_early for an open path; it comes from the last 5 days (days_on_time, days_ended_early) and from the band now (band_vs_normal) or the path now (path_weak). Without a judgment, no_judgment_reason says why: do not make your own. With min_snr, state counts only the reports at or above it; the judgment still counts all reports. Without usable facts of today these fields are missing and warnings says why.",

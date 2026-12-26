@@ -1,6 +1,7 @@
 import { state, panelQth, STREAM_QTH_EVENT } from './state.js';
 import { WSPR_REGIONS, bandColors, getMinSnrMode, regionForLocator, regionLabel } from './utils.js';
 import { escapeHtml } from './ui-helpers.js';
+import { scheduleAddress } from './view-address.js';
 
 // almanac.js — the Almanac panel (plan 2026-09-28-001, U7): which regions are
 // usually reachable from the operator's own area, per band and 30-min UTC
@@ -93,6 +94,8 @@ const runtime = {
     fetchedAtMs: 0,     // client time the cached payload arrived
     // Open seasonal drill-down: { band, region, qth, loading, data, error }.
     drilldown: null,
+    // A detail from the address, { band, region }, until the first answer.
+    linkedDetail: null,
     drillAbort: null,   // AbortController of the in-flight season fetch
     drillToken: 0,      // request token: a late season response is dropped
 };
@@ -149,7 +152,12 @@ export function setAlmanacVisible(visible) {
     if (runtime.enabled === visible && panel.classList.contains('is-hidden') === !visible) return;
     runtime.enabled = visible;
     panel.classList.toggle('is-hidden', !visible);
-    if (visible) startTimer(); else stopTimer();
+    if (visible) {
+        startTimer();
+    } else {
+        runtime.linkedDetail = null;
+        stopTimer();
+    }
 }
 
 function startTimer() {
@@ -319,6 +327,7 @@ async function fetchAlmanac({ quiet = false } = {}) {
         runtime.error = { kind: outcome.error, qth };
     }
     render();
+    openLinkedDetail();
 }
 
 function factsStale() {
@@ -1047,14 +1056,37 @@ function updateNowLines() {
 
 // --- Interaction ----------------------------------------------------------------
 
+// The detail that the address asks for. The panel needs its lanes first, so the
+// detail opens after the next good answer, and until then shownDetail gives it.
+export function linkDetail(detail) {
+    runtime.linkedDetail = detail;
+    openLinkedDetail();
+}
+
+function openLinkedDetail() {
+    const detail = runtime.linkedDetail;
+    if (!detail || !runtime.cache) return;
+    runtime.linkedDetail = null;
+    // The panel has no lanes for some bands (6m), so it has no detail either.
+    const known = runtime.cache.lanes?.some((l) => l.band === detail.band && l.region === detail.region);
+    if (known) openDrilldown(detail.band, detail.region, { focus: false });
+    else scheduleAddress();
+}
+
+// The open or awaited detail as { band, region }, or null.
+export function shownDetail() {
+    const detail = runtime.drilldown || runtime.linkedDetail;
+    return detail && { band: detail.band, region: detail.region };
+}
+
 // Opens the seasonal month × hour view for one band × region lane in place
 // of the agenda and lanes, and fetches /api/almanac/season for it.
-export function openDrilldown(band, region) {
+export function openDrilldown(band, region, { focus = true } = {}) {
     if (!band || !region || !runtime.lastQth) return;
     closeDrilldownState();
     runtime.drilldown = { band, region, qth: runtime.lastQth, minSnr: runtime.lastMinSnr, loading: true, data: null, error: null };
     render();
-    bodyEl()?.querySelector('.almanac-drill-back')?.focus();
+    if (focus) bodyEl()?.querySelector('.almanac-drill-back')?.focus();
     fetchSeason();
 }
 
@@ -1066,6 +1098,8 @@ function closeDrilldownState() {
     }
     runtime.drillToken += 1;
     runtime.drilldown = null;
+    // Also before another detail opens: the address is written later.
+    scheduleAddress();
 }
 
 // Back / Escape: restore the lanes and return focus to the lane that opened
@@ -1260,6 +1294,7 @@ export const __test = {
         runtime.lastQth = '';
         runtime.lastMinSnr = null;
         runtime.openEntry = null;
+        runtime.linkedDetail = null;
         closeDrilldownState();
     },
     PANEL_ID,

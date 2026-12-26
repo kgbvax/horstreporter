@@ -21,14 +21,14 @@ It is an alternative frontend for <a href="https://www.pskreporter.info" target=
 ## Conditions
 The **Conditions** button at the top right of the map opens a panel for your locator, with two views:
 
-* **Now:** a summary at the top gives a rough idea of whether it is worth turning the radio on. Below it, every band has a short activity label and its report count compared with what is normal for this time of day. Next to that are a small distance / SNR plot and a grid of world regions, which shows where the band is open from your area.
+* **Now:** a summary at the top gives a rough idea of whether it is worth turning the radio on. Below it, every band has a short activity label and its report count compared with what is normal for this time of day. Click a band name to see the numbers behind its label. Next to that are a small distance / SNR plot and a grid of world regions, which shows where the band is open from your area. An empty cell can say *closed* (stations are active at both ends, but no digital or CW report connects them) or *nobody there* (no stations heard there now). *Closed* says nothing about SSB. A cell without a reason stays blank. Click a reason to read more.
 * **Typical:** the usual openings by time of day. The list at the top also says how strong the band is today, whether the path is open now, and on some bands whether an opening is likely or doubtful today.
 
 **Kp:** the line at the top shows the planetary magnetic index now and in the last 24 hours. From Kp 5 there is a magnetic storm, and long paths can fail. Paler bars are preliminary values.
 
 A time range selector sets the period for the activity labels and the plots (15 min, 30 min or 1 h), and the **?** button explains the labels.
 
-Click a region cell to show only that band and region on the map. Click the cell again, or the **Clear filter** button on the map, to show everything.
+Click a region cell with reports to show only that band and region on the map. Click the cell again, or the **Clear filter** button on the map, to show everything.
 
 While the panel is closed, **hot-band pills** on the map name the bands that look worth trying right now. Click one to focus that band.
 

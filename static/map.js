@@ -14,6 +14,7 @@ import { dataNow, GRAYLINE_BUCKET_MS } from './data-now.js';
 import { COUNTRY_FILL_OPACITY, getMapTokens } from './map-tokens.js';
 import { endPerfTimer, incrementPerfCounter, startPerfTimer } from './perf.js';
 import { attachSmoothWheelZoom } from './wheel-zoom.js';
+import { settings } from './settings-store.js';
 
 let detachWheelZoom = null;
 
@@ -138,7 +139,12 @@ export function initMap(initialCenter, initialZoom) {
         crs: L.CRS.EPSG3857,
         worldCopyJump: true,
         maxBoundsViscosity: 1.0
-    }).setView(initialCenter, initialZoom);
+    });
+    // The limits first, so that the map starts inside them. Set later, they pan
+    // the map with an animation (a linked square far north at a low zoom), and
+    // the dock that opens during it moves the map off its center.
+    applyMercatorViewConstraints();
+    map.setView(initialCenter, initialZoom);
     detachWheelZoom = attachSmoothWheelZoom(map);
 
     if (!map.getPane('country-fill-pane')) {
@@ -161,12 +167,12 @@ export function initMap(initialCenter, initialZoom) {
 
     map.on('moveend', () => {
         const center = map.getCenter();
-        localStorage.setItem('mapCenter', JSON.stringify([center.lat, center.lng]));
+        settings.setItem('mapCenter', JSON.stringify([center.lat, center.lng]));
         scheduleDxccLabelSync();
     });
 
     map.on('zoomend', () => {
-        localStorage.setItem('mapZoom', map.getZoom());
+        settings.setItem('mapZoom', map.getZoom());
         scheduleDxccLabelSync();
     });
 
@@ -174,7 +180,6 @@ export function initMap(initialCenter, initialZoom) {
     // resize, sidebar toggle, invalidateSize) so the world always fills the
     // viewport vertically.
     map.on('resize', applyMercatorViewConstraints);
-    applyMercatorViewConstraints();
 
     return map;
 }
@@ -501,7 +506,7 @@ export async function syncMercatorDxccLabelLayer(options = {}) {
 
 export function setTheme(theme) {
     document.body.setAttribute('data-theme', theme);
-    localStorage.setItem('theme', theme);
+    settings.setItem('theme', theme);
 
     if (currentTileLayer && map) {
         map.removeLayer(currentTileLayer);

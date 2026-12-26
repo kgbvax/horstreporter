@@ -1,116 +1,17 @@
 import { setRowExtras, refreshMatrix } from './wspr-matrix.js';
-import { getBandRow, getBandNormalRate, subscribeBandRows, drawBandMiniPlot, getLiveArea, getFeedLag } from './band-lab.js';
+import { getBandRow, getBandNormalRate, subscribeBandRows, drawBandMiniPlot, getLiveArea, getFeedLag, hasStationBands } from './band-lab.js';
 import { feedLagSummary } from './feed-lag.js';
-import { areaSummary, bandAreaTag } from './live-area.js';
+import { areaSummary } from './live-area.js';
+import { bandDetail, bandHeaderTexts } from './band-word.js';
 import { escapeHtml } from './ui-helpers.js';
 
 // cond-now.js — the "Now" view of the Conditions dock. One table row per
 // enabled band: the band with its verdict and reports count · factor stacked in the
 // row header, the mini distance-vs-SNR plot and the Propagation matrix cells.
 // The matrix table is owned by wspr-matrix.js; this module adds the header
-// lines and the plot column through its row-extras hook and
-// takes the numbers from band-lab.js (dx_conditions + live spots).
-
-// Backend activity_level → the word shown in the row. "normal" is blank on
-// purpose: a row says something only when there is something to say.
-const LEVEL_WORDS = {
-    above: 'lively',
-    below: 'quiet',
-    low_sample: 'low sample',
-    no_baseline: 'no baseline',
-};
-
-// Verdict text for a row model (see band-lab.js getBandRow). '' while dx
-// metrics have not arrived, so a row never flashes a verdict computed from
-// missing data. A band with live reports but no dx entry (only RBN / WSPR, or
-// nothing at or above the conditions SNR floor) is "not scored", not "no reports".
-export function verdictText(row) {
-    if (!row) return '';
-    const m = row.metrics;
-    if (!m) return row.dxReady ? (row.reports > 0 ? 'not scored' : 'no reports') : '';
-    const parts = [];
-    const word = LEVEL_WORDS[String(m.activity_level || '')];
-    if (word) parts.push(word);
-    const reach = String(m.reach_level || '');
-    if (reach === 'longer' || reach === 'shorter') parts.push(`${reach} reach`);
-    const tag = bandAreaTag(m);
-    if (tag) parts.push(tag);
-    return parts.join(', ');
-}
-
-// Spot count bucketed for a glance: "none", exact up to 999, then 1.2k / 40k /
-// 1.2M. Never shows "1000" or "10.0k" (rounding carries into the next unit).
-export function formatCount(n) {
-    const v = Number(n);
-    if (!Number.isFinite(v) || v < 0) return '';
-    const r = Math.round(v);
-    if (r === 0) return 'none';
-    if (r < 1000) return String(r);
-    if (r < 10000) {
-        const s = (r / 1000).toFixed(1);
-        return s === '10.0' ? '10k' : `${s}k`;
-    }
-    if (r < 1e6) {
-        const k = Math.round(r / 1000);
-        return k >= 1000 ? '1.0M' : `${k}k`;
-    }
-    const s = (r / 1e6).toFixed(1);
-    return Number(s) >= 10 ? `${Math.round(r / 1e6)}M` : `${s}M`;
-}
-
-// Reports against normal as a factor: ×0.4, ×1 (within ±10% of normal),
-// ×2.4, ×13, capped at >×99; ×0 below 0.05.
-export function formatFactor(ratio) {
-    const r = Number(ratio);
-    if (!Number.isFinite(r) || r < 0) return '';
-    if (r < 0.05) return '×0';
-    if (r >= 0.9 && r <= 1.1) return '×1';
-    if (r > 99) return '>×99';
-    if (r >= 10) return `×${Math.round(r)}`;
-    // Near the lively (1.5×) and quiet (0.67×) cuts one decimal can put the
-    // number on the wrong side of the verdict next to it (1.47 "normal" read
-    // ×1.5; 0.66 quiet and 0.70 normal both read ×0.7): show two there.
-    const r2 = Math.round(r * 100) / 100;
-    if ((r2 >= 1.45 && r2 < 1.55) || (r2 >= 0.62 && r2 < 0.72)) return `×${r2.toFixed(2)}`;
-    const s = r.toFixed(1);
-    return s === '10.0' ? '×10' : `×${s}`;
-}
-
-// The numbers behind a row's reports line, or null without a baseline
-// comparison. The ratio is the backend's like-for-like activity_ratio (what the
-// verdict is derived from), else reports / normal.
-function reportsFigures(row) {
-    const m = row?.metrics;
-    if (!m || m.activity_level === 'no_baseline') return null;
-    const spots = Number(m.regional_spots);
-    const expected = Number(m.regional_expected);
-    if (!Number.isFinite(spots) || !Number.isFinite(expected)) return null;
-    let ratio = Number(m.activity_ratio);
-    if (m.activity_ratio == null || !Number.isFinite(ratio)) ratio = expected > 0 ? spots / expected : NaN;
-    return { spots, expected, ratio };
-}
-
-// "1.2k · ×2.4": the region's reports in the window, bucketed, and their
-// factor against the normal for this time of day. Blank without a baseline
-// comparison; count only when no factor can be computed.
-export function reportsPair(row) {
-    const f = reportsFigures(row);
-    if (!f) return '';
-    return [formatCount(f.spots), formatFactor(f.ratio)].filter(Boolean).join(' · ');
-}
-
-// Exact numbers for the line's tooltip: "1,234 station reports in your region
-// · normal 812 · ×1.52". regional_spots counts path ends in the region (the
-// cluster baseline counts the same way, so the factor is like-for-like): a
-// report with both stations in the region counts twice, which is why it is
-// not labelled plain "reports" and can exceed what the map shows.
-export function reportsTitle(row) {
-    const f = reportsFigures(row);
-    if (!f) return '';
-    const parts = [`${Math.round(f.spots).toLocaleString('en-US')} station reports in your region`, `normal ${Math.round(f.expected).toLocaleString('en-US')}`];
-    if (Number.isFinite(f.ratio) && f.ratio >= 0) parts.push(`×${f.ratio.toFixed(2)}`);
-    return parts.join(' · ');
-}
+// lines, the row details and the plot column through its row-extras hook and
+// takes the numbers from band-lab.js (dx_conditions + live spots) and the
+// texts from band-word.js.
 
 // Bands the rail can show; matches the band rail in index.html.
 const RAIL_BANDS = ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m', '4m', '2m'];
@@ -118,11 +19,6 @@ const RAIL_BANDS = ['160m', '80m', '60m', '40m', '30m', '20m', '17m', '15m', '12
 const COLUMNS = [
     { label: 'Distance / SNR', className: 'cond-col-plot' },
 ];
-
-function bandTexts(band) {
-    const row = getBandRow(band);
-    return { verdict: verdictText(row), pair: reportsPair(row), title: reportsTitle(row) };
-}
 
 function drawPlots(body = document.getElementById('wspr-matrix-body')) {
     if (!body) return;
@@ -136,13 +32,18 @@ const extras = {
     // Antarctica and Hawaii add mostly empty columns; the Now table leaves
     // them out.
     hiddenRegions: ['AN', 'KH6'],
-    // Band \n verdict \n count · factor, stacked in the row header so the
-    // table stays narrow. Empty lines are left out; the exact numbers are in the
-    // reports line's tooltip.
+    // Band \n verdict \n crowd note \n count · factor (or the factor alone),
+    // stacked in the row header so the table stays narrow. Empty lines are left
+    // out; the exact numbers are in the tooltip and in the row details.
     rowHeader(band) {
-        const { verdict, pair, title } = bandTexts(band);
+        const { verdict, note, pair, title } = bandHeaderTexts(getBandRow(band));
         return (verdict ? `<span class="cond-band-verdict">${escapeHtml(verdict)}</span>` : '') +
+            (note ? `<span class="cond-band-note">${escapeHtml(note)}</span>` : '') +
             (pair ? `<span class="cond-band-pair" title="${escapeHtml(title)}">${escapeHtml(pair)}</span>` : '');
+    },
+    // What the band button opens below the table.
+    detail(band) {
+        return bandDetail(getBandRow(band), band);
     },
     cells(band) {
         return `<td class="cond-cell-plot"><canvas class="cond-mini" data-band="${band}" width="96" height="44" aria-hidden="true"></canvas></td>`;
@@ -150,8 +51,8 @@ const extras = {
     // Changes when the text cells would; the plots redraw without a rebuild.
     key(bands) {
         return bands.map((b) => {
-            const { verdict, pair, title } = bandTexts(b);
-            return `${b}:${verdict}:${pair}:${title}`;
+            const { verdict, note, pair, title } = bandHeaderTexts(getBandRow(b));
+            return `${b}:${verdict}:${pair}:${title}${note ? `:${note}` : ''}`;
         }).join('|');
     },
     after: drawPlots,
@@ -180,6 +81,15 @@ function renderFeedLagLine() {
     el.hidden = !text;
 }
 
+// The legend explains the word from the reports per station only while the
+// server sends it.
+function renderStationLegend() {
+    const el = document.getElementById('cond-station-legend');
+    if (el) el.hidden = !hasStationBands();
+    const range = document.getElementById('band-lab-time-range');
+    if (range) range.title = hasStationBands() ? 'Time range for the plot and for labels that compare all reports' : 'Time range for activity, verdict and plot';
+}
+
 // onRailChange: called when a band's normal rate (the rail sparkline's dashed
 // line) changed, so the rail can redraw.
 export function initCondNow({ onRailChange } = {}) {
@@ -189,9 +99,11 @@ export function initCondNow({ onRailChange } = {}) {
     let railKey = railKeyNow();
     renderAreaLine();
     renderFeedLagLine();
+    renderStationLegend();
     unsubscribe = subscribeBandRows(() => {
         renderAreaLine();
         renderFeedLagLine();
+        renderStationLegend();
         // A rebuilt table has already drawn its plots (extras.after).
         if (!refreshMatrix()) drawPlots();
         const key = railKeyNow();
@@ -202,4 +114,4 @@ export function initCondNow({ onRailChange } = {}) {
     });
 }
 
-export const __test = { extras, LEVEL_WORDS, COLUMNS };
+export const __test = { extras, COLUMNS };
