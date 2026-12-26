@@ -50,9 +50,9 @@ const TEXT = {
             stale: 'I get no fresh answer from the server, so I do not know which paths are missing.',
             feed: 'The report feed is late or broken, so I do not know which paths are missing.',
         },
-        tooLittle: 'There are too few reports from your area at this hour. I do not know what is normal here, so I do not say that the bands are fine.',
+        tooLittle: 'There are too few reports from your area at this hour to judge single paths. So I do not say that they are fine.',
         noSquare: 'I do not know exactly where you are. Enter a locator, then I can look at your paths.',
-        shortHistory: 'I have less than ten days of records. I do not know yet what is normal here.',
+        shortHistory: 'I have less than ten days of records. That is too short to judge single paths.',
         source: 'Magnetic index:',
         sign: { storm: 'Horst-Kevin warns: magnetic storm. Open his panel', no_show: 'Horst-Kevin says: it is probably not your radio. Open his panel' },
     },
@@ -85,9 +85,9 @@ const TEXT = {
             stale: 'Der Server antwortet mir nicht. Welche Wege fehlen, weiß ich nicht.',
             feed: 'Die Meldungen kommen zu spät oder gar nicht. Welche Wege fehlen, weiß ich nicht.',
         },
-        tooLittle: 'Aus deiner Gegend kommen um diese Zeit zu wenige Meldungen. Was hier normal ist, weiß ich nicht. Also sage ich auch nicht, dass alles gut ist.',
+        tooLittle: 'Aus deiner Gegend kommen um diese Zeit zu wenige Meldungen, um einzelne Wege zu beurteilen. Also sage ich auch nicht, dass sie gut sind.',
         noSquare: 'Ich weiß nicht genau, wo du bist. Gib einen Locator ein, dann sehe ich mir deine Wege an.',
-        shortHistory: 'Ich habe erst Aufzeichnungen von weniger als zehn Tagen. Was hier normal ist, weiß ich noch nicht.',
+        shortHistory: 'Ich habe erst Aufzeichnungen von weniger als zehn Tagen. Das ist zu kurz, um einzelne Wege zu beurteilen.',
         source: 'Magnetindex:',
         sign: { storm: 'Horst-Kevin warnt: Magnetsturm. Öffne sein Fenster', no_show: 'Horst-Kevin sagt: Es liegt wohl nicht an deinem Funkgerät. Öffne sein Fenster' },
     },
@@ -120,9 +120,11 @@ export function currentNoShow(data, receivedAt, now) {
 
 /**
  * The panel section for one answer, or null when there is nothing to explain.
+ * `bandNamed`: the line below names a band with activity, so "I know no path
+ * that works" is left out.
  * @returns {null | {title: string, lines: string[], missing: {band: string, regions: string[]}[], outro: string[], source: string, sourceName: string}}
  */
-export function noShowSection(data, lang) {
+export function noShowSection(data, lang, bandNamed = false) {
     if (!data || data.state === 'clear' || !data.paths) return null;
     const t = TEXT[lang] || TEXT.en;
     if (!t.titles[data.state]) return null;
@@ -154,7 +156,7 @@ export function noShowSection(data, lang) {
         const n = data.next_opening;
         if (w) outro.push(t.works(w.band, t.to(w.region), w.live));
         else if (n) outro.push(t.next(n.band, t.to(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
-        else outro.push(data.openings_unknown ? t.noAlmanac : t.nothing);
+        else if (!bandNamed) outro.push(data.openings_unknown ? t.noAlmanac : t.nothing);
     }
     return { title: t.titles[data.state], lines, missing, outro, source: active ? t.source : '', sourceName: active ? storm.source || '' : '' };
 }
@@ -163,6 +165,12 @@ export function noShowSection(data, lang) {
 export function noShowSignLabel(data, lang) {
     if (!data?.sign) return '';
     return (TEXT[lang] || TEXT.en).sign[data.state] || '';
+}
+
+/** Region names as they follow "reaches" (English) or "geht es" (German). */
+export function regionPhrases(codes, lang) {
+    const t = TEXT[lang] || TEXT.en;
+    return codes.map((code) => t.to(code));
 }
 
 function clock(sec, t) {

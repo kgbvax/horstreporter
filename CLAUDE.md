@@ -98,6 +98,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `azimuth-runtime.js` — Azimuthal (canvas) rendering
 - `map.js` — Leaflet map setup + overlays
 - `ui.js` — UI helpers and control wiring
+- `band-line.js` — the top line of Horst-Kevin's panel: the most notable fact now and why he did not say it aloud (choice and texts), pure
 - `no-show.js` — texts for `/api/no_show` (Horst-Kevin's sign and panel section), pure
 - `state.js` — shared frontend state
 - `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical / vs Home horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle

@@ -2125,6 +2125,10 @@ body[data-theme="dark"] .band-row {
 .hk-missing { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 13px; }
 .hk-missing li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 6px; padding: 3px 0; }
 .hk-missing .hk-tag { align-self: start; }
+.hk-line p { margin: 0; }
+.hk-line-fact { font-size: 15px; font-weight: 700; }
+.hk-line-fact + .hk-line-reason { margin-top: 4px; }
+.hk-line-reason { font-size: 13px; }
 .hk-intro { margin: 0 0 8px; font-size: 13px; opacity: 0.85; }
 .hk-muted { opacity: 0.6; }
 .hk-empty { margin: 0; font-size: 13px; }

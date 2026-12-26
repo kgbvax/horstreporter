@@ -15,13 +15,14 @@
 // The poll → speech logic is a pure reducer (`reduce`) so it can be tested; the
 // DOM, timers and localStorage live in `initHorstKevin`. Every timing knob sits
 // in `TUNING`. Kevin asks /api/hot_bands for his own dare set (bands=, max=)
-// and for `holding[]` on the bands he is tracking (include=), so a band that
-// merely stopped *rising* is not mistaken for a band that closed. He never
-// sends current_band: the band you are on must stay visible so answering a dare
+// and for `holding[]` on all of them (include=), so a band that merely stopped
+// *rising* is not mistaken for a band that closed, and the panel line
+// (band-line.js) can compare each band with its normal. He never sends current_band: the band you are on must stay visible so answering a dare
 // counts as answered instead of as a fade.
 
 import { bandColors } from './utils.js';
 import { fetchHotBands } from './hot-bands-client.js';
+import { GOOD_NEWS, bandLineText, pickBandLine } from './band-line.js';
 import { NO_ANSWER, currentNoShow, noShowSection, noShowSignLabel } from './no-show.js';
 
 export const TUNING = {
@@ -53,6 +54,7 @@ export const TUNING = {
     DAILY_SURPRISE_CAP: 10,          // …a `surprise` may still go up to this
     HOLD_MIN_SPM: 0.3,               // holding[] below max(this, share×peak) = faded
     HOLD_PEAK_SHARE: 0.4,
+    SAID_RECENTLY_MS: 10 * 60_000,   // the panel line says "I said that already"
     ALMANAC_REFRESH_MS: 30 * 60_000,
     NO_SHOW_REFRESH_MS: 55_000,      // every second poll
     MAX_RECS: 10,
@@ -157,6 +159,20 @@ function usuallyShare(almanac) {
 export function isUsualNow(almanac, band, slot) {
     const usual = usualShareNow(almanac, band, slot);
     return usual !== null && usual >= usuallyShare(almanac);
+}
+
+// Regions to which the band is usually open at `slot`, best first. Null when
+// the almanac does not know the band at this hour.
+export function usualRegionsNow(almanac, band, slot) {
+    if (usualShareNow(almanac, band, slot) === null) return null;
+    const b = norm(band);
+    const mMin = Math.max(1, Number(almanac.m_min) || 0);
+    return almanac.lanes
+        .filter((l) => norm(l?.band) === b && Number(l.m?.[slot]) >= mMin)
+        .map((l) => ({ region: l.region, share: Number(l.n?.[slot]) / Number(l.m[slot]) }))
+        .filter((l) => l.share >= usuallyShare(almanac))
+        .sort((x, y) => y.share - x.share)
+        .map((l) => l.region);
 }
 
 // ── persistence ───────────────────────────────────────────────────────────
@@ -334,7 +350,7 @@ const UI = {
             : p >= 50 ? `${p}% right. I am a heckler, not a crystal ball.`
                 : `${p}% right. Fine, I will eat my words.`),
         recentTitle: 'Recent calls',
-        noCalls: 'No calls this week. Quiet bands, or I was napping.',
+        noCalls: 'No calls this week.',
         grading: (m) => `grading, ${m} min left`,
         open: 'still open',
         held: (m) => (m ? `held ${m} min` : 'held'),
@@ -370,7 +386,7 @@ const UI = {
             : p >= 50 ? `${p}% Treffer. Ich bin Heckler, keine Glaskugel.`
                 : `${p}% Treffer. Gut, ich ess meine Worte.`),
         recentTitle: 'Letzte Ansagen',
-        noCalls: 'Diese Woche keine Ansagen. Ruhige Bänder, oder ich hab geschlafen.',
+        noCalls: 'Diese Woche keine Ansagen.',
         grading: (m) => `wird bewertet, noch ${m} Min`,
         open: 'noch offen',
         held: (m) => (m ? `hielt ${m} Min` : 'hielt'),
@@ -674,8 +690,35 @@ function rankCandidate(a, b) {
     return (b.ep.peakRate || 0) - (a.ep.peakRate || 0);
 }
 
+// Why he says nothing (more) about a band at the end of a poll:
+//   { [band]: { code, until?, kind? } }, code: answered | said | confirming |
+//   cooldown | cap | min_gap | usual. Read from the final state, not from the
+// notes: most reasons last longer than the poll that wrote the note. `isOpen`
+// leaves out a band that may be gone already: one in its fade grace, or one
+// that only counts as present because the operator sits on it.
+function whySilent(s, usualKinds, now, isOpen) {
+    const T = TUNING;
+    const why = {};
+    for (const [band, kind] of Object.entries(usualKinds)) why[band] = { code: 'usual', kind };
+    for (const ep of Object.values(s.episodes)) {
+        if (!isOpen(ep)) continue;
+        const cooldown = s.cooldownUntil[ep.band] || 0;
+        const cap = ep.kind === 'surprise' ? T.DAILY_SURPRISE_CAP : T.DAILY_DARE_CAP;
+        let w;
+        if (ep.answered) w = { code: 'answered' };
+        else if (ep.spoken) w = { code: 'said' };
+        else if (cooldown > now) w = { code: 'cooldown', until: cooldown };
+        else if (s.dareCount >= cap) w = { code: 'cap' };
+        else if (!ep.confirmed) w = { code: 'confirming' };
+        else w = { code: 'min_gap', until: s.lastSpokeAt + T.GLOBAL_MIN_GAP_MS };
+        why[ep.band] = w;
+    }
+    return why;
+}
+
 /**
- * One poll. Returns { state, speech[], trace }; never mutates `state`.
+ * One poll. Returns { state, speech[], trace, why }; never mutates `state`.
+ * `why` tells the panel why he says nothing about a band (whySilent).
  *
  * ctx: {
  *   ctxKey        'qth|surroundings' — a change resyncs quietly
@@ -692,6 +735,7 @@ function rankCandidate(a, b) {
 export function reduce(state, recs, now, ctx = {}) {
     const T = TUNING;
     const s = cloneState(state);
+    const usualKinds = {}; // band → kind the almanac gate held back in this poll
     const speech = [];
     const decisions = [];
     const note = (band, what) => decisions.push(band ? `${band}: ${what}` : what);
@@ -770,6 +814,7 @@ export function reduce(state, recs, now, ctx = {}) {
             } else {
                 const usual = almanacGate(ctx.almanac, b, rec.kind, now);
                 if (usual !== null) {
+                    usualKinds[b] = rec.kind;
                     note(b, `${rec.kind} but usually open now (${usual.toFixed(2)}), ignored`);
                     continue;
                 }
@@ -849,6 +894,7 @@ export function reduce(state, recs, now, ctx = {}) {
         const usual = almanacGate(ctx.almanac, b, ep.kind, now);
         if (usual === null) continue;
         delete s.episodes[b];
+        if (present.has(b)) usualKinds[b] = ep.kind;
         note(b, `${ep.kind} but usually open now (${usual.toFixed(2)}), dropped`);
     }
 
@@ -948,7 +994,8 @@ export function reduce(state, recs, now, ctx = {}) {
         speech: speech.map((x) => `${x.type} ${x.band}: ${x.text}`),
         dareCount: s.dareCount,
     };
-    return { state: s, speech, trace };
+    const isOpen = (ep) => present.has(ep.band) || (holding.has(ep.band) && isHoldingOpen(holding.get(ep.band), ep.peakRate));
+    return { state: s, speech, trace, why: whySilent(s, usualKinds, now, isOpen) };
 }
 
 
@@ -1029,6 +1076,49 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     // Last /api/no_show answer. It survives failed polls: currentNoShow drops
     // what no longer holds.
     const noShow = { qth: '', data: null, receivedAt: 0, fetchedAt: 0 };
+
+    // What the last good poll said about this place, for the panel line.
+    const NOTHING_SEEN = { ctxKey: '', at: 0, failed: false, levels: {}, why: {} };
+    let seen = NOTHING_SEEN;
+    let lineBand = '';
+    let waitingSince = 0; // first poll without an answer since the last good one
+
+    function ctxKeyNow() {
+        return `${(getQth?.() || '').trim()}|${getSurroundings?.() ? 1 : 0}`;
+    }
+
+    // The most notable fact now and why he did not say it aloud (band-line.js).
+    function currentLine() {
+        if (demoMode) return null;
+        const now = Date.now();
+        const qth = (getQth?.() || '').trim();
+        const enabled = typeof getEnabledBands === 'function' ? new Set([...getEnabledBands()].map(norm)) : null;
+        const bands = [...dareBandsAt(now)].filter((b) => !enabled || enabled.has(b));
+        const known = seen.ctxKey === ctxKeyNow() ? seen : NOTHING_SEEN;
+        const stale = now - known.at > TUNING.STALE_TIMEOUT_MS;
+        const alm = almanac.qth === qth ? almanac.data : null;
+        const slot = almanacSlot(now, alm?.slot_minutes);
+        const recent = (ts) => now - ts < TUNING.SAID_RECENTLY_MS;
+        const said = state.calls.filter((c) => recent(c.ts) && !c.endedAt).map((c) => c.band);
+        if (recent(state.lastSpokeAt) && state.episodes[state.lastSpokeBand]?.spoken) said.push(state.lastSpokeBand);
+        // The almanac can arrive after the poll: the next poll will drop these.
+        const why = { ...known.why };
+        for (const ep of Object.values(state.episodes)) {
+            if (why[ep.band] && !ep.spoken && !ep.answered && almanacGate(alm, ep.band, ep.kind, now) !== null) why[ep.band] = { code: 'usual', kind: ep.kind };
+        }
+        const line = pickBandLine({
+            status: !qth ? 'no_qth' : !stale ? '' : known.failed ? 'no_answer' : 'looking',
+            bands,
+            levels: known.levels,
+            usual: Object.fromEntries(bands.map((b) => [b, usualRegionsNow(alm, b, slot)])),
+            why,
+            said,
+            noShow: currentNoShow(noShow.data, noShow.receivedAt, now),
+            prevBand: lineBand,
+        });
+        lineBand = line.band;
+        return line;
+    }
 
     function persist() {
         const c = JSON.stringify(state.calls);
@@ -1155,11 +1245,9 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         avatar.classList.toggle('is-stirring', mood === 'stirring');
         avatar.classList.toggle('is-dormant', mood === 'dormant');
         if (renderSign()) return;
-        avatar.title = mood === 'fired'
-            ? 'Horst-Kevin is judging you'
-            : mood === 'stirring'
-                ? 'Horst-Kevin is watching the bands'
-                : 'Horst-Kevin is napping';
+        const line = currentLine();
+        const text = line ? bandLineText(line, lang) : { fact: '', reason: '' };
+        avatar.title = ['Horst-Kevin:', text.fact, text.reason].filter(Boolean).join(' ').replace(/:$/, '');
     }
 
     // Shows or removes the sign; true while it is on (it then owns the title).
@@ -1193,6 +1281,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
             ...ctx,
         });
         state = out.state;
+        seen = { ...seen, why: out.why };
         if (traceOn) console.log('[hk-trace]', out.trace);
         persist();
         deliver(out.speech);
@@ -1277,7 +1366,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     let panelHtml = '';
 
     function noShowHtml(now) {
-        const s = noShowSection(currentNoShow(noShow.data, noShow.receivedAt, now), lang);
+        const s = noShowSection(currentNoShow(noShow.data, noShow.receivedAt, now), lang, GOOD_NEWS.includes(currentLine()?.fact));
         if (!s) return '';
         const p = (text) => `<p>${escapeHtml(text)}</p>`;
         const missing = s.missing.map((m) => `
@@ -1289,6 +1378,20 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
                 ${missing ? `<ul class="hk-missing">${missing}</ul>` : ''}
                 ${s.outro.map(p).join('')}
                 ${s.sourceName ? `<p class="hk-muted">${escapeHtml(s.source)} <a href="https://kp.gfz.de/" target="_blank" rel="noopener">${escapeHtml(s.sourceName)}</a> (CC BY 4.0)</p>` : ''}
+            </section>`;
+    }
+
+    function lineHtml() {
+        const line = currentLine();
+        if (!line) return '';
+        // A blind section above already says that he sees nothing, and why.
+        const paths = currentNoShow(noShow.data, noShow.receivedAt, Date.now())?.paths;
+        if (paths?.status === 'blind' && (line.fact === 'feed' || (line.fact === 'no_answer' && paths.reason === 'stale'))) return '';
+        const { fact, reason } = bandLineText(line, lang);
+        return `
+            <section class="hk-section hk-line">
+                ${fact ? `<p class="hk-line-fact">${escapeHtml(fact)}</p>` : ''}
+                <p class="hk-line-reason">${escapeHtml(reason)}</p>
             </section>`;
     }
 
@@ -1311,7 +1414,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
                 <span class="hk-chips">${outcomeChip(u, r.outcome)}${youChip(u, r.you)}</span>
             </li>`).join('');
 
-        const html = `${noShowHtml(now)}
+        const html = `${noShowHtml(now)}${lineHtml()}
             <section class="hk-section">
                 <p class="hk-intro">${escapeHtml(u.intro)}</p>
                 <div class="hk-stats">
@@ -1353,7 +1456,10 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
             const resp = await fetch(`/api/almanac?qth=${encodeURIComponent(qth)}`);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const data = await resp.json();
-            if (almanac.qth === qth) almanac.data = data;
+            if (almanac.qth !== qth) return;
+            almanac.data = data;
+            setMood();
+            renderPanel();
         } catch (err) {
             // Fail open: without an almanac nothing is gated.
             if (almanac.qth === qth) almanac.data = null;
@@ -1395,13 +1501,25 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         renderPanel();
     }
 
-    function trackedBands() {
-        return Object.keys(state.episodes);
-    }
-
     async function fetchOnce() {
         if (demoMode) return; // demo drives the engine itself
         const qth = (getQth?.() || '').trim();
+        const ctxKey = ctxKeyNow();
+        if (seen.ctxKey !== ctxKey) {
+            // Another place: nothing seen so far holds there.
+            seen = { ...NOTHING_SEEN, ctxKey };
+            lineBand = '';
+            waitingSince = 0;
+            setMood();
+            renderPanel();
+        }
+        if (!waitingSince) waitingSince = Date.now();
+        else if (Date.now() - waitingSince > TUNING.STALE_TIMEOUT_MS) {
+            // The server took the request and never answered: nothing else redraws.
+            seen = { ...seen, failed: true };
+            setMood();
+            renderPanel();
+        }
         void refreshNoShow(qth);
         if (!qth) {
             state = resync(state);
@@ -1416,7 +1534,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         lastFetchAt = Date.now();
         void refreshAlmanac(qth);
 
-        // Kevin's own query (his dare set, include= for holding[], no
+        // Kevin's own query (his dare set, also as include= for holding[], no
         // current_band), so it no longer shares the pills' URL; the shared
         // client still dedupes his own overlapping refresh() calls.
         const surroundings = Boolean(getSurroundings?.());
@@ -1424,29 +1542,34 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         params.set('qth', qth);
         if (surroundings) params.set('surroundings', 'true');
         params.set('rings', 'auto');
-        params.set('bands', [...dareBandsAt(Date.now())].join(','));
+        const dareBands = [...dareBandsAt(Date.now())].join(',');
+        params.set('bands', dareBands);
+        params.set('include', dareBands);
         params.set('max', String(TUNING.MAX_RECS));
-        const tracked = trackedBands();
-        if (tracked.length) params.set('include', tracked.join(','));
 
         try {
             const data = await fetchHotBands(params);
             if (ctl.signal.aborted) return; // superseded or stopped meanwhile
             const recs = Array.isArray(data?.recommendations) ? data.recommendations : [];
+            const holding = Array.isArray(data?.holding) ? data.holding : [];
             lastGoodTs = Date.now();
+            waitingSince = 0;
+            seen = { ...seen, at: lastGoodTs, failed: false, levels: Object.fromEntries(holding.map((h) => [norm(h?.band), h?.activity_level || ''])) };
             step(recs, Date.now(), {
-                ctxKey: `${qth}|${surroundings ? 1 : 0}`,
+                ctxKey,
                 answeredBands: [getCurrentBand?.() || ''],
                 enabledBands: typeof getEnabledBands === 'function' ? getEnabledBands() : null,
-                holding: Array.isArray(data?.holding) ? data.holding : [],
+                holding,
                 almanac: almanac.qth === qth ? almanac.data : null,
                 widened: Boolean(data?.area?.widened),
             });
         } catch (err) {
             if (ctl.signal.aborted) return;
             console.warn('horst-kevin hot_bands fetch failed:', err);
+            seen = { ...seen, failed: true };
             // The next good poll sees the gap and resyncs quietly.
-            if (lastGoodTs > 0 && Date.now() - lastGoodTs > TUNING.STALE_TIMEOUT_MS) setMood('dormant');
+            setMood(lastGoodTs > 0 && Date.now() - lastGoodTs > TUNING.STALE_TIMEOUT_MS ? 'dormant' : undefined);
+            renderPanel();
         }
     }
 
@@ -1534,7 +1657,11 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     showSidebarBtn?.addEventListener('click', schedulePosition);
 
     document.addEventListener('visibilitychange', () => {
-        if (!demoMode && document.visibilityState === 'visible') fetchOnce();
+        if (demoMode || document.visibilityState !== 'visible') return;
+        waitingSince = 0; // hidden time is not the server's fault
+        fetchOnce();
+        setMood(); // what he saw before may be too old now
+        renderPanel();
     });
 
     // ── demo driver (?hk-demo) ───────────────────────────────────────────────
