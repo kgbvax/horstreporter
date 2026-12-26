@@ -63,13 +63,13 @@ Do this after the first deploy, because the deploy creates the table `almanac_co
 
    The role has no password. It works through the local `peer` login of Postgres. If the database has no table `proplab_sw_series`, remove it from the command. In step 4, write `command="HORST_RECORD_EXTRA_TABLES= /usr/local/bin/horstreporter-record-export"` instead.
 3. On the home machine, create a key: `ssh-keygen -t ed25519 -f ~/.ssh/horstrecord -N ''`.
-4. On the server, write one line to `/var/lib/horstrecord/.ssh/authorized_keys`, with the public key at the end:
+4. On the server, create the folder with `sudo install -d -m 755 /var/lib/horstrecord/.ssh`. As root, write one line to `/var/lib/horstrecord/.ssh/authorized_keys`, with the public key at the end:
 
    ```text
    restrict,command="/usr/local/bin/horstreporter-record-export" ssh-ed25519 AAAA...
    ```
 
-   This key can only start the export script. It gives no shell.
+   Then run `sudo chmod 644 /var/lib/horstrecord/.ssh/authorized_keys`. The file belongs to root, so the user cannot change it. This key can only start the export script. It gives no shell.
 5. Add `-record-copy-status=/var/lib/horstrecord/last-good.json` to the flags of the service. `record_copy` in `/api/stats` then shows the age of the last good copy.
 
 ## 3. Fetch copies at home
@@ -84,10 +84,10 @@ Do this after the first deploy, because the deploy creates the table `almanac_co
      IdentitiesOnly yes
    ```
 
-2. Copy `scripts/record-fetch.sh` to the home machine and run it once:
+2. On the home machine, create the folder `~/bin` and copy `scripts/record-fetch.sh` into it. Run it once:
 
    ```bash
-   ./record-fetch.sh horstrecord ~/horstrecord
+   ~/bin/record-fetch.sh horstrecord ~/horstrecord
    ```
 
 3. Run it each week. For cron, this line starts it on Sunday at 05:00:
@@ -106,11 +106,16 @@ A copy reads the tables for some minutes. Do not fetch while the repair runs, be
 
 Restore into a new and empty database. Do not restore into the live database.
 
-1. Create the database and load the copy as the database user of the app:
+The commands use `dxuser`, the database user of the app. If the server is new, create this user first (`sudo -u postgres createuser --pwprompt dxuser`). The user must own the restored tables, so do not load the copy as `postgres`.
+
+1. Create the database and load the copy:
 
    ```bash
-   createdb horst_restore
-   gzip -dc record-YYYY-MM-DD.sql.gz | psql -X -v ON_ERROR_STOP=1 -1 -q -d horst_restore
+   sudo -u postgres createdb -O dxuser horst_restore
+   ```
+
+   ```bash
+   gzip -dc record-YYYY-MM-DD.sql.gz | psql -X -v ON_ERROR_STOP=1 -1 -q "host=localhost dbname=horst_restore user=dxuser"
    ```
 
    The option `-1` loads everything or nothing.

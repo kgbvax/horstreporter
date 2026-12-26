@@ -20,8 +20,16 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 25
 [[ "$KEEP" =~ ^[1-9][0-9]*$ ]] || die "HORST_RECORD_KEEP must be a number above 0"
 mkdir -p "$DIR/monthly"
 today=$(date -u +%Y-%m-%d)
-part="$DIR/.record.part"
-trap 'rm -f "$part"' EXIT
+# The dates in the names decide what is old, so a wrong clock must not pass.
+for f in "$DIR"/record-????-??-??.sql.gz "$DIR"/monthly/record-????-??-??.sql.gz; do
+    [ -e "$f" ] || continue
+    day="${f##*/record-}"
+    [[ ! "${day%.sql.gz}" > "$today" ]] || die "$f is newer than today ($today): correct the clock or move the file away"
+done
+# A file of its own for each run, so that two runs cannot mix their data.
+part=$(mktemp "$DIR/.record.XXXXXX")
+monthly=""
+trap 'rm -f "$part" ${monthly:+"$monthly"}' EXIT
 
 remote dump >"$part" || die "the transfer failed, the earlier copies are unchanged"
 gzip -t "$part" || die "the copy is damaged, the earlier copies are unchanged"
@@ -34,13 +42,16 @@ sum="${sum%% *}"
 copy="$DIR/record-$today.sql.gz"
 mv "$part" "$copy"
 if ! compgen -G "$DIR/monthly/record-${today%-*}-??.sql.gz" >/dev/null; then
-    cp "$copy" "$DIR/monthly/.part"
-    mv "$DIR/monthly/.part" "$DIR/monthly/record-$today.sql.gz"
+    monthly=$(mktemp "$DIR/monthly/.record.XXXXXX")
+    cp "$copy" "$monthly"
+    mv "$monthly" "$DIR/monthly/record-$today.sql.gz"
 fi
 
 # The date is in the name, so the sorted list is oldest first.
 copies=("$DIR"/record-????-??-??.sql.gz)
-for ((i = 0; i < ${#copies[@]} - KEEP; i++)); do rm -f "${copies[$i]}"; done
+for ((i = 0; i < ${#copies[@]} - KEEP; i++)); do
+    [ "${copies[$i]}" = "$copy" ] || rm -f "${copies[$i]}"
+done
 
 remote "done $sum" || die "the copy is good and kept, but the server did not record it"
 echo "record-fetch: $copy is complete ($(wc -c <"$copy" | tr -d ' ') bytes)"

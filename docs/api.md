@@ -1130,7 +1130,7 @@ off):
 | `state` | `waiting` (start delay or pause before a new attempt), `running`, `disk_full` (paused until the disk has room) or `done` |
 | `repaired_days` | days stored with complete counts by this process |
 | `remaining_days` | days that still wait |
-| `skipped_days` | days that cannot be repaired, because the daily table does not match the counted totals (omitted when none) |
+| `skipped_days` | days that cannot be completed: the daily table does not match the counted totals, or the seasonal table has damaged rows (omitted when none) |
 | `last_error` / `last_error_unix` | the last failure (omitted when none) |
 
 With `-record-copy-status`, a top-level `record_copy` block reports the last
@@ -1150,7 +1150,8 @@ rows here.
   (`almanac_record_repair.go`, 5 min after startup) that stores every folded
   day again that `dx_region_baseline_daily` still holds and that has no row in
   `almanac_complete_days`. One day per transaction, oldest first, with a
-  `VACUUM` after each day. It writes nothing while the `-almanac-disk-path`
+  `VACUUM` after each day. When no day is left, it looks again
+  every 6 hours. It writes nothing while the `-almanac-disk-path`
   disk is 88% full or more, or when the probe fails. Failed days are tried
   again after an hour.
 - `-record-copy-status` (default empty = not shown): the status file of

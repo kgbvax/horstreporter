@@ -373,9 +373,9 @@ func main() {
 			startAlmanacWSPRBackfill(context.Background(), st, *wsprEndpoint, *almanacDiskPathFlag,
 				almanacAreas, *almanacWSPRBackfillYearsFlag)
 			if *almanacFoldEnableFlag {
-				startAlmanacFold(st, *almanacDiskPathFlag, almanacAreas)
+				folder := startAlmanacFold(st, *almanacDiskPathFlag, almanacAreas)
 				if *almanacRecordRepairFlag {
-					startAlmanacRecordRepair(st, *almanacDiskPathFlag)
+					startAlmanacRecordRepair(st, folder, *almanacDiskPathFlag)
 				}
 			}
 			// One-off SNR backfill (background, after a start delay).

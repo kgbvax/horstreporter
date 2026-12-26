@@ -261,7 +261,7 @@ type almanacFoldStore interface {
 	foldDay(ctx context.Context, day int64) (int64, error)
 	forceAdvance(ctx context.Context, newWatermark int64, reason string) (int64, error)
 	lostDayCount(ctx context.Context) (int64, error)
-	oldestRepairable(ctx context.Context, from, below int64) (int64, bool, error)
+	oldestRepairable(ctx context.Context, from, below int64, skip func(int64) bool) (int64, bool, error)
 }
 
 // almanacFlushState is what the finality rule needs from the ingest side
@@ -286,6 +286,10 @@ type almanacFolder struct {
 	// afterFold, when set, runs in the fold goroutine after each
 	// runOnce (production: pre-warm the configured Almanac areas, U6/KTD10).
 	afterFold func()
+
+	// repair is the job that the prune waits for (nil: it does not wait). Set
+	// before the prune loop starts.
+	repair *almanacRecordRepair
 }
 
 func newAlmanacFolder(store almanacFoldStore, flush almanacFlushState, diskPath string) *almanacFolder {
@@ -399,10 +403,10 @@ func (f *almanacFolder) pruneCutoff(ctx context.Context, cutoff int64) (int64, e
 // counts exist only in the daily table: the watermark does not protect it,
 // because it was folded long ago with counts cut off at 255.
 func (f *almanacFolder) holdForRepair(ctx context.Context, cutoff int64, diskUsed float64, probeErr error) (int64, error) {
-	if probeErr == nil && diskUsed > almanacRepairHoldMaxDisk {
+	if f.repair == nil || (probeErr == nil && diskUsed > almanacRepairHoldMaxDisk) {
 		return cutoff, nil
 	}
-	d, ok, err := f.store.oldestRepairable(ctx, cutoff-almanacRepairHoldDays, cutoff)
+	d, ok, err := f.store.oldestRepairable(ctx, cutoff-almanacRepairHoldDays, cutoff, f.repair.gaveUp)
 	if err != nil || !ok {
 		return cutoff, err
 	}

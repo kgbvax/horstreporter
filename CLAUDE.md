@@ -83,6 +83,8 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `geomag_store.go` / `geomag_handler.go` — Kp history in Postgres (`geomag_kp`, synced from the oldest value that GFZ can still correct) and `/api/geomag` (Kp now, last 24 h, `days=N`); read by the dock's Kp line and MCP `geomagnetic_index`
 - `live_area.go` — adaptive live area (`rings=auto`): widens a sparse home square ring by ring, cached per grid4, shared by stream / dx_conditions / hot_bands / prop_intel v2
 - `dx_postgres.go` — Postgres persistence for raw spots and baseline
+- `almanac_season_store.go` / `almanac_record_repair.go` — the permanent seasonal record: the nightly fold, the proof that a day is complete (`almanac_complete_days`), and the background repair of days without that proof. The prune of the daily table waits for the repair
+- `record_copy.go` + `scripts/record-export.sh` / `scripts/record-fetch.sh` — copies of the permanent tables for a second machine, see `docs/runbooks/permanent-record-copies.md`
 - `rbn.go` — optional RBN (Reverse Beacon Network) CW/RTTY raw telnet ingest; `source_type='rbn'`, activity + live + prop_intel v2 (kept out of the FT8-SNR baseline). Spots carry calls only; locators come from:
   - `rbn_skimmers.go` — RBN's published skimmer list (grid per skimmer, refetched every 6 h)
   - `call_locators.go` — callsign → locator cache, filled from PSKReporter / WSPR history by a background walker (never on the ingest hot path)

@@ -17,7 +17,10 @@ type fakeRecordRepairStore struct {
 	fail    map[int64][]error // errors of the next attempts per day
 	calls   []int64
 	vacuums int
+	later   []int64 // days that lose their mark after the first "done"
 }
+
+var errStopRepair = errors.New("test over")
 
 func (f *fakeRecordRepairStore) unprovenDays(context.Context, int64) ([]int64, error) {
 	return slices.Clone(f.days), nil
@@ -37,6 +40,7 @@ func (f *fakeRecordRepairStore) vacuumSeasonCounts(context.Context) error { f.va
 
 func newTestRecordRepair(st *fakeRecordRepairStore, disk ...float64) (*almanacRecordRepair, *[]time.Duration) {
 	var pauses []time.Duration
+	rechecks := 1
 	return &almanacRecordRepair{
 		store: st,
 		diskProbe: func() (float64, error) {
@@ -50,27 +54,37 @@ func newTestRecordRepair(st *fakeRecordRepairStore, disk ...float64) (*almanacRe
 			}
 			return d, nil
 		},
-		pause: func(_ context.Context, d time.Duration) error { pauses = append(pauses, d); return nil },
+		pause: func(_ context.Context, d time.Duration) error {
+			pauses = append(pauses, d)
+			if d == almanacRecordRepairRecheck {
+				if rechecks--; rechecks < 0 {
+					return errStopRepair
+				}
+				st.days = append(st.days, st.later...)
+				st.later = nil
+			}
+			return nil
+		},
 	}, &pauses
 }
 
 func TestAlmanacRecordRepairRun(t *testing.T) {
-	st := &fakeRecordRepairStore{days: []int64{10, 11, 12, 13}, fail: map[int64][]error{
+	st := &fakeRecordRepairStore{days: []int64{10, 11, 12, 13}, later: []int64{14}, fail: map[int64][]error{
 		11: {errors.New("lock timeout")}, // works at the second attempt
 		12: {fmt.Errorf("x: %w", errAlmanacDayNotIntact)},
 	}}
 	r, pauses := newTestRecordRepair(st)
-	if err := r.run(context.Background()); err != nil {
+	if err := r.run(context.Background()); err != errStopRepair {
 		t.Fatal(err)
 	}
-	if want := []int64{10, 11, 12, 13, 11}; !slices.Equal(st.calls, want) {
+	if want := []int64{10, 11, 12, 13, 11, 14}; !slices.Equal(st.calls, want) {
 		t.Fatalf("attempts %v, want %v", st.calls, want)
 	}
 	got := r.stats()
-	if got.State != "done" || got.RepairedDays != 3 || got.RemainingDays != 0 || !slices.Equal(got.SkippedDays, []string{almanacDayString(12)}) || got.LastError == "" {
+	if got.State != "done" || got.RepairedDays != 4 || got.RemainingDays != 0 || !slices.Equal(got.SkippedDays, []string{almanacDayString(12)}) || got.LastError == "" {
 		t.Fatalf("stats = %+v", got)
 	}
-	if st.vacuums != 4 || !slices.Contains(*pauses, almanacRecordRepairRetry) {
+	if !r.gaveUp(12) || r.gaveUp(11) || st.vacuums != 5 || !slices.Contains(*pauses, almanacRecordRepairRetry) {
 		t.Fatalf("vacuums %d, pauses %v", st.vacuums, *pauses)
 	}
 }
@@ -87,7 +101,7 @@ func TestAlmanacRecordRepairWaitsForDisk(t *testing.T) {
 		}
 		return pause(ctx, d)
 	}
-	if err := r.run(context.Background()); err != nil || !slices.Equal(st.calls, []int64{10, 11}) {
+	if err := r.run(context.Background()); err != errStopRepair || !slices.Equal(st.calls, []int64{10, 11}) {
 		t.Fatalf("attempts %v, %v", st.calls, err)
 	}
 	polls := 0
@@ -128,7 +142,7 @@ func TestAlmanacRecordAgainstPostgres(t *testing.T) {
 	}
 	clean := func() {
 		exec(`TRUNCATE dx_region_baseline_daily, almanac_season_counts, almanac_area_activity, almanac_ingest_slots, almanac_lost_days, almanac_complete_days`)
-		exec(`DELETE FROM dx_meta WHERE k = ANY($1)`, []string{almanacFoldWatermarkKey, almanacSNRSinceKey})
+		exec(`DELETE FROM dx_meta WHERE k = ANY($1) OR k LIKE $2`, []string{almanacFoldWatermarkKey, almanacSNRSinceKey}, almanacSeededDayPrefix+"%")
 	}
 	clean()
 	defer clean()
@@ -189,7 +203,7 @@ func TestAlmanacRecordAgainstPostgres(t *testing.T) {
 	if days, err := store.unprovenDays(ctx, 0); err != nil || !slices.Equal(days, []int64{first + 1, first + 2, first + 3}) {
 		t.Fatalf("unproven = %v, %v", days, err)
 	}
-	if d, ok, err := store.oldestRepairable(ctx, first+2, first+4); err != nil || !ok || d != first+3 {
+	if d, ok, err := store.oldestRepairable(ctx, first+2, first+4, func(int64) bool { return false }); err != nil || !ok || d != first+3 {
 		t.Fatalf("oldest repairable = %d, %v, %v (the partly pruned day must not count)", d-first, ok, err)
 	}
 	if err := store.repairDay(ctx, first+2); !errors.Is(err, errAlmanacDayNotIntact) {
@@ -235,21 +249,49 @@ func TestAlmanacRecordAgainstPostgres(t *testing.T) {
 		t.Fatalf("marks after the fold: %v", got)
 	}
 
-	// A damaged row: the repair leaves it alone, the fold replaces it and
+	// The repair must not accept these days later: more in the daily table than
+	// was counted, and no counted totals at all.
+	addDaily(first+6, 9, 50)
+	counted(first+6, 9, 5)
+	addDaily(first+7, 9, 50)
+	for d := first + 6; d <= first+7; d++ {
+		if w, err := store.foldDay(ctx, d); err != nil || w != d {
+			t.Fatalf("fold: %d, %v", w-first, err)
+		}
+		if err := store.repairDay(ctx, d); !errors.Is(err, errAlmanacDayNotIntact) {
+			t.Fatalf("day %d was repaired without proof: %v", d-first, err)
+		}
+	}
+	var alive int64
+	if err := pool.QueryRow(ctx, `SELECT spot_total FROM almanac_ingest_slots WHERE day_index = $1`, first+7).Scan(&alive); err != nil || alive != 50 {
+		t.Fatalf("day without totals: seeded %d, %v", alive, err)
+	}
+
+	// A damaged row: the repair leaves it alone but stores the other rows of
+	// the day. The fold replaces it and
 	// takes back the marks of the month.
 	exec(`UPDATE almanac_season_counts SET counts = '\x02ff'`)
-	if err := store.repairDay(ctx, first+1); err == nil || errors.Is(err, errAlmanacDayNotIntact) {
+	exec(`INSERT INTO dx_region_baseline_daily (target_grid4, band, region, day_index, slot_of_day, spot_count, snr_spots) VALUES ('JO33','20m','NA',$1,8,700,700)`, first+1)
+	counted(first+1, 8, 700)
+	if err := store.repairDay(ctx, first+1); !errors.Is(err, errAlmanacDamagedRows) {
 		t.Fatalf("repair over a damaged row: %v", err)
 	}
-	if got := marks(); !slices.Equal(got, []int64{1, 3, 4}) {
-		t.Fatalf("marks after the refused repair: %v", got)
-	}
-	addDaily(first+6, 9, 5)
-	counted(first+6, 9, 5)
-	if _, err := store.foldDay(ctx, first+6); err != nil {
+	var damaged, other []byte
+	if err := pool.QueryRow(ctx, `SELECT (SELECT counts FROM almanac_season_counts WHERE grid4='JO32'), (SELECT counts FROM almanac_season_counts WHERE grid4='JO33')`).Scan(&damaged, &other); err != nil {
 		t.Fatal(err)
 	}
-	if got := marks(); !slices.Equal(got, []int64{6}) {
+	if wantOther := almanacSparseEncodeCells([]almanacCell{{Pos: pos(first+1, 8), Count: 700, Bins: [almanacSNRBins]uint32{700}}}); !slices.Equal(damaged, []byte{0x02, 0xff}) || !slices.Equal(other, wantOther) {
+		t.Fatalf("after the repair: damaged row %x, other row %x", damaged, other)
+	}
+	if got := marks(); !slices.Equal(got, []int64{3, 4}) {
+		t.Fatalf("marks after the repair over a damaged row: %v", got)
+	}
+	addDaily(first+8, 9, 5)
+	counted(first+8, 9, 5)
+	if _, err := store.foldDay(ctx, first+8); err != nil {
+		t.Fatal(err)
+	}
+	if got := marks(); !slices.Equal(got, []int64{8}) {
 		t.Fatalf("marks after the damaged row was replaced: %v", got)
 	}
 }

@@ -229,7 +229,7 @@ sequenceDiagram
 - **Goal:** Record which days are complete.
 - **Requirements:** R3, R4, R5; KTD3, KTD8
 - **Dependencies:** U1
-- **Files:** `cmd/horstreporter/almanac_season_store.go`, `cmd/horstreporter/almanac_record_pg_test.go`
+- **Files:** `cmd/horstreporter/almanac_season_store.go`, `cmd/horstreporter/almanac_record_repair_test.go`
 - **Approach:** After storing a day, read its rows again inside the transaction and compare the sum. Then write the mark.
 - **Test scenarios:**
   - Covers AE1. A day with cells above 255 gets the complete sum and a mark.
@@ -244,10 +244,10 @@ sequenceDiagram
 - **Requirements:** R3, R5, R8; KTD4, KTD8
 - **Dependencies:** U2
 - **Files:** `cmd/horstreporter/almanac_record_repair.go`, `cmd/horstreporter/almanac_record_repair_test.go`, `cmd/horstreporter/main.go`, `cmd/horstreporter/server.go`
-- **Approach:** Start in the background after the server start. Take all stored days without a mark, oldest first. Pause between days and while the disk is 90% full. The status data shows the progress.
+- **Approach:** Start in the background after the server start. Take all stored days without a mark, oldest first. Pause between days and while the disk is 88% full, so that one more day stays below the 90% of R8. The status data shows the progress.
 - **Test scenarios:**
   - Only days without a mark are repaired, oldest first.
-  - With a disk at 90%, no day is written, and the repair continues when space is free.
+  - With a disk at 88%, no day is written, and the repair continues when space is free.
   - A failed day does not stop the other days, and it is reported.
   - A restart continues with the remaining days.
 - **Verification:** A rehearsal with real days on a separate database.

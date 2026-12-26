@@ -152,6 +152,63 @@ func TestRecordCopyRetention(t *testing.T) {
 	}
 }
 
+// Two runs at once: the server refuses the second one, and the first one still
+// ends with a good copy.
+func TestRecordCopyTwoRunsAtOnce(t *testing.T) {
+	r := newRecordCopyRig(t)
+	started := filepath.Join(r.state, "started")
+	r.script("pg_dump", `touch "$HORST_RECORD_STATE_DIR/started"
+while [ ! -e "$HORST_RECORD_STATE_DIR/go" ]; do sleep 0.05; done
+printf '%s' "$FAKE_DUMP"`)
+	type result struct {
+		out string
+		err error
+	}
+	first := make(chan result, 1)
+	go func() {
+		out, err := r.fetch()
+		first <- result{out, err}
+	}()
+	for i := 0; ; i++ {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if i > 200 {
+			t.Fatal("the first run did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	out, err := r.fetch()
+	if werr := os.WriteFile(filepath.Join(r.state, "go"), nil, 0o644); werr != nil {
+		t.Fatal(werr)
+	}
+	if err == nil || !strings.Contains(out, "another copy is running") {
+		t.Errorf("second run: %v, %s", err, out)
+	}
+	if res := <-first; res.err != nil {
+		t.Fatalf("first run: %v, %s", res.err, res.out)
+	}
+	if got := r.files(); strings.Count(got, ".sql.gz") != 2 || strings.Contains(got, ".record.") {
+		t.Errorf("files = %s", got)
+	}
+}
+
+// A clock in the past must neither delete a copy nor report a good one.
+func TestRecordCopyWrongClock(t *testing.T) {
+	r := newRecordCopyRig(t)
+	if out, err := r.fetch(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	files, status := r.files(), r.status()
+	r.script("date", `case "$*" in *%Y*) echo 2020-01-01;; *) exec /bin/date "$@";; esac`)
+	if out, err := r.fetch("HORST_RECORD_KEEP=1"); err == nil || !strings.Contains(out, "newer than today") {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if r.files() != files || r.status() != status {
+		t.Fatalf("files %q → %q", files, r.files())
+	}
+}
+
 func TestRecordExportRefusesOtherCommands(t *testing.T) {
 	r := newRecordCopyRig(t)
 	for _, c := range []string{"", "sh", "dump; id", "dump x", "done", "done abc", "done $(id)"} {

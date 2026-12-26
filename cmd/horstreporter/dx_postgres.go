@@ -1018,13 +1018,24 @@ func (s *dxPostgresStore) initSchema(ctx context.Context) error {
 		},
 	}
 
-	for _, m := range almanacSeasonMaintenanceStmts() {
-		optional = append(optional, optionalMaintenanceStmt{name: m[0], sql: m[1]})
-	}
-
 	for _, st := range optional {
 		if _, err := s.pool.Exec(ctx, st.sql); err != nil {
 			logInfo("DX postgres optional schema maintenance skipped (%s): %v", st.name, err)
+		}
+	}
+	// These wait for a VACUUM of the table. The record repair runs one, and
+	// Postgres finishes it even when the process that started it is gone: do
+	// not hold up the start for it.
+	for _, m := range almanacSeasonMaintenanceStmts() {
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '3s'`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, m[1])
+			return err
+		})
+		if err != nil {
+			logInfo("DX postgres optional schema maintenance skipped (%s): %v", m[0], err)
 		}
 	}
 	return nil

@@ -165,9 +165,9 @@ func (f *fakeAlmanacFoldStore) foldDay(_ context.Context, day int64) (int64, err
 	return day, nil
 }
 
-func (f *fakeAlmanacFoldStore) oldestRepairable(_ context.Context, from, below int64) (int64, bool, error) {
+func (f *fakeAlmanacFoldStore) oldestRepairable(_ context.Context, from, below int64, skip func(int64) bool) (int64, bool, error) {
 	for _, d := range f.repairable {
-		if d >= from && d < below {
+		if d >= from && d < below && !skip(d) {
 			return d, true, nil
 		}
 	}
@@ -1085,19 +1085,23 @@ func TestPruneWaitsForRepair(t *testing.T) {
 	for name, tc := range map[string]struct {
 		repairable []int64
 		disk       float64
+		repair     *almanacRecordRepair
 		want       int64
 	}{
-		"all repaired":      {nil, 0.5, cutoff},
-		"not repaired":      {[]int64{cutoff - 3, cutoff - 1, cutoff + 5}, 0.85, cutoff - 3},
-		"only younger days": {[]int64{cutoff, cutoff + 1}, 0.5, cutoff},
-		"held too long":     {[]int64{cutoff - almanacRepairHoldDays - 1}, 0.5, cutoff},
-		"disk full":         {[]int64{cutoff - 1}, 0.97, cutoff},
+		"all repaired":      {nil, 0.5, &almanacRecordRepair{}, cutoff},
+		"not repaired":      {[]int64{cutoff - 3, cutoff - 1, cutoff + 5}, 0.85, &almanacRecordRepair{}, cutoff - 3},
+		"given up":          {[]int64{cutoff - 3, cutoff - 1}, 0.85, &almanacRecordRepair{skipped: map[int64]bool{cutoff - 3: true}}, cutoff - 1},
+		"repair is off":     {[]int64{cutoff - 3}, 0.5, nil, cutoff},
+		"only younger days": {[]int64{cutoff, cutoff + 1}, 0.5, &almanacRecordRepair{}, cutoff},
+		"held too long":     {[]int64{cutoff - almanacRepairHoldDays - 1}, 0.5, &almanacRecordRepair{}, cutoff},
+		"disk full":         {[]int64{cutoff - 1}, 0.97, &almanacRecordRepair{}, cutoff},
 	} {
 		st := newFakeAlmanacFoldStore()
 		st.state.watermark, st.state.hasWatermark = today-2, true
 		st.repairable = tc.repairable
 		f := newTestAlmanacFolder(st, finalFlush(today))
 		f.diskProbe = func(string) (float64, error) { return tc.disk, nil }
+		f.repair = tc.repair
 		if got, err := f.pruneCutoff(context.Background(), cutoff); err != nil || got != tc.want {
 			t.Errorf("%s: cutoff %d (%v), want %d", name, got-cutoff, err, tc.want-cutoff)
 		}

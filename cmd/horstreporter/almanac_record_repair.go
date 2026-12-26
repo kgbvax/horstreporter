@@ -28,6 +28,9 @@ const (
 	// almanacRecordRepairRetry: days that failed (a lock, a timeout) are tried
 	// again after this pause.
 	almanacRecordRepairRetry = time.Hour
+	// almanacRecordRepairRecheck: the fold can store a day without a mark, or
+	// take marks back when it replaces a damaged row.
+	almanacRecordRepairRecheck = 6 * time.Hour
 	// almanacRecordRepairMaxDisk: no day is written at or above this usage.
 	almanacRecordRepairMaxDisk  = 0.88
 	almanacRecordRepairDiskPoll = 10 * time.Minute
@@ -47,8 +50,8 @@ type almanacRecordStats struct {
 	RepairedDays int    `json:"repaired_days"` // by this process
 	// RemainingDays still wait for their repair.
 	RemainingDays int `json:"remaining_days"`
-	// SkippedDays cannot be repaired: the daily table no longer holds
-	// everything that was counted.
+	// SkippedDays cannot be repaired: the daily table does not hold exactly
+	// what was counted, or the seasonal table has damaged rows.
 	SkippedDays   []string `json:"skipped_days,omitempty"`
 	LastError     string   `json:"last_error,omitempty"`
 	LastErrorUnix int64    `json:"last_error_unix,omitempty"`
@@ -59,8 +62,9 @@ type almanacRecordRepair struct {
 	diskProbe func() (float64, error)
 	pause     func(context.Context, time.Duration) error
 
-	mu sync.Mutex
-	st almanacRecordStats
+	mu      sync.Mutex
+	st      almanacRecordStats
+	skipped map[int64]bool // days that this process gave up
 }
 
 // almanacRecordRepairState is the process-wide job (nil: not started).
@@ -80,6 +84,12 @@ func (r *almanacRecordRepair) update(f func(*almanacRecordStats)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	f(&r.st)
+}
+
+func (r *almanacRecordRepair) gaveUp(day int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.skipped[day]
 }
 
 func (r *almanacRecordRepair) fail(err error) {
@@ -105,11 +115,11 @@ func (r *almanacRecordRepair) waitForDisk(ctx context.Context) error {
 	}
 }
 
-// run repairs every unproven day and returns when none is left (or ctx ends).
+// run repairs every unproven day, then looks again from time to time. It
+// returns only when ctx ends.
 func (r *almanacRecordRepair) run(ctx context.Context) error {
-	skipped := map[int64]bool{}
 	for {
-		failed, err := r.pass(ctx, skipped)
+		failed, err := r.pass(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -117,7 +127,10 @@ func (r *almanacRecordRepair) run(ctx context.Context) error {
 			r.fail(err)
 		} else if failed == 0 {
 			r.update(func(st *almanacRecordStats) { st.State = "done" })
-			return nil
+			if err := r.pause(ctx, almanacRecordRepairRecheck); err != nil {
+				return err
+			}
+			continue
 		}
 		r.update(func(st *almanacRecordStats) { st.State = "waiting" })
 		if err := r.pause(ctx, almanacRecordRepairRetry); err != nil {
@@ -128,14 +141,14 @@ func (r *almanacRecordRepair) run(ctx context.Context) error {
 
 // pass tries every unproven day once, oldest first (the prune reaches it
 // first), and returns how many failed.
-func (r *almanacRecordRepair) pass(ctx context.Context, skipped map[int64]bool) (failed int, err error) {
+func (r *almanacRecordRepair) pass(ctx context.Context) (failed int, err error) {
 	all, err := r.store.unprovenDays(ctx, 0)
 	if err != nil {
 		return 0, fmt.Errorf("list of days: %w", err)
 	}
 	days := all[:0]
 	for _, d := range all {
-		if !skipped[d] {
+		if !r.gaveUp(d) {
 			days = append(days, d)
 		}
 	}
@@ -149,10 +162,13 @@ func (r *almanacRecordRepair) pass(ctx context.Context, skipped map[int64]bool) 
 		err := r.store.repairDay(dctx, d)
 		cancel()
 		switch {
-		case errors.Is(err, errAlmanacDayNotIntact):
-			skipped[d] = true
-			r.fail(fmt.Errorf("day %s skipped, its stored counts stay cut off: %w", almanacDayString(d), err))
+		case errors.Is(err, errAlmanacDayNotIntact), errors.Is(err, errAlmanacDamagedRows):
+			r.fail(fmt.Errorf("day %s cannot be completed: %w", almanacDayString(d), err))
 			r.update(func(st *almanacRecordStats) {
+				if r.skipped == nil {
+					r.skipped = map[int64]bool{}
+				}
+				r.skipped[d] = true
 				st.RemainingDays--
 				st.SkippedDays = append(st.SkippedDays[:len(st.SkippedDays):len(st.SkippedDays)], almanacDayString(d))
 			})
@@ -180,9 +196,9 @@ func (r *almanacRecordRepair) pass(ctx context.Context, skipped map[int64]bool) 
 	return failed, nil
 }
 
-// startAlmanacRecordRepair runs the repair in the background until it is done
-// or the store closes.
-func startAlmanacRecordRepair(st *dxPostgresStore, diskPath string) {
+// startAlmanacRecordRepair runs the repair in the background until the store
+// closes. From then on the prune waits for it.
+func startAlmanacRecordRepair(st *dxPostgresStore, f *almanacFolder, diskPath string) {
 	r := &almanacRecordRepair{
 		store:     &pgAlmanacFoldStore{pool: st.pool},
 		diskProbe: func() (float64, error) { return almanacDiskUsedFraction(diskPath) },
@@ -190,6 +206,7 @@ func startAlmanacRecordRepair(st *dxPostgresStore, diskPath string) {
 		st:        almanacRecordStats{State: "waiting"},
 	}
 	almanacRecordRepairState = r
+	f.repair = r
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		<-st.stopCh
@@ -197,7 +214,7 @@ func startAlmanacRecordRepair(st *dxPostgresStore, diskPath string) {
 	}()
 	go func() {
 		if almanacSleep(ctx, almanacRecordRepairStartDelay) == nil {
-			_ = r.run(ctx) // logged by fail
+			_ = r.run(ctx) // ends with ctx; failures are logged by fail
 		}
 	}()
 }
