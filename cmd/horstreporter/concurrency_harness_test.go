@@ -97,6 +97,35 @@ func TestConcurrentLoadHarness(t *testing.T) {
 		}
 	}()
 
+	// The station counter reads the whole history once and then the new
+	// messages, each second here instead of every 30 seconds.
+	var stationPasses int
+	var stationFirstPass, stationSlowestPass time.Duration
+	if envInt("HORST_CONCURRENCY_STATION_COUNTER", 1) != 0 {
+		ingestWG.Add(1)
+		go func() {
+			defer ingestWG.Done()
+			c := newStationCounter()
+			tick := time.NewTicker(time.Second)
+			defer tick.Stop()
+			for {
+				start := time.Now()
+				c.pass(hub, start.Unix())
+				d := time.Since(start)
+				if stationPasses++; stationPasses == 1 {
+					stationFirstPass = d
+				} else {
+					stationSlowestPass = max(stationSlowestPass, d)
+				}
+				select {
+				case <-stopIngest:
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+	}
+
 	// Peak process memory sampler (Go runtime's view of mapped memory).
 	var peakTotal uint64
 	stopSample := make(chan struct{})
@@ -203,6 +232,10 @@ func TestConcurrentLoadHarness(t *testing.T) {
 		"gc_pause_total_ms":  float64(ms1.PauseTotalNs-ms0.PauseTotalNs) / 1e6,
 		"ingest_appended":    appended,
 		"ingest_max_wait_ms": float64(maxLockWaitNs) / 1e6,
+
+		"station_passes":          stationPasses,
+		"station_first_pass_ms":   float64(stationFirstPass) / 1e6,
+		"station_slowest_pass_ms": float64(stationSlowestPass) / 1e6,
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {

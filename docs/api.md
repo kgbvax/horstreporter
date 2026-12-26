@@ -1157,6 +1157,17 @@ rows here.
 - `-record-copy-status` (default empty = not shown): the status file of
   `scripts/record-export.sh`.
 
+A sibling `station_halfhours` sub-object reports the station counts per half
+hour (tables `dx_station_halfhour` and `dx_station_halfhour_coverage`, see
+`SCHEMA.md`). Nothing reads these tables yet, so this is where you see that the
+collection has stopped:
+
+| Field | Meaning |
+|---|---|
+| `last_stored_end_unix` | end of the last half hour in the database (0 = none since the start). Each half hour is stored 15 minutes after its end, so a healthy value is less than 46 minutes old. While the PSKReporter feed runs late, the half hour waits for its reports, at most 40 minutes, and the value can be 71 minutes old |
+| `queued` | half hours that wait for the database. Healthy: 0. At most 48; each failure is logged once per half hour |
+| `dropped` | half hours lost since the start because the queue was full. Healthy: 0 |
+
 #### Almanac fold flags
 
 - `-almanac-fold-enable` (default `true`): fold every final day of
@@ -1173,6 +1184,7 @@ rows here.
   record repair (below) outlives the cutoff by at most 14 days, unless the disk
   is over 95% full. `wspr_region_baseline_daily` and
   `prop_region_baseline_daily` are never pruned.
+  The prune of the two station count tables is not gated.
 - `-almanac-disk-path` (default empty): filesystem path whose usage is probed
   (statfs) before the prune. On prod this is the Postgres data directory. Above 80%
   used the grace period is skipped. Fail-safe: an unset, missing or

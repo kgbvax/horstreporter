@@ -106,6 +106,13 @@ Eighth pass (matched-message accumulation; prod CPU profile of PM95 at 60 minute
 
 Local, 1.4M messages (a cluster-heavy synthetic feed, harder than prod): `hot_bands` 3x3 block 301 to 78 ms, 5x5 area 33 to 8.7 ms; `dx_conditions` 3x3 block 301 to 167 ms, 5x5 area 33 to 25 ms; allocations per request 1.1M to 40k. Concurrency harness 546 to 748 req/s, `dx_conditions` p50 37 to 26 ms, `hot_bands` 37 to 22 ms.
 
+Station counts (`station_counts.go`): a background goroutine reads the new history messages every 30 s and keeps the reports per block, band, role, station and minute for 75 minutes. It holds the hub lock only to take the view. Measured on this host at low priority:
+
+- Saved feed of 22 December 2026, 14:00 to 17:00 UTC, 2.2 million messages per hour from all sources: 26,169 station entries, 5.6 MB of state, 10 ms per pass on average, 20 ms at most.
+- `BenchmarkStationCounter`, 2 million synthetic reports per hour: 24,400 entries, 5.1 MB, 12 ms per pass. With 63,500 entries: 13 MB, 19 ms.
+- The first pass after a start reads the whole history. It took 0.2 s in two of three harness runs and 1.7 s in the other (1 million messages, all CPUs busy).
+- Concurrency harness, three runs with and three without the counter: no difference in requests per second (about 50) or in peak memory (672 to 681 MB). The longest ingest wait was 0 to 89 ms with it and 90 to 112 ms without it.
+
 ## Invariants
 
 - `hub.history` is append-only; readers use views. See CLAUDE.md.
