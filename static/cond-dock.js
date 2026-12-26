@@ -3,6 +3,7 @@ import { setBandLabVisible } from './band-lab.js';
 import { setWsprMatrixVisible } from './wspr-matrix.js';
 import { setAlmanacVisible } from './almanac.js';
 import { setHomeCompareVisible } from './home-compare-view.js';
+import { setGeomagVisible } from './geomag.js';
 import { setPanelToggleState } from './panel-toggle.js';
 
 // cond-dock.js — the Conditions dock: one in-flow column right of the map that
@@ -11,7 +12,7 @@ import { setPanelToggleState } from './panel-toggle.js';
 // it collapses to the hot-band pills plus a Conditions toggle (#cond-collapsed).
 //
 // The dock owns visibility. It switches the data pipelines of the panels it
-// hosts (band-lab.js, wspr-matrix.js, almanac.js, home-compare-view.js) on
+// hosts (band-lab.js, wspr-matrix.js, almanac.js, home-compare-view.js, geomag.js) on
 // only while their view is showing, so a closed dock costs no polling.
 
 const OPEN_KEY = 'condDockOpen';
@@ -149,6 +150,7 @@ function apply() {
     document.getElementById('band-lab-legend-help-toggle')?.classList.toggle('is-hidden', tab !== 'conditions' || horizon !== 'now');
 
     const showConditions = open && tab === 'conditions';
+    setGeomagVisible(showConditions);
     setBandLabVisible(showConditions && horizon === 'now');
     setWsprMatrixVisible(showConditions && horizon === 'now');
     setAlmanacVisible(showConditions && horizon === 'usual');

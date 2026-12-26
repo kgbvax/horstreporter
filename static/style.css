@@ -1286,6 +1286,45 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
 .cond-horizon {
     padding: 8px 10px 0;
 }
+/* Kp line (geomag.js): value, one bar per 3 hours, source. */
+.cond-geomag {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 0;
+}
+.cond-geomag[hidden] {
+    display: none;
+}
+.geomag-value {
+    white-space: nowrap;
+}
+.geomag-strip {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 18px;
+}
+.geomag-bar {
+    display: flex;
+    align-items: flex-end;
+    width: 8px;
+    height: 100%;
+}
+.geomag-bar::before {
+    content: "";
+    width: 100%;
+    height: var(--h);
+    background: var(--text-color);
+}
+.geomag-bar.is-warn::before { background: var(--status-warn); }
+.geomag-bar.is-danger::before { background: var(--status-danger); }
+.geomag-bar.is-preliminary::before { opacity: 0.6; }
+.geomag-source {
+    margin-left: auto;
+    color: inherit;
+    white-space: nowrap;
+}
 .cond-view {
     flex: 1 1 auto;
     min-height: 0;

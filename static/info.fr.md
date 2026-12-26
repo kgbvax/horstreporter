@@ -24,6 +24,8 @@ Le bouton **Conditions**, en haut à droite de la carte, ouvre un panneau pour v
 * **Now :** un résumé en haut donne une idée générale de l'intérêt d'allumer la radio. En dessous, chaque bande a une courte appréciation de son activité et son nombre de rapports comparé à la normale pour cette heure de la journée. À côté se trouvent un petit graphique distance / SNR et une grille des régions du monde, qui montre où la bande est ouverte depuis votre zone.
 * **Typical :** les ouvertures habituelles selon l'heure de la journée.
 
+**Kp :** la ligne du haut montre l'indice magnétique planétaire actuel et celui des dernières 24 heures. À partir de Kp 5, il y a un orage magnétique et les liaisons lointaines peuvent disparaître. Les barres plus pâles sont des valeurs provisoires.
+
 Un sélecteur de période fixe la durée prise en compte par les appréciations et les graphiques (15 min, 30 min ou 1 h), et le bouton **?** explique les appréciations.
 
 Cliquez sur une case de région pour n'afficher sur la carte que cette bande et cette région. Cliquez à nouveau sur la case, ou sur le bouton **Clear filter** de la carte, pour tout réafficher.
@@ -55,6 +57,8 @@ Au cœur du système, horstreporter s'abonne *une seule fois* au firehose de psk
 Ce projet est open source sous licence Affero GPL.
 
 Les noms de villes proviennent de <a href="https://www.geonames.org" target="_blank">GeoNames</a>, licence <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>. La liste est abrégée et convertie.
+
+L'indice magnétique Kp provient du <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>, licence <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>.
 
 ## Mentions légales et confidentialité
 

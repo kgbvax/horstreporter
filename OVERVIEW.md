@@ -163,7 +163,7 @@ A great-circle line and distance ring from your station to a clicked point on th
 When DX cluster spots are shown, display the spotter's note and frequency alongside the grid square marker, so you can see the exact frequency of a rare DX station without leaving the map.
 
 **Solar and geomagnetic indices overlay**
-Display current solar flux (SFI), sunspot number (SSN), and K-index directly in the interface. When the K-index spikes, it's immediately visible alongside the degraded propagation on the map.
+The planetary K-index (Kp) is at the top of the Conditions dock, with a bar strip for the last 24 hours. ✅ Still open: the current solar flux (SFI) and sunspot number (SSN).
 
 **Personalised baseline** ✅
 The baseline now has three tiers: your own qth history, your **regional** baseline (operators in your DXPulse region — EU, NA, AS, …), and the global average. Scoring falls back through the tiers, so operators with thin qth history get a baseline scoped to their part of the world instead of the global average — giving more accurate "unusual opening" alerts for your specific location. Always on; no setup needed.

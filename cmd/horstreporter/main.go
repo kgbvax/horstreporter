@@ -237,7 +237,7 @@ func main() {
 	rbnSkimmerURL := flag.String("rbn-skimmer-list-url", rbnSkimmerListURL, "RBN skimmer status page that lists each skimmer's grid (fetched every 6 h while -rbn-enable)")
 	qrzUsername := flag.String("qrz-username", "", "QRZ.com XML username for RBN callsign locator lookups (needs an XML subscription). Falls back to env QRZ_USERNAME")
 	qrzPassword := flag.String("qrz-password", "", "QRZ.com XML password. Falls back to env QRZ_PASSWORD (prefer the env var: flags show in ps)")
-	geomagEnable := flag.Bool("geomag-enable", true, "Poll the planetary magnetic index (Kp and Hp30, GFZ Potsdam) every 10 minutes for the storm part of /api/no_show.")
+	geomagEnable := flag.Bool("geomag-enable", true, "Poll the planetary magnetic index (Kp and Hp30, GFZ Potsdam) every 10 minutes for /api/geomag and the storm part of /api/no_show, and keep the Kp history in Postgres.")
 	wsprEnable := flag.Bool("wspr-enable", false, "Enable optional WSPR ingest (wspr.live ClickHouse HTTP interface)")
 	wsprEndpoint := flag.String("wspr-endpoint", "https://db1.wspr.live", "WSPR ClickHouse HTTP endpoint (base URL)")
 	wsprPollSeconds := flag.Int("wspr-poll-seconds", 60, "Seconds between WSPR polls (wspr.live rate-limits to ~20 req/min)")
@@ -491,6 +491,9 @@ func main() {
 
 	if *geomagEnable {
 		go runGeomagPoller()
+		if st := geomagHistory(); st != nil {
+			go runGeomagSync(st)
+		}
 	}
 
 	// Optional RBN and WSPR ingests.
@@ -571,6 +574,7 @@ func main() {
 	appMux.HandleFunc("/api/dx_conditions", dxConditionsHandler)
 	appMux.HandleFunc("/api/hot_bands", hotBandsHandler)
 	appMux.HandleFunc("/api/no_show", noShowHandler)
+	appMux.HandleFunc("/api/geomag", geomagHandler)
 	appMux.HandleFunc("/api/prop_intel", propIntelHandler)
 	appMux.HandleFunc("/api/prop_intel/summary", propIntelSummaryHandler)
 	// Unified multi-source contract (prop_intel_v2.go). v1 above stays frozen

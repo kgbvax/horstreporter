@@ -1,7 +1,8 @@
 package main
 
 // mcp_tools_live.go — MCP tool groups C and D: live reports (who_heard,
-// area_heard, square_details) and feed health (feed_status).
+// area_heard, square_details), feed health (feed_status) and the magnetic
+// index (geomagnetic_index).
 
 import (
 	"context"
@@ -376,6 +377,50 @@ func mcpFeedStatus(ctx context.Context, _ mcpFeedStatusIn) (mcpFeedStatusOut, er
 	return out, nil
 }
 
+// ---------------------------------------------------------------------------
+// geomagnetic_index
+// ---------------------------------------------------------------------------
+
+type mcpGeomagIn struct {
+	Days int `json:"days,omitempty" jsonschema:"also list the highest and mean Kp of the last days (UTC, today included), max 400"`
+}
+
+type mcpGeomagOut struct {
+	Summary string `json:"summary"`
+	geomagResponse
+}
+
+func mcpGeomag(ctx context.Context, in mcpGeomagIn) (mcpGeomagOut, error) {
+	q := url.Values{}
+	if in.Days != 0 {
+		q.Set("days", strconv.Itoa(in.Days))
+	}
+	res, err := callAPI[geomagResponse](ctx, geomagHandler, "/api/geomag", q)
+	if err != nil {
+		return mcpGeomagOut{}, err
+	}
+	out := mcpGeomagOut{geomagResponse: *res}
+	if res.Kp == nil {
+		out.Summary = "The magnetic index is not available now."
+	} else {
+		k, pre := res.Kp, ""
+		if k.Preliminary {
+			pre = ", preliminary"
+		}
+		out.Summary = fmt.Sprintf("Kp %.1f (%s%s) for %s-%s UTC.", k.Value, k.Level, pre,
+			time.Unix(k.From, 0).UTC().Format("2 Jan 15:04"), time.Unix(k.To, 0).UTC().Format("15:04"))
+		if st := res.Storm; st.Active {
+			out.Summary += fmt.Sprintf(" Magnetic storm in the last 24 hours: %s %.1f.", st.Index, st.Value)
+		} else {
+			out.Summary += " No storm in the last 24 hours."
+		}
+	}
+	if res.DaysUnavailable {
+		out.Summary += " The daily history is not available."
+	}
+	return out, nil
+}
+
 func registerMCPLiveTools(s *mcp.Server) {
 	mcpAddTool(s, "who_heard", "Who heard a callsign",
 		"Which stations reported one transmitting callsign in the last minutes (PSKReporter, RBN, WSPR): per receiver the band, best SNR, distance and region, plus a per-band roll-up. 'Who hears me right now?' Only digital (FT8/FT4, WSPR) and CW/RTTY signals are ever reported: a station on SSB or other phone never shows up here, so an empty answer does not mean it is off the air. For whether a phone (or CW) contact is likely, use chase_check for DX spots (call and band) or path_conditions with the band and the station's region.",
@@ -389,4 +434,7 @@ func registerMCPLiveTools(s *mcp.Server) {
 	mcpAddTool(s, "feed_status", "Feed and server health",
 		"How late the PSKReporter feed runs, how much live history is in memory, and whether Postgres persistence is healthy. Check it when every band reads unusually low.",
 		mcpFeedStatus)
+	mcpAddTool(s, "geomagnetic_index", "Kp magnetic index",
+		"The planetary magnetic index Kp (GFZ Potsdam): the current 3-hour value with its level, the last 24 hours, the storm state, and with days the highest and mean Kp per UTC day. The same for every place. A high Kp can explain weak paths, above all long and polar ones, but it is context and not a proven cause.",
+		mcpGeomag)
 }

@@ -170,6 +170,22 @@ Used for markers like:
 
 ---
 
+### `geomag_kp`
+
+Planetary magnetic index Kp from GFZ Potsdam (CC BY 4.0), from 1 January 2026.
+One row per 3 hours, never pruned (about 2,900 rows per year).
+`geomag_store.go` reads GFZ every 3 hours, from the oldest row that is not definitive.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `start_at` | `BIGINT` | NOT NULL | Start of the 3-hour interval, Unix seconds |
+| `kp` | `REAL` | NOT NULL | Published value, 0 to 9 in steps of one third |
+| `definitive` | `BOOLEAN` | NOT NULL | false while GFZ can still correct the value |
+
+Primary key: `start_at`
+
+---
+
 ### `proplab_cell_buckets`
 
 > Legacy: no longer created, written or pruned (the pathscope consumer was removed). Existing tables can be dropped.

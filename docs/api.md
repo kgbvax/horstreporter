@@ -375,6 +375,37 @@ counts as not available when no poll succeeded for 6 hours.
 One answer per area is reused for up to 20 seconds. At most 3 areas are evaluated
 at once. A request that gets no answer within 15 seconds returns 503.
 
+### `GET /api/geomag`: Kp, the planetary magnetic index
+
+No `qth`: the index is the same for every place. The Conditions dock and the MCP
+tool `geomagnetic_index` read this answer.
+
+Params: `days` (optional, 1 to 400) adds one entry per UTC day for the last days,
+today included. Other values return 400.
+
+Response: `{available, generated_at, fetched_at?, source, kp?, hp30?, storm,
+recent?, days?, days_unavailable?}`.
+
+| Field | Meaning |
+|---|---|
+| `kp` | `{value, level, from, to, preliminary}` of the newest 3-hour interval that has started. `to` is in the future while the interval runs |
+| `level` | `quiet`, `unsettled` (from 3-, published as 2.667), `active` (from 4-, 3.667), `storm` (from 5-, 4.667) |
+| `preliminary` | true while GFZ can still correct the value, which takes some weeks |
+| `hp30` | the same fields for the newest half-hour index Hp30 |
+| `storm` | the storm state of the last 24 hours, same as `storm` in `/api/no_show` |
+| `recent` | the newest 8 Kp intervals, oldest first, `kp` included |
+| `days` | `[{day, kp_max, kp_mean, preliminary}]`, oldest first. Days without a value are absent |
+| `days_unavailable` | true when `days` was requested and the history is not readable, for example without Postgres |
+
+`available` is false, and `kp`, `hp30` and `recent` are absent, when no poll
+succeeded for 6 hours or when the newest interval ended more than 6 hours ago.
+`-geomag-enable=false` has the same effect.
+
+The current values come from memory (one poll every 10 minutes). The daily values
+come from the Postgres table `geomag_kp`, which starts on 1 January 2026. Every 3
+hours the server reads Kp again from the oldest preliminary value on, so GFZ
+corrections and gaps after a downtime reach the table.
+
 ### `GET /api/prop_intel`: propagation intelligence nowcast (v1, frozen)
 
 > **Deprecated.** Frozen for horstapp compatibility and superseded by
@@ -999,6 +1030,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `area_heard` | stations heard by receivers in an area | `area_heard` |
 | `square_details` | one grid square's reports | `square_details` |
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
+| `geomagnetic_index` | Kp now with its level, the last 24 hours, the storm state; with `days` the highest and mean Kp per UTC day | `geomag` |
 | `chase_check` | up to 50 DX spots (call + band): confidence per mode (FT8, CW, SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it, the radius used and whether the evidence is thin) from live PSKReporter reports between the operator's area and the DX area; no reports of the DX station itself | `chase_check` |
 
 SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the rule is in the `horstreporter://reference/glossary` resource, not in each answer. `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the source floors are in the glossary. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for DX spots.

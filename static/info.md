@@ -24,6 +24,8 @@ The **Conditions** button at the top right of the map opens a panel for your loc
 * **Now:** a summary at the top gives a rough idea of whether it is worth turning the radio on. Below it, every band has a short activity label and its report count compared with what is normal for this time of day. Next to that are a small distance / SNR plot and a grid of world regions, which shows where the band is open from your area.
 * **Typical:** the usual openings by time of day.
 
+**Kp:** the line at the top shows the planetary magnetic index now and in the last 24 hours. From Kp 5 there is a magnetic storm, and long paths can fail. Paler bars are preliminary values.
+
 A time range selector sets the period for the activity labels and the plots (15 min, 30 min or 1 h), and the **?** button explains the labels.
 
 Click a region cell to show only that band and region on the map. Click the cell again, or the **Clear filter** button on the map, to show everything.
@@ -53,6 +55,8 @@ Horstreporter subscribes to the pskreporter feed *once* and does the filtering f
 This project is open-source under Affero GPL.
 
 City names come from <a href="https://www.geonames.org" target="_blank">GeoNames</a>, license <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>. The list is shortened and converted.
+
+The magnetic index Kp comes from <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>, license <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>.
 
 ## Imprint and privacy
 
