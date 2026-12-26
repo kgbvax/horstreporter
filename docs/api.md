@@ -342,21 +342,23 @@ last 30 minutes have at most 20% of that median.
 
 Response: `{qth, grid4?, generated_at, feed_lag_seconds, window_minutes, state,
 sign, not_your_radio, storm: {available, active, index?, value?, from?, to?,
-until?, source?}, paths: {status, reason?, usual, looks_normal, area_quiet, missing:
+until?, source?}, recovery?: {region, value, ended, until, sign_until?, source},
+paths: {status, reason?, usual, looks_normal, area_quiet, missing:
 [{band, regions: [{region, live, usual, closed}]}]}, works_now?: {band, region,
 live}, next_opening?: {band, region, start (UTC), starts_in_min}, openings_unknown?}`.
 
 | `state` | Meaning | `sign` |
 |---|---|---|
-| `no_show` | during a storm, 2 or more bands to one region are missing, or at any time the same paths on 3 or more bands were missing in the last three complete half hours and are missing now | true |
+| `no_show` | during a storm, 2 or more bands to one region are missing, or at any time the same paths on 3 or more bands were missing in the last three complete half hours and are missing now. During a recovery, 2 bands to `recovery.region` are sufficient for this second rule | true |
 | `storm` | a storm, and `no_show` does not apply or cannot be judged | true |
+| `recovery` | the days after a storm, and `no_show` does not apply or cannot be judged | true while `sign_until` is present |
 | `uncertain` | at least one path is missing | false |
 | `clear` | no usual path is missing | false |
 | `blind` | the feed is more than 10 minutes late or below 60% of its usual world total, or the history is not readable (`paths.reason`: `feed_late`, `feed_low`, `history`) | false |
 | `too_little` | the area has no usual path at this hour, or `paths.reason` is `short_history` (less than 10 days of records) or `no_square` (the exact square is not known) | false |
 
 `paths.status` is `ok`, `blind` or `too_little` in every state, so a `storm`
-answer also tells whether the paths could be judged. `closed` is true only when
+or `recovery` answer also tells whether the paths could be judged. `closed` is true only when
 WSPR beacons are active at both ends and no report of any source crosses.
 `area_quiet` is true when the usual paths together have less than 40% of their
 usual reports. One busy station that stopped can cause that, so the state is then
@@ -371,6 +373,17 @@ polls both every 10 minutes from GFZ Potsdam (`https://kp.gfz.de`, CC BY 4.0;
 no operator data is sent). `-geomag-enable=false` turns the poll off:
 `storm.available` is then false and the path rules still work. The index also
 counts as not available when no poll succeeded for 6 hours.
+
+A **recovery** is the time after a storm in which the paths across the Atlantic
+on 40m and 80m can still be weak. It starts when the storm ends, 24 hours after
+its last interval. It lasts 2 days, or 5 days when the highest Kp of the storm was
+8- (published value 7.667) or more. `value`, `ended` and `region` (the far end of
+the path) describe the strongest storm whose recovery still runs, and `until` is
+the latest end. `sign_until` is present only while the 5 days of a strong storm
+run. Only complete Kp intervals count, not Hp30. The object is absent during a
+storm and outside the places where the effect was measured: squares in Europe
+from 50° north and in North America from 40° north. The recovery is context and
+not a proven cause.
 
 One answer per area is reused for up to 20 seconds. At most 3 areas are evaluated
 at once. A request that gets no answer within 15 seconds returns 503.

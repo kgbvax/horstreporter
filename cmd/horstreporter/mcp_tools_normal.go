@@ -487,10 +487,10 @@ type mcpUnusualOut struct {
 	Warnings []string        `json:"warnings,omitempty"`
 }
 
-// Priority of each kind (lower first). "no_show" and "storm" come first: they
+// Priority of each kind (lower first). "no_show" and the storm kinds come first: they
 // tell that a dead band is probably not the operator's station.
 var mcpUnusualPriority = map[string]int{
-	"no_show": -2, "storm": -1,
+	"no_show": -2, "storm": -1, "storm_recovery": -1,
 	"surprise": 0, "dx_surge": 1, "path_surge": 2, "rising": 3, "band_busy": 4, "silent": 5, "path_missing": 5, "band_quiet": 6,
 }
 
@@ -638,10 +638,16 @@ func noShowItems(n *noShowResponse) []mcpUnusualItem {
 			"magnetic storm: %s %.1f from %s to %s UTC (%s); long paths on the lower bands can fail",
 			n.Storm.Index, n.Storm.Value, time.Unix(n.Storm.From, 0).UTC().Format("2 Jan 15:04"), time.Unix(n.Storm.To, 0).UTC().Format("15:04"), n.Storm.Source)})
 	}
+	names := regionDisplayNames()
+	if r := n.Recovery; r != nil {
+		const layout = "2 Jan 15:04"
+		items = append(items, mcpUnusualItem{Kind: "storm_recovery", Reason: fmt.Sprintf(
+			"a magnetic storm (up to Kp %.1f) ended at %s UTC; paths to %s on 40m and 80m can still be weak until %s UTC; a possible reason, not a proven cause (%s)",
+			r.Value, time.Unix(r.Ended, 0).UTC().Format(layout), names[r.Region], time.Unix(r.Until, 0).UTC().Format(layout), r.Source)})
+	}
 	if len(n.Paths.Missing) == 0 {
 		return items
 	}
-	names := regionDisplayNames()
 	parts := make([]string, 0, len(n.Paths.Missing))
 	for _, b := range n.Paths.Missing {
 		var to []string
@@ -1135,7 +1141,7 @@ func registerMCPNormalTools(s *mcp.Server) {
 		"Band x far-end region cells from the operator's area: live reports, the usual count for this clock window (expected), vs_normal, z-score, open flags per mode (ssb, cw), and silent paths (usually open, nothing now). Filter by band and/or region. No feed reports phone, so the ssb flag is derived from FT8/FT4 SNR: it is set when the strongest report on the path reaches 0 dB. Use it to answer 'can I work a station in region X on band Y in SSB or CW?', for example for a DX spot or a chase list.",
 		mcpPathConditions)
 	mcpAddTool(s, "whats_unusual", "What is unusual right now",
-		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. A magnetic storm and usual paths that are missing on several lower bands come first; no_show has the details, and its paths.status says when the feed is too poor to judge. Start here for 'anything worth getting on the air for?'.",
+		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet bands. A magnetic storm, the days after one, and usual paths that are missing on several lower bands come first; no_show has the details, and its paths.status says when the feed is too poor to judge. Start here for 'anything worth getting on the air for?'.",
 		mcpWhatsUnusual)
 	mcpAddTool(s, "today_vs_typical", "Today vs a typical day",
 		"The paths that are usually open at this hour or open within the next hours (30-day almanac, 'n of m days'), each with how it is doing right now vs its normal, plus paths open now that are not usually open.",
