@@ -755,6 +755,37 @@ describe('initHorstKevin', () => {
         kevin.stop();
     });
 
+    it('explains the days after a storm in the panel, with a sign only after a strong one', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        const now = T0 / 1000;
+        const recovery = { region: 'NA', value: 5.3, ended: now - 3600, until: now + 100000, source: 'GFZ Potsdam' };
+        let noShow = { state: 'recovery', sign: false, storm: { available: true, active: false }, recovery, generated_at: now, paths: { status: 'ok', usual: 9, looks_normal: true, missing: [] } };
+        let qth = 'JO32';
+        fetchMock.mockImplementation(async (url) => {
+            if (String(url).startsWith('/api/no_show')) return { ok: true, status: 200, json: async () => noShow };
+            if (String(url).startsWith('/api/almanac')) return { ok: false, status: 503, json: async () => ({}) };
+            return { ok: true, status: 200, json: async () => ({ recommendations: [], holding: [], area: {} }) };
+        });
+        storage.setItem('hk:lang', JSON.stringify('en'));
+        const kevin = initHorstKevin({ getQth: () => qth, getCurrentBand: () => '', onBandSwitch: () => true });
+        const avatar = document.querySelector('.hk-avatar');
+        await vi.advanceTimersByTimeAsync(20);
+        expect(avatar.classList.contains('is-warning')).toBe(false);
+        avatar.click();
+        expect(document.querySelector('.hk-no-show').textContent).toMatch(/can still be weak until/);
+
+        noShow = { ...noShow, sign: true, recovery: { ...recovery, value: 8.3, sign_until: recovery.until } };
+        qth = 'JO33';
+        kevin.refresh();
+        await vi.advanceTimersByTimeAsync(20);
+        expect(avatar.classList.contains('is-warning')).toBe(true);
+        expect(avatar.title).toMatch(/storm is over/);
+        expect(document.querySelector('.hk-sign').dataset.icon).toBe('storm');
+        expect(document.querySelector('.hk-bubble').hidden).toBe(true);
+        kevin.stop();
+    });
+
     it('says in the panel what is notable and why he kept quiet', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);

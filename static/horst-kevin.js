@@ -1028,7 +1028,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     avatar.setAttribute('aria-haspopup', 'dialog');
     layer.hidden = false;
 
-    // The sign (storm or missing paths): a badge on the picture, and the same
+    // The sign (storm, the days after it, or missing paths): a badge on the picture, and the same
     // badge as a button in the layer while the picture is not in view.
     const badge = document.createElement('span');
     badge.className = 'hk-sign';
@@ -1254,7 +1254,7 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
     function renderSign() {
         const data = currentNoShow(noShow.data, noShow.receivedAt, Date.now());
         const label = noShowSignLabel(data, lang);
-        const storm = Boolean(data?.storm?.active);
+        const storm = Boolean(data?.storm?.active || data?.recovery);
         avatar.classList.toggle('is-warning', Boolean(label));
         badge.hidden = !label;
         for (const el of [badge, signButton]) {
