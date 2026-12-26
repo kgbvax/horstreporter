@@ -786,22 +786,19 @@ function stateSentence(e) {
     }
 }
 
-// The full details of an entry with facts, one sentence group per item. The
-// tooltip and the opened details show the same text. `usual` is what the last
-// 30 days say.
+// The full details of an entry with facts, one paragraph per item. The tooltip
+// and the opened details show the same text. `usual` is what the last 30 days
+// say. Keep it short: a phone shows it between the rows of the list.
 function todayDetails(e, usual, floored) {
     const t = e.today;
-    const out = [`${usual}.`, stateSentence(e)];
-    if (JUDGMENT_WORDS[t.judgment]) {
-        const words = JUDGMENT_WORDS[t.judgment];
-        out.push(`${words[0].toUpperCase()}${words.slice(1)}. The signs are:`);
-    }
-    if (Number.isFinite(t.days_on_time)) out.push(`It came on time on ${t.days_on_time} of the last 5 days (open in the first usual hour).`);
-    if (Number.isFinite(t.days_ended_early)) out.push(`It ended early on ${t.days_ended_early} of the last 5 days (not open in the last usual hour).`);
-    if (typeof t.path_weak === 'boolean') out.push(t.path_weak ? 'This path is weak now compared with its normal.' : 'This path is not weak now.');
-    out.push(Number.isFinite(t.band_factor)
-        ? `${e.band} is at ${factorLabel(t.band_factor)} of its normal now. This number counts far paths from the 3\u00d73 squares around you, without your own region. It can differ from the number in the Conditions dock.`
-        : `No number for ${e.band}: too few reports are usual at this time.`);
+    const hasFactor = Number.isFinite(t.band_factor);
+    const signs = [];
+    if (Number.isFinite(t.days_on_time)) signs.push(`on time on ${t.days_on_time} of the last 5 days`);
+    if (Number.isFinite(t.days_ended_early)) signs.push(`ended early on ${t.days_ended_early} of the last 5 days`);
+    if (typeof t.path_weak === 'boolean') signs.push(t.path_weak ? 'path weak now' : 'path not weak now');
+    signs.push(hasFactor ? `${e.band} at ${factorLabel(t.band_factor)} of its normal` : `too few reports are usual for a ${e.band} number`);
+    const text = (JUDGMENT_WORDS[t.judgment] ? `${JUDGMENT_WORDS[t.judgment]}: ` : '') + signs.join(', ');
+    const out = [`${usual}.`, `${stateSentence(e)} ${text[0].toUpperCase()}${text.slice(1)}.`];
     if (!t.judgment && t.reason === 'not_near') {
         out.push(e.status === 'ongoing'
             ? 'No judgment: "may end early" can show only from 2 hours to 1 hour before the usual end.'
@@ -810,9 +807,8 @@ function todayDetails(e, usual, floored) {
         out.push(t.reason === 'already_open' && t.state !== 'open'
             ? 'No judgment: it came on time on few days, but it is open already for weaker signals.' : REASON_TEXT[t.reason]);
     }
-    if (floored) {
-        out.push('Your minimum SNR counts only for the usual times and for open or not open. The judgment and its signs count all reports, so "likely" does not say that signals will reach your minimum.');
-    }
+    if (hasFactor) out.push(`The ${e.band} number counts only far paths, so it can differ from the Conditions dock.`);
+    if (floored) out.push('The signs count all reports, also below your minimum SNR.');
     return out;
 }
 

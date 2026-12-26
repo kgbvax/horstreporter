@@ -1349,8 +1349,7 @@ describe('facts of today in the schedule', () => {
     it('AE1: a doubtful opening shows the factor and the judgment, and both signs in the details', () => {
         const { row, line, details: text } = draw([coming(DOUBTFUL)]);
         expect(line).toBe('×0.3 · doubtful today');
-        expect(text).toContain('10m is at ×0.3 of its normal');
-        expect(text).toContain('on time on 1 of the last 5 days');
+        expect(text).toContain('Doubtful today: on time on 1 of the last 5 days, 10m at ×0.3 of its normal.');
         // R2: what the number counts.
         expect(text).toContain('far paths');
         expect(text).toContain('Conditions dock');
