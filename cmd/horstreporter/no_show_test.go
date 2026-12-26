@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,6 +118,74 @@ func TestEvaluateNoShowStates(t *testing.T) {
 		if got.State != c.state || got.Paths.Status != c.paths || got.Sign != c.sign || got.NotYourRadio != c.radio || n != c.missing {
 			t.Errorf("%s: state %s paths %s sign %v radio %v missing %d", c.name, got.State, got.Paths.Status, got.Sign, got.NotYourRadio, n)
 		}
+	}
+}
+
+func TestEvaluateNoShowRecovery(t *testing.T) {
+	ordinary := func(in noShowInput) noShowInput {
+		in.Storm = geomagStorm{Available: true}
+		in.Recovery = &geomagRecovery{Region: "NA", Value: 5.3, Ended: in.Now - 3600, Until: in.Now + 86400}
+		return in
+	}
+	strong := func(in noShowInput) noShowInput {
+		in = ordinary(in)
+		in.Recovery.Value, in.Recovery.SignUntil = 8.3, in.Recovery.Until
+		return in
+	}
+	with := func(in noShowInput, f func(*noShowInput)) noShowInput { f(&in); return in }
+	calm := geomagStorm{}
+	na30, na40, as30, as40 := cellKey("30m", "NA"), cellKey("40m", "NA"), cellKey("30m", "AS"), cellKey("40m", "AS")
+	three := []propIntelCellKey{as30, as40, cellKey("20m", "AS")}
+
+	cases := []struct {
+		name         string
+		in           noShowInput
+		state, paths string
+		sign, radio  bool
+		missing      int
+	}{
+		{"ordinary, all usual", ordinary(noShowScene(calm)), noShowRecovering, noShowPathsOK, false, false, 0},
+		{"strong, all usual", strong(noShowScene(calm)), noShowRecovering, noShowPathsOK, true, false, 0},
+		{"two Atlantic bands only now", ordinary(noShowScene(calm, na30, na40)), noShowRecovering, noShowPathsOK, false, false, 2},
+		{"two Atlantic bands for two half hours", ordinary(noShowScene(calm, na30, na40).gone(2, na30, na40)), noShowRecovering, noShowPathsOK, false, false, 2},
+		{"two Atlantic bands for three half hours", ordinary(noShowScene(calm, na30, na40).gone(3, na30, na40)), noShowActive, noShowPathsOK, true, true, 2},
+		{"the same after a strong storm", strong(noShowScene(calm, na30, na40).gone(3, na30, na40)), noShowActive, noShowPathsOK, true, true, 2},
+		{"two Atlantic bands, back now", ordinary(noShowScene(calm).gone(3, na30, na40)), noShowRecovering, noShowPathsOK, false, false, 0},
+		{"another band in each half hour", ordinary(noShowScene(calm, na30, na40).gone(3, na30)), noShowRecovering, noShowPathsOK, false, false, 2},
+		{"two bands to Asia for three half hours", ordinary(noShowScene(calm, as30, as40).gone(3, as30, as40)), noShowRecovering, noShowPathsOK, false, false, 2},
+		{"one Atlantic band and one to Asia", ordinary(noShowScene(calm, na30, as40).gone(3, na30, as40)), noShowRecovering, noShowPathsOK, false, false, 2},
+		{"three bands to Asia for three half hours", ordinary(noShowScene(calm, three...).gone(3, three...)), noShowActive, noShowPathsOK, true, true, 3},
+		{"the whole area went quiet", with(ordinary(noShowScene(calm).gone(3, na30, na40)), func(in *noShowInput) { clear(in.Live) }), noShowRecovering, noShowPathsOK, false, false, 15},
+		{"feed low", with(strong(noShowScene(calm, na30, na40)), func(in *noShowInput) { in.LiveWorld = 0 }), noShowRecovering, noShowBlind, true, false, 0},
+		{"feed late", with(ordinary(noShowScene(calm)), func(in *noShowInput) { in.LagSec = 601 }), noShowRecovering, noShowBlind, false, false, 0},
+		{"nothing usual here", with(strong(noShowScene(calm)), func(in *noShowInput) {
+			in.History = steadyNoShowHistory(map[propIntelCellKey]int64{na40: 9})
+		}), noShowRecovering, noShowTooLittle, true, false, 0},
+	}
+	for _, c := range cases {
+		got := evaluateNoShow(c.in)
+		n := 0
+		for _, b := range got.Paths.Missing {
+			n += len(b.Regions)
+		}
+		if got.State != c.state || got.Paths.Status != c.paths || got.Sign != c.sign || got.NotYourRadio != c.radio || n != c.missing || got.Recovery == nil {
+			t.Errorf("%s: state %s paths %s sign %v radio %v missing %d recovery %v", c.name, got.State, got.Paths.Status, got.Sign, got.NotYourRadio, n, got.Recovery)
+		}
+	}
+}
+
+func TestNoShowRecoveryAtCoveredPlaces(t *testing.T) {
+	for grid4, far := range map[string]string{
+		"JO32": "NA", "JO30": "NA", "IO91": "NA", "FN31": "EU", "FN20": "EU", "CN87": "EU",
+		"JN59": "", "JM19": "", "FM29": "", "EL96": "", "PM95": "", "QF56": "", "": "",
+	} {
+		got := noShowRecovery(grid4, &geomagRecovery{Value: 5.3})
+		if (got == nil) != (far == "") || (got != nil && got.Region != far) {
+			t.Errorf("%s: %+v, want region %q", grid4, got, far)
+		}
+	}
+	if got := noShowRecovery("JO32", nil); got != nil {
+		t.Errorf("without a recovery: %+v", got)
 	}
 }
 
@@ -320,6 +389,16 @@ func TestNoShowHandler(t *testing.T) {
 		t.Errorf("a callsign without a square: %+v", got)
 	}
 
+	// The recovery needs neither the history nor the feed.
+	over := &geomagSeries{Kp: []geomagSample{{Start: now - 40*3600, Value: 8.333}}, FetchedAt: now}
+	withNoShow(t, nil, over)
+	if _, got := getNoShow(t, "?qth=JO32"); got.State != noShowRecovering || !got.Sign || got.Recovery == nil || got.Recovery.Region != "NA" || got.Paths.Status != noShowBlind {
+		t.Errorf("recovery without Postgres: %+v", got)
+	}
+	if _, got := getNoShow(t, "?qth=JM19"); got.State != noShowBlind || got.Sign || got.Recovery != nil {
+		t.Errorf("recovery at a place without a measured effect: %+v", got)
+	}
+
 	withNoShow(t, &fakeNoShowSource{err: errors.New("down")}, nil)
 	if _, got := getNoShow(t, "?qth=JO32"); got.State != noShowBlind || got.Paths.Reason != "history" || got.Sign {
 		t.Errorf("unreadable history: %+v", got)
@@ -365,5 +444,22 @@ func TestNoShowHandler(t *testing.T) {
 	}
 	if n := out["no_show"].(map[string]any); n["state"] != noShowActive {
 		t.Errorf("no_show object: %v", n)
+	}
+}
+
+func TestNoShowItemsRecovery(t *testing.T) {
+	end := unixAt(noShowTestDay, 21, 0)
+	n := &noShowResponse{State: noShowRecovering, Recovery: &geomagRecovery{Region: "NA", Value: 5.3, Ended: end, Until: end + 2*86400, Source: geomagSource}}
+	items := noShowItems(n)
+	if len(items) != 1 || items[0].Kind != "storm_recovery" {
+		t.Fatalf("items: %+v", items)
+	}
+	for _, want := range []string{"Kp 5.3", "24 Dec 21:00", "North America", "26 Dec 21:00", "not a proven cause"} {
+		if !strings.Contains(items[0].Reason, want) {
+			t.Errorf("%q is not in %q", want, items[0].Reason)
+		}
+	}
+	if _, ok := mcpUnusualPriority["storm_recovery"]; !ok {
+		t.Error("storm_recovery has no priority")
 	}
 }

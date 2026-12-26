@@ -34,7 +34,8 @@ func missesRegion(r noShowResponse, region string) bool {
 //
 // The live window of a replayed half hour is that half hour itself. The storm
 // and the three days after it do not count as ordinary days; -v prints each
-// change of the answer on those days.
+// change of the answer on those days. The rule for the days after a storm is
+// tested on the other days as if a storm had ended before each of them.
 func TestNoShowReplay(t *testing.T) {
 	dir := os.Getenv("HORST_NO_SHOW_REPLAY")
 	if dir == "" {
@@ -89,6 +90,7 @@ func TestNoShowReplay(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no area files")
 	}
+	recoveryHits, recoveryDays := 0, 0
 	for _, f := range files {
 		square := filepath.Base(f)[5:9]
 		var rows []fromHereCountRow
@@ -100,16 +102,20 @@ func TestNoShowReplay(t *testing.T) {
 		}
 		h := newNoShowHistory(rows, world)
 		quietDays, noShowDays, normalSlots, slots := map[int64]bool{}, map[int64]bool{}, 0, 0
+		afterStorm, recoveryFrom := map[int64]bool{}, int64(0)
+		covered := noShowRecovery(square, &geomagRecovery{}) // nil: this square has no recovery
 		signBefore17, messageAt, shown := false, int64(0), ""
 		for abs := (firstDay + noShowHistoryDays) * 48; abs < (lastDay+1)*48; abs++ {
 			now, day := (abs+1)*1800, abs/48
 			ds := fromHereDaySlot{Day: day, Slot: int(abs % 48)}
-			storm := (&geomagSeries{Kp: published(kp, geomagKpSec, now), Hp30: published(hp, geomagHp30Sec, now), FetchedAt: now}).stormAt(now)
+			index := &geomagSeries{Kp: published(kp, geomagKpSec, now), Hp30: published(hp, geomagHp30Sec, now), FetchedAt: now}
+			storm, recovery := index.stormAt(now), noShowRecovery(square, index.recoveryAt(now))
 			live := map[propIntelCellKey]int{}
 			for k, m := range h.Counts {
 				live[k] = int(m[ds])
 			}
-			got := evaluateNoShow(noShowInput{Now: now, Storm: storm, History: h, Live: live, LiveWorld: float64(world[ds])})
+			in := noShowInput{Now: now, Storm: storm, Recovery: recovery, History: h, Live: live, LiveWorld: float64(world[ds])}
+			got := evaluateNoShow(in)
 			slots++
 			if got.Paths.LooksNormal {
 				normalSlots++
@@ -127,6 +133,9 @@ func TestNoShowReplay(t *testing.T) {
 				}
 				shown = line
 			}
+			if recovery != nil && recoveryFrom == 0 && day >= replayStormDay {
+				recoveryFrom = now
+			}
 			if day == replayStormDay && storm.Active && now <= unixAt(day, 17, 0) {
 				signBefore17 = true
 			}
@@ -135,6 +144,10 @@ func TestNoShowReplay(t *testing.T) {
 			}
 			if day < replayStormDay || day > replayStormEnd {
 				quietDays[day] = true
+				in.Storm, in.Recovery = geomagStorm{}, covered
+				if covered != nil && evaluateNoShow(in).State == noShowActive {
+					afterStorm[day] = true
+				}
 				if got.State == noShowActive {
 					noShowDays[day] = true
 				}
@@ -142,11 +155,25 @@ func TestNoShowReplay(t *testing.T) {
 		}
 		t.Logf("%s: no-show on %d %v of %d other days, looks normal in %d of %d half hours; 24 Dec evening message at %s",
 			square, len(noShowDays), noShowDays, len(quietDays), normalSlots, slots, time.Unix(messageAt, 0).UTC().Format("15:04"))
+		if covered != nil {
+			from := "not in this data"
+			if recoveryFrom != 0 {
+				from = time.Unix(recoveryFrom, 0).UTC().Format("2 Jan 15:04")
+			}
+			t.Logf("%s: the rule after a storm on %d %v of %d other days, recovery from: %s", square, len(afterStorm), afterStorm, len(quietDays), from)
+			recoveryHits, recoveryDays = recoveryHits+len(afterStorm), recoveryDays+len(quietDays)
+			if want := unixAt(replayStormDay+1, 21, 0); lastDay > replayStormDay && recoveryFrom != want {
+				t.Errorf("%s: recovery from %d, want %d", square, recoveryFrom, want)
+			}
+		}
 		if len(noShowDays)*20 > len(quietDays) {
 			t.Errorf("%s: no-show on %d of %d other days", square, len(noShowDays), len(quietDays))
 		}
 		if square == "JO32" && (!signBefore17 || messageAt == 0 || messageAt > unixAt(replayStormDay, 18, 0)) {
 			t.Errorf("JO32 on 24 December: storm sign before 17:00 %v, message at %s", signBefore17, time.Unix(messageAt, 0).UTC())
 		}
+	}
+	if t.Logf("the rule after a storm: %d of %d days", recoveryHits, recoveryDays); recoveryHits*10 > recoveryDays {
+		t.Errorf("the rule after a storm applies on more than one ordinary day in 10")
 	}
 }

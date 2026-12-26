@@ -83,7 +83,8 @@ func noShowAt(ctx context.Context, grid4 string, wallNow int64) noShowResponse {
 		lag = 0
 	}
 	openingsUnknown := false
-	in := noShowInput{Now: wallNow - min(lag, noShowMaxLagSec), LagSec: lag, Storm: geomagLatest.Load().stormAt(wallNow)}
+	index := geomagLatest.Load()
+	in := noShowInput{Now: wallNow - min(lag, noShowMaxLagSec), LagSec: lag, Storm: index.stormAt(wallNow), Recovery: noShowRecovery(grid4, index.recoveryAt(wallNow))}
 	if grid4 != "" && lag <= noShowMaxLagSec {
 		squares := noShowSquares(grid4)
 		in.History = noShowHistoryFor(squares, in.Now, noShowHistoryWait)
