@@ -116,7 +116,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical / vs Home horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle
 - `place-search.js` — city suggestions for `#qth` and `#home-qth`. A text without a digit is a city name; the field gets the locator of the chosen city, so the rest of the app sees only locators
 - `geomag.js` — the Kp line at the top of the dock, in every horizon
-- `home-compare.js` / `home-compare-view.js` — the vs Home horizon: pure comparison rules (scaling, limits, likely reasons; symmetric in both places) and the band × region matrix with a time slider. Check the limits on real data with `node scripts/check-home-compare.mjs <server address>`
+- `home-compare.js` / `home-compare-view.js` — the vs Home horizon: pure comparison rules (scaling, limits, facts about the sun and latitude without a claimed cause; symmetric in both places) and the band × region matrix with a time slider. Check the limits on real data with `node scripts/check-home-compare.mjs <server address>`
 - `settings-panels.js` — the Layers / Display buttons below the band rail and the panels they open beside the sidebar
 - `cond-now.js` — the dock's Now rows: verdict, reports / normal and mini plot columns added to the Propagation matrix (`wspr-matrix.js` row-extras hook, numbers from `band-lab.js`)
 - `band-word.js` — the texts of a band in the Now rows: word, crowd note, number and row details, for both meanings of the word (`station_bands` per station, or all reports), pure

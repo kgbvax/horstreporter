@@ -433,11 +433,12 @@ describe('detail of one path', () => {
         expect(detail().querySelectorAll('polyline')).toHaveLength(2);
     });
 
-    it('shows one likely reason when a rule fits, else none', () => {
-        cell('20m|NA').click();
-        expect(detail().textContent.match(/Likely/g)).toHaveLength(1);
-        cell('10m|EU').click();
-        expect(detail().textContent).not.toContain('Likely');
+    it('shows the same facts for every path and claims no cause', () => {
+        for (const p of ['20m|NA', '15m|JA', '10m|EU']) {
+            cell(p).click();
+            expect(detail().textContent).toContain('JM19 is about 13° nearer to the equator.');
+            expect(detail().textContent).not.toMatch(/likely|because/i);
+        }
     });
 
     it('moves the time marker with the slider over the local day', async () => {
