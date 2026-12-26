@@ -7,7 +7,7 @@ Last profiling pass: 2026-10-04 (dev machine, 12 cores; numbers are for comparin
 
 | Tool | What it answers |
 |------|-----------------|
-| `node scripts/measure-concurrency.mjs` | Backend under concurrency: req/s, p50/p95 per endpoint, peak process memory, GC pauses, ingest lock wait. 16 clients + a live ingest appender over a 1M-message synthetic `hub.history`. Knobs: `HORST_LATENCY_HISTORY`, `HORST_CONCURRENCY_CLIENTS`, `HORST_CONCURRENCY_SECONDS`, `HORST_CONCURRENCY_INGEST_PER_SEC`. |
+| `node scripts/measure-concurrency.mjs` | Backend under concurrency: req/s, p50/p95 per endpoint, peak process memory, GC pauses, ingest lock wait. 16 clients + a live ingest appender over a 1M-message synthetic `hub.history`. Knobs: `HORST_LATENCY_HISTORY`, `HORST_CONCURRENCY_CLIENTS`, `HORST_CONCURRENCY_SECONDS`, `HORST_CONCURRENCY_INGEST_PER_SEC`, `HORST_CONCURRENCY_REASONS` (1 = the matrix request also asks for the reasons of empty cells). |
 | `node scripts/measure-prop-latency.mjs` | Serial per-endpoint latency (one request at a time). Cannot see memory that scales with concurrency. |
 | `node scripts/load-api.mjs 30 8 20` + `curl 'localhost:6060/debug/pprof/profile?seconds=30'` | The same endpoints against a real running server (`-pprof`), for CPU/heap profiles. |
 | `node scripts/profile-ui.mjs [label]` | Headless-Chromium UI profile: load, idle, wheel zoom, pan, style/projection switches. `CPUPROF=1` writes a `.cpuprofile` (`scripts/cpuprofile-report.mjs` summarises it). |
@@ -112,6 +112,14 @@ Station counts (`station_counts.go`): a background goroutine reads the new histo
 - `BenchmarkStationCounter`, 2 million synthetic reports per hour: 24,400 entries, 5.1 MB, 12 ms per pass. With 63,500 entries: 13 MB, 19 ms.
 - The first pass after a start reads the whole history. It took 0.2 s in two of three harness runs and 1.7 s in the other (1 million messages, all CPUs busy).
 - Concurrency harness, three runs with and three without the counter: no difference in requests per second (about 50) or in peak memory (672 to 681 MB). The longest ingest wait was 0 to 89 ms with it and 90 to 112 ms without it.
+
+Reasons for empty cells (`cell_reasons.go`, `reasons=1` of `/api/prop_intel/v2`). Measured on 26 December 2026:
+
+- Two parts are shared by all requests. A walk over the last 60 minutes, once per 20 seconds, counts the active stations of the world with their squares. A log per square notes when the newest report connected it with each region and band. The log reads each message once.
+- Real reports of 24 December 2026, 14:30 to 15:30 UTC, 2.59 million messages, this host at low priority, best of 6: the walk takes 497 ms, about 2.5% of one CPU core while clients ask. The first read of the log takes 572 ms. It is repeated only after an hour without a request. The log has 1,890 squares and 1.3 MB.
+- Each request then costs 0.6 ms or less for JO32, IO91, JN58, FN31, EM12, PM95 and RF72, and up to 1 ms with one second of new messages. The first version read the 7x7 squares of each operator through the area index. That took about 170 ms per request in Europe, because these squares hold a quarter of the reports, and it added an index entry of about 3 MB per operator.
+- The answer does not wait for the database reads of the reasons. They start together with the window normals. When they are not over in time, the answer has no `cell_reasons`, and the next poll has them.
+- Concurrency harness with the matrix from here, two runs each. `HORST_CONCURRENCY_REASONS=0`: 54 and 57 requests per second, matrix p50 289 and 266 ms. `HORST_CONCURRENCY_REASONS=1`: 53 and 55 requests per second, matrix p50 300 and 289 ms. Peak memory was the same (758 to 782 MB).
 
 ## Invariants
 

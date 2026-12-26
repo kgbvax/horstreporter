@@ -121,3 +121,13 @@ describe('Help text', () => {
         expect(readFileSync('static/info.html', 'utf8')).not.toMatch(/info\.de\.md/);
     });
 });
+
+describe('Help texts', () => {
+    it('describe the reports per station only when the server sends that word', () => {
+        const live = /^const stationWordLive = (true|false)$/m.exec(readFileSync('cmd/horstreporter/station_reading.go', 'utf8'))[1] === 'true';
+        const texts = { 'info.md': 'reports per station', 'info.fr.md': 'rapports par station', 'info.ja.md': '1 局あたりのレポート数' };
+        for (const [file, text] of Object.entries(texts)) {
+            expect(readFileSync(`static/${file}`, 'utf8').includes(text), file).toBe(live);
+        }
+    });
+});

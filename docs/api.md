@@ -251,6 +251,35 @@ ratios. The live span starts no earlier than the in-memory history is complete
 reports, same span) converts `baseline_activity_by_slot` into
 `activity_by_bin` units for charting.
 
+`station_bands[]` (top level) compares the reports per station with their usual
+value (`station_reading.go`). **It is not in any answer yet.** The constant
+`stationWordLive` switches it on, after the test on ordinary days. The list has
+one entry for each in-scope band, also for a band that `bands[]` does not have.
+It always covers the last 30 full minutes up to the feed head, whatever
+`minutes` is. The block is `qth_cluster`'s 6×6 squares, the same as for
+`activity_ratio`.
+
+| Field | Meaning |
+|---|---|
+| `band` | band |
+| `meaning` | `per_station`: the entry has its own `level`. `all_reports`: use `activity_level` and `activity_ratio` of the band |
+| `reason` | only with `all_reports`: `learning` (fewer than 10 good days), `few_stations` (usually fewer than 20 stations) or `incomplete` (the live window has a gap, the feed is broken, or the stored days are not readable) |
+| `level` | only with `per_station`: `above` (ratio at least 1.40), `normal`, `below` (ratio at most 0.71), `weak` or `too_few` |
+| `ratio` | `reports_per_station` / `usual_reports_per_station`, 2 decimals. Not present for `weak` and `too_few` |
+| `note` | `more` (at least 1.25 × the usual number of stations) or `fewer` (at most 0.80 ×) |
+| `good_days` | number of days behind the usual values, at most 28 of the last 35 |
+| `reports_per_station`, `usual_reports_per_station` | sent reports per station that was heard at least twice. The usual value is the median of the good days |
+| `stations`, `usual_stations` | stations of the block that were heard at least twice. This is not the number of all operators |
+| `sent_reports` | reports of all stations of the block in the window |
+
+`weak` means that at least 40 stations are usual, fewer than 20 are heard now,
+and at least 5 stations of the block still report others. With fewer than 20
+stations and no such proof the level is `too_few`, which is no judgment. A good
+day has 30 covered minutes and at least 60% of the usual world total. A window
+that touches two half hours uses the mean of both usual values, weighted by
+time. A request waits at most 0.5 s for the stored days. The score, the status
+and all other fields do not read `station_bands`.
+
 Cluster-sourced baseline rates divide by `cluster_baseline_history_minutes`
 (top level): `baseline_history_minutes` × the cluster table's coverage,
 refreshed hourly. The coverage comes from `dx_meta`
@@ -299,7 +328,9 @@ holding?: [{band, spots_per_minute, status, activity_level}]}`.
 `activity_level` is present only when `activity_ratio` is the like-for-like
 regional ratio from `/api/dx_conditions` (then it reads as "× normal"); in
 `holding` it is always the raw `/api/dx_conditions` level (incl.
-`low_sample`/`no_baseline`). Also `rings` (see Conventions); the response then
+`low_sample`/`no_baseline`). With `include` and the new band word switched on,
+the response also carries `station_bands`, the same list as in
+`/api/dx_conditions`. The recommendations and `holding` do not read it. Also `rings` (see Conventions); the response then
 carries `area` (with `widened` when `rings=auto` widened it).
 
 Every band must first have ≥ 2 trailing sparkline bins at ≥ 30 (of 100) and
@@ -359,7 +390,9 @@ live}, next_opening?: {band, region, start (UTC), starts_in_min}, openings_unkno
 
 `paths.status` is `ok`, `blind` or `too_little` in every state, so a `storm`
 or `recovery` answer also tells whether the paths could be judged. `closed` is true only when
-WSPR beacons are active at both ends and no report of any source crosses.
+WSPR beacons are active at both ends and no report of any source crosses. The
+clients do not show it as the word "closed", because the path is usually open at
+this hour: they say "no reports" and that the beacons fail too.
 `area_quiet` is true when the usual paths together have less than 40% of their
 usual reports. One busy station that stopped can cause that, so the state is then
 never `no_show`. `openings_unknown` is true when the Almanac was not readable, so
@@ -629,6 +662,26 @@ Params: v1's (`qth` required, `surroundings`, `minutes`, `surge_threshold`,
     the wall clock while the feed is on time, and `feed_lag_seconds` earlier
     while it runs late (see Late PSKReporter feed). The trend does not move
     with it, so its last bins are then empty: they show the delay.
+
+- `reasons=1` (only with `from_here=true`) adds `cell_reasons` to the envelope:
+  a list of `{"band", "region", "reason"}` for cells without a report
+  (`cell_reasons.go`). An empty cell that is not in the list has no proof for
+  either reason.
+  - `closed`: at least 5 stations are active near the operator and at least 5 in
+    the region in the last 30 minutes. No report of any source connects the 7×7
+    squares around the operator with the region in the last 60 minutes, and at
+    least 45 of these minutes are complete. The usual value is below 1 report in
+    this and in the next half hour. A silent cell never gets `closed`.
+  - `nobody`: at least 5 stations are active near the operator and none in the
+    region. Stations in the operator's own area do not count for the region.
+  - The rule reads the reports of all sources, also of those that `sources`
+    leaves out. A station is active when it sends or reports.
+  - The key is absent when the server cannot judge: the feed delay is above 10
+    minutes or not measured, the feed brings less than 60% of its usual total,
+    the last 30 minutes have a gap, the usual total is not known, or not read
+    yet (the answer does not wait for it, a later poll has it), the area is
+    wider than 7×7 squares, or the square of a callsign is not known. An empty
+    list means that the server judged and found no reason.
 
 - `sources`: source selection, CSV or repeated (`?sources=wspr,pskr` or
   `?sources=wspr&sources=rbn`). Public names: `wspr` (WSPR beacons),
@@ -1031,9 +1084,9 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 
 | Tool | Compares | Built on |
 |---|---|---|
-| `band_conditions` | each band vs its own normal (activity, reach, trend) | `dx_conditions` |
+| `band_conditions` | each band vs its own normal (activity, reach, trend), with the `meaning` of `vs_normal` when `station_bands` is there | `dx_conditions` |
 | `path_conditions` | band x far-end region vs normal, open flags, silent paths | `prop_intel/v2` from-here, `silent=1` |
-| `whats_unusual` | one ranked list: no_show, storm, storm_recovery, path_missing, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
+| `whats_unusual` | one ranked list: no_show, storm, storm_recovery, path_missing, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer, where `closed` has the name `beacons_fail_too` | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
 | `today_vs_typical` | usual openings now and in the next hours vs live | `almanac`, `prop_intel/v2` |
 | `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
 | `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |
@@ -1045,6 +1098,8 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
 | `geomagnetic_index` | Kp now with its level, the last 24 hours, the storm state; with `days` the highest and mean Kp per UTC day | `geomag` |
 | `chase_check` | up to 50 DX spots (call + band): confidence per mode (FT8, CW, SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it, the radius used and whether the evidence is thin) from live PSKReporter reports between the operator's area and the DX area; no reports of the DX station itself | `chase_check` |
+
+When `dx_conditions` has `station_bands`, `band_conditions` and `whats_unusual` follow it. Each row or band item then has a `meaning`. With `per_station`, `vs_normal` and `level` come from the reports per station. With `all_reports`, they stay as before, and `meaning_reason` says why. A weak band without a live report gets a row of its own. For `weak` and `too_few`, `vs_normal` is 0, because there is no ratio. `rank_bands` and `compare_areas` always compare all reports, and their summaries say so.
 
 SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the rule is in the `horstreporter://reference/glossary` resource, not in each answer. `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the source floors are in the glossary. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for DX spots.
 
@@ -1159,8 +1214,8 @@ rows here.
 
 A sibling `station_halfhours` sub-object reports the station counts per half
 hour (tables `dx_station_halfhour` and `dx_station_halfhour_coverage`, see
-`SCHEMA.md`). Nothing reads these tables yet, so this is where you see that the
-collection has stopped:
+`SCHEMA.md`). `station_bands` reads these tables. This block shows that the
+collection has stopped, before the readers miss the days:
 
 | Field | Meaning |
 |---|---|

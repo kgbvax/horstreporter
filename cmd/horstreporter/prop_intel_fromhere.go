@@ -359,13 +359,20 @@ var fromHereCache = newAsyncCache[fromHereCounts](fromHereCacheCap, fromHereQuer
 // nil when there is no store, no area, or the data is not ready within
 // fromHereWait (the fetch then completes in the background).
 func fromHereNormalsFor(grids []string, now int64, minutes int) *fromHereNormals {
+	return startFromHereNormals(grids, now, minutes)(fromHereWait)
+}
+
+// startFromHereNormals starts the read of fromHereNormalsFor. The result waits
+// for it, nil when it is not over after wait.
+func startFromHereNormals(grids []string, now int64, minutes int) func(wait time.Duration) *fromHereNormals {
+	none := func(time.Duration) *fromHereNormals { return nil }
 	src := fromHereSource()
 	if src == nil || len(grids) == 0 {
-		return nil
+		return none
 	}
 	segs := fromHereWindowSegments(now, minutes)
 	if len(segs) == 0 {
-		return nil
+		return none
 	}
 	slotSet := map[int]bool{}
 	for _, s := range segs {
@@ -397,11 +404,13 @@ func fromHereNormalsFor(grids []string, now int64, minutes int) *fromHereNormals
 		rows, cov, err := src.FromHereCounts(ctx, sortedGrids, slots, dayFrom, dayTo)
 		return fromHereCounts{rows: rows, coverage: cov}, err
 	})
-	if !e.wait(fromHereWait) {
-		return nil
+	return func(wait time.Duration) *fromHereNormals {
+		if !e.wait(wait) {
+			return nil
+		}
+		n := computeFromHereNormals(e.val.rows, e.val.coverage, now, minutes)
+		return &n
 	}
-	n := computeFromHereNormals(e.val.rows, e.val.coverage, now, minutes)
-	return &n
 }
 
 // get returns the entry for key, starting one fetch when it is missing or a

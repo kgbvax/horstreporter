@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { buildGlobalDecision, enabledOverall, initBandLab, setBandLabVisible, updateBandLab } from '../static/band-lab.js';
+import { buildGlobalDecision, enabledOverall, getBandRow, hasStationBands, initBandLab, setBandLabVisible, updateBandLab } from '../static/band-lab.js';
 import { state } from '../static/state.js';
 
 const GOOD = { label: 'Good: probably worth turning the radio on', className: 'is-go' };
@@ -136,6 +136,28 @@ describe('Band stats summary', () => {
         expect(badge.textContent).toBe('Not enough data yet');
         expect(badge.classList.contains('is-wait')).toBe(true);
         expect(summary.querySelector('.band-lab-summary-reco').textContent).toBe('No clear best band yet');
+    });
+
+    it('passes the station_bands entry of a band to its row, also for a band without a score', async () => {
+        const weak = { band: '80m', meaning: 'per_station', level: 'weak' };
+        payload = { status: 'red', overall_score: 12, confidence: 72, bands: [{ band: '20m', status: 'red' }], station_bands: [weak] };
+        mountFixture('JO65');
+        setBandLabVisible(true);
+        await flushMicrotasks();
+        expect(hasStationBands()).toBe(true);
+        expect(getBandRow('80m')).toMatchObject({ metrics: null, station: weak });
+        expect(getBandRow('20m').station).toBeNull();
+        setBandLabVisible(false);
+        expect(hasStationBands()).toBe(false);
+    });
+
+    it('has no station entry without the list', async () => {
+        payload = { status: 'red', overall_score: 12, confidence: 72, bands: [{ band: '20m', status: 'red' }] };
+        mountFixture('JO66');
+        setBandLabVisible(true);
+        await flushMicrotasks();
+        expect(hasStationBands()).toBe(false);
+        expect(getBandRow('20m').station).toBeNull();
     });
 
     it('keeps refreshing dx_conditions while the live window is empty', async () => {

@@ -154,9 +154,9 @@ fallback (`wspr_climatology.json`) when Postgres is not configured.
 Stations and their PSKReporter FT8/FT4 reports per 6×6 block, band and closed
 half hour. Written by `station_store.go` from the live history
 (`station_counts.go`), 15 minutes after the end of the half hour, or up to 40
-minutes while the PSKReporter feed runs late. Nothing reads
-it yet: the band word will compare the reports per station with the median of
-these days.
+minutes while the PSKReporter feed runs late. Read
+by `station_reading.go`: `station_bands` compares the reports per station with
+the median of these days. That list is still switched off.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|

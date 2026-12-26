@@ -11,6 +11,7 @@ package main
 // scripts/measure-concurrency.mjs (parses the single HARNESS_JSON line).
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -53,6 +54,16 @@ func TestConcurrentLoadHarness(t *testing.T) {
 		"/api/hot_bands?qth=%s&minutes=15&rings=auto",
 		"/api/prop_intel/summary?qth=%s&minutes=15",
 	}
+	// HORST_CONCURRENCY_REASONS makes the matrix request the one of the web app:
+	// 0 = from here, 1 = also with the reasons for empty cells.
+	if v := os.Getenv("HORST_CONCURRENCY_REASONS"); v != "" {
+		w := newCellWorld(time.Now().Unix())
+		w.msgs = hub.history
+		w.install(t)
+		setLiveHistory(t, 0, 0, 0)
+		endpoints[0] += "&from_here=true&silent=1&reasons=" + v
+	}
+	var withReasons int64
 	qths := []string{"JO62QM", "JO31AB", "IO91AB", "FN20AB", "EM73AB", "JN58AB", "PM95AB", "QF22AB"}
 
 	// Settle the heap so the baseline excludes fixture construction.
@@ -88,6 +99,7 @@ func TestConcurrentLoadHarness(t *testing.T) {
 					w := time.Since(start).Nanoseconds()
 					hub.history = append(hub.history, m)
 					hub.Unlock()
+					pskrFeedLag.observe(m.T, m.T)
 					if w > atomic.LoadInt64(&maxLockWaitNs) {
 						atomic.StoreInt64(&maxLockWaitNs, w)
 					}
@@ -173,8 +185,11 @@ func TestConcurrentLoadHarness(t *testing.T) {
 					atomic.AddInt64(&errs, 1)
 					continue
 				}
-				_, _ = io.Copy(io.Discard, resp.Body)
+				body, _ := io.ReadAll(resp.Body)
 				resp.Body.Close()
+				if bytes.Contains(body, []byte(`"cell_reasons"`)) {
+					atomic.AddInt64(&withReasons, 1)
+				}
 				if resp.StatusCode != 200 {
 					atomic.AddInt64(&errs, 1)
 				}
@@ -232,6 +247,8 @@ func TestConcurrentLoadHarness(t *testing.T) {
 		"gc_pause_total_ms":  float64(ms1.PauseTotalNs-ms0.PauseTotalNs) / 1e6,
 		"ingest_appended":    appended,
 		"ingest_max_wait_ms": float64(maxLockWaitNs) / 1e6,
+
+		"answers_with_reasons": withReasons,
 
 		"station_passes":          stationPasses,
 		"station_first_pass_ms":   float64(stationFirstPass) / 1e6,

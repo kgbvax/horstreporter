@@ -832,6 +832,7 @@ func dxConditionsHandler(w http.ResponseWriter, r *http.Request) {
 	resp.GeneratedAt = now
 	resp.FeedLagSeconds = feedLag
 	resp.PSKRFeedLagSeconds = feedLagRaw
+	resp.StationBands = stationBandsFor(stationWordOn, resp.OperatorCluster, now)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -883,6 +884,9 @@ func hotBandsHandler(w http.ResponseWriter, r *http.Request) {
 
 	if dxBaseline != nil {
 		resp = dxBaseline.HotBandsAreaWindow(qth, surroundings, minutes, cwMinDb, currentBand, win, evalNow, area, opts)
+		if len(opts.Include) > 0 {
+			resp.StationBands = stationBandsFor(stationWordOn, dxBaseline.deriveOperatorCluster(qth), now)
+		}
 	}
 	resp.GeneratedAt = now
 	resp.FeedLagSeconds = feedLag

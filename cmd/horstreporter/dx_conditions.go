@@ -295,6 +295,10 @@ type dxConditionsResponse struct {
 	Trend                   string            `json:"trend"`
 	TrendDelta              float64           `json:"trend_delta"`
 	Bands                   []dxBandCondition `json:"bands"`
+	// StationBands compares the reports per station with their usual value, one
+	// entry per in-scope band, also for a band without a live report. The
+	// handler adds it (station_reading.go); absent while the switch is off.
+	StationBands []stationBand `json:"station_bands,omitempty"`
 	// liveSpanMin is the live span (minutes) every band's SpotsPerMinute was
 	// divided by. Not serialized; hot_bands reads it so its Poisson
 	// expectation covers the same minutes as CurrentLinks.
