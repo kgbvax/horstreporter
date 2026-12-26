@@ -149,7 +149,7 @@ export function noShowSection(data, lang, bandNamed = false) {
         lines.push(data.state === 'no_show' ? t.stormContext : t.stormWarns);
     }
     if (recovery) {
-        lines.push(t.recovery(recovery, date(recovery.ended)), t.recoveryWarns(t.to(recovery.region), date(recovery.until)));
+        lines.push(t.recovery(recovery, date(recovery.ended)), t.recoveryWarns(t.to(recovery.region), date(recovery.until - 1)));
         if (data.state === 'no_show') lines.push(t.stormContext);
     }
     if (paths.status === 'blind') lines.push(t.blind[paths.reason] || t.blind.feed);

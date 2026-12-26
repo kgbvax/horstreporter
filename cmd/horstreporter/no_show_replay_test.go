@@ -156,7 +156,11 @@ func TestNoShowReplay(t *testing.T) {
 		t.Logf("%s: no-show on %d %v of %d other days, looks normal in %d of %d half hours; 24 Dec evening message at %s",
 			square, len(noShowDays), noShowDays, len(quietDays), normalSlots, slots, time.Unix(messageAt, 0).UTC().Format("15:04"))
 		if covered != nil {
-			t.Logf("%s: the rule after a storm on %d %v of %d other days, recovery from %s", square, len(afterStorm), afterStorm, len(quietDays), time.Unix(recoveryFrom, 0).UTC().Format("2 Jan 15:04"))
+			from := "not in this data"
+			if recoveryFrom != 0 {
+				from = time.Unix(recoveryFrom, 0).UTC().Format("2 Jan 15:04")
+			}
+			t.Logf("%s: the rule after a storm on %d %v of %d other days, recovery from: %s", square, len(afterStorm), afterStorm, len(quietDays), from)
 			recoveryHits, recoveryDays = recoveryHits+len(afterStorm), recoveryDays+len(quietDays)
 			if want := unixAt(replayStormDay+1, 21, 0); lastDay > replayStormDay && recoveryFrom != want {
 				t.Errorf("%s: recovery from %d, want %d", square, recoveryFrom, want)

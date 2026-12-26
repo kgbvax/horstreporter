@@ -81,6 +81,11 @@ describe('the days after a storm', () => {
     const at = 1798100000;
     const recovery = (over = {}) => ({ region: 'NA', value: 5.3, ended: at - 3600, until: at + 2 * day, source: 'GFZ Potsdam', ...over });
     const calm = (over = {}) => answer({ state: 'recovery', recovery: recovery(), ...over });
+
+    it('names the last day of the recovery, not the day that starts at its end', () => {
+        const until = new Date(2026, 11, 28).getTime() / 1000; // midnight in the browser's time zone
+        expect(allText(noShowSection(calm({ recovery: recovery({ until }) }), 'en'))).toContain('until 27 Dec');
+    });
     const date = (sec, locale) => new Date(sec * 1000).toLocaleDateString(locale, { day: 'numeric', month: 'short' });
 
     it('says that a storm ended, how strong it was and until when the path can be weak', () => {

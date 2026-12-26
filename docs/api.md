@@ -1033,7 +1033,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 |---|---|---|
 | `band_conditions` | each band vs its own normal (activity, reach, trend) | `dx_conditions` |
 | `path_conditions` | band x far-end region vs normal, open flags, silent paths | `prop_intel/v2` from-here, `silent=1` |
-| `whats_unusual` | one ranked list: no_show, storm, path_missing, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
+| `whats_unusual` | one ranked list: no_show, storm, storm_recovery, path_missing, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
 | `today_vs_typical` | usual openings now and in the next hours vs live | `almanac`, `prop_intel/v2` |
 | `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
 | `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |
