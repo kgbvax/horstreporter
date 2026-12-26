@@ -54,6 +54,8 @@ horstreporter は中核として pskreporter の firehose を *一度だけ* 購
 
 このプロジェクトは Affero GPL のもとでオープンソースです。
 
+都市名のデータは <a href="https://www.geonames.org" target="_blank">GeoNames</a>（ライセンス <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>）を短縮・変換したものです。
+
 ## 発行者情報とプライバシー
 
 Ingomar Otter DL9ET, Vortlager Damm 6, Lengerich, Germany

@@ -3,7 +3,7 @@ It is an alternative frontend for <a href="https://www.pskreporter.info" target=
 
 
 ## Getting started
-1. Enter your **locator** (e.g. JO32, FN31AB) or your callsign into the top input box. You can also click the map marker icon to auto-detect your location.
+1. Enter your **locator** (e.g. JO32, FN31AB) or your callsign into the top input box. You can also type the name of a city with more than about 5,000 people and choose it from the list. You can also click the map marker icon to auto-detect your location.
 2. Click **Go** (the play button). HorstReporter connects to the live stream and fetches recent FT8/FT4 reports sent or received by you or by stations in your square. It also shows RBN (CW/RTTY) and WSPR spots, which you can switch off under **Layers**.
 3. The map fills with spots and keeps updating while the stream is running.
 
@@ -51,6 +51,8 @@ The green plushy dragon at the bottom of the sidebar is called "Horst-Kevin". He
 Horstreporter subscribes to the pskreporter feed *once* and does the filtering for each client itself, so that it doesn't overload the pskreporter servers. Horstreporter also maintains a short history so that new clients don't have to wait for data to arrive from the event stream. Most visualization and interaction logic is done in the browser, while derived DX condition scoring is computed server-side and exposed via `/api/dx_conditions`.
 
 This project is open-source under Affero GPL.
+
+City names come from <a href="https://www.geonames.org" target="_blank">GeoNames</a>, license <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>. The list is shortened and converted.
 
 ## Imprint and privacy
 

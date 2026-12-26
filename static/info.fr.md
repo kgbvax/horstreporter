@@ -54,6 +54,8 @@ Au cœur du système, horstreporter s'abonne *une seule fois* au firehose de psk
 
 Ce projet est open source sous licence Affero GPL.
 
+Les noms de villes proviennent de <a href="https://www.geonames.org" target="_blank">GeoNames</a>, licence <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>. La liste est abrégée et convertie.
+
 ## Mentions légales et confidentialité
 
 Ingomar Otter DL9ET, Vortlager Damm 6, Lengerich, Allemagne

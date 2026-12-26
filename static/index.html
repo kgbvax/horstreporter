@@ -28,6 +28,7 @@
     <link rel="modulepreload" href="almanac.js">
     <link rel="modulepreload" href="home-compare.js">
     <link rel="modulepreload" href="home-compare-view.js">
+    <link rel="modulepreload" href="place-search.js">
     <link rel="modulepreload" href="hot-band-indicator.js">
     <link rel="modulepreload" href="cond-now.js">
     <link rel="modulepreload" href="cond-dock.js">
@@ -71,7 +72,7 @@
         </div>
         <form id="fetch-form" class="d-flex flex-column gap-3">
             <div>
-            <label class="field-label" for="qth">Locator or callsign</label>
+            <label class="field-label" for="qth">Locator, callsign or city</label>
             <div class="target-input-container input-group">
                 <span id="qth-root"></span>
                 <button type="button" id="btn-geo" class="btn btn-outline-secondary" title="Use current location"><svg class="icon" data-glyph="fa-map-marker-alt" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512" width="1em" height="1em" fill="currentColor" aria-hidden="true"><path d="M216 499Q243 466 282 410Q321 355 352 296Q382 237 384 192Q382 110 328 56Q274 2 192 0Q110 2 56 56Q2 110 0 192Q2 237 32 296Q63 355 102 410Q141 466 168 499Q178 511 192 511Q206 511 216 499ZM192 128Q228 129 247 160Q265 192 247 224Q228 255 192 256Q156 255 137 224Q119 192 137 160Q156 129 192 128Z"/></svg></button>
@@ -379,7 +380,7 @@
                     <!-- Form and time bar are static, so a redraw never disturbs typing or a slider drag. -->
                     <form id="home-compare-form" class="hc-form">
                         <label for="home-qth">Home</label>
-                        <input id="home-qth" class="form-control form-control-sm" type="text" maxlength="15" placeholder="Locator or callsign" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="home-compare-error" />
+                        <input id="home-qth" class="form-control form-control-sm" type="text" maxlength="60" placeholder="Locator or city" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="home-compare-error" />
                         <button type="submit" class="btn btn-sm btn-outline-secondary">Set</button>
                         <button id="home-use-current" type="button" class="btn btn-sm btn-outline-secondary" title="Use the current place as home">Use current place</button>
                     </form>
@@ -395,6 +396,8 @@
             </div>
         </div>
     </aside>
+    <!-- Notes of the city search for screen readers (place-search.js). -->
+    <div id="place-status" class="visually-hidden" role="status"></div>
     <!-- Horst-Kevin's speech bubble and panel: body-level and position: fixed so
          the sidebar's overflow cannot clip them; anchored to the sidebar picture by
          horst-kevin.js. Stays hidden unless HORST_KEVIN_ENABLED (app.js). -->

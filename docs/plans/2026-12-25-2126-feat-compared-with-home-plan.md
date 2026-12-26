@@ -173,7 +173,7 @@ Planning resolved the six questions that this section held:
 - KTD1. **A new endpoint returns the raw day curves of both places.** `GET /api/home_compare?qth=<current>&home=<home>` reuses `fromHereDayCurvesFor`, which already computes every band and region. The existing `prop_intel/v2` response drops paths that are quiet now, and its shape is a contract with the mobile app. Governs the data for R5, R7, R11, R15.
 - KTD2. **The browser classifies the paths in a pure module.** The operator moves through 48 half hours, so a request per step is too slow. A module without DOM access keeps the rules testable.
 - KTD3. **The comparison is a third horizon in the Conditions dock, next to Now and Typical.** (session-settled: user-approved, chosen over a separate window: the dock already owns visibility and polling.) Governs the placement for R2, R6.
-- KTD4. **Both areas always have 5 by 5 squares.** (session-settled: user-approved, chosen over the adaptive area: `rings=auto` can give two different sizes.) The label shows the locator and the size in kilometers, because the server has no place names. Implements R3.
+- KTD4. **Both areas always have 5 by 5 squares.** (session-settled: user-approved, chosen over the adaptive area: `rings=auto` can give two different sizes.) The view shows no size, because the user found that it does not help. A callsign gets a line with its locator. A locator gets no line, because the dock title and the home field already show it. Implements R3.
 - KTD5. **The place with the larger total is scaled down to the smaller total.** One factor serves all paths, and the other place keeps its raw values. Both totals cover the ten HF bands, all regions and all 48 slots. An exchange of the two places therefore gives the mirrored result. Implements R7, R15.
 - KTD6. **The limits match the lively and quiet limits of the dock.** (session-settled: user-approved, chosen over a wider limit of 2: 1.5 also matches AE8.) The limits table below holds the values. Implements R4, R7, R8.
 - KTD7. **Silence is judged against the activity of the band.** The expected count here is the raw home value of the path in that slot, times the band ratio. The band ratio is the raw band total here divided by the raw band total at home. If the band total of the other place is 0, the expected count is 0. The same rule applies to home with the places exchanged. Implements R10.
@@ -367,7 +367,7 @@ U1 and U2 are independent. U3 needs U1. U4 needs U2 and U3. U5 and U6 need U4. U
   2. Keep the dock as the only owner of visibility. The view fetches and polls only while it is visible.
   3. Put the home field above the matrix, with a control that takes the current place as home.
   4. Follow the current place of the stream (`panelQth` and its event), not the typed text.
-  5. Show both area labels and the statement from R14 in the view.
+  5. Show where a callsign is located and the statement from R14 in the view.
   6. Drop a late response for an old pair of places.
   7. When either place changes, remove the old cells, curves and today marks at once. Show a loading text that says that the first load can take about 20 seconds.
   8. Store a new home only after the server accepts it. An error about the current place appears in the view and not at the home field.
@@ -390,7 +390,7 @@ U1 and U2 are independent. U3 needs U1. U4 needs U2 and U3. U5 and U6 need U4. U
   - A clock that passes 00:00 UTC leads to one new request, and the matrix stays visible.
   - The stored horizon `home` returns after a reload, and an unknown value falls back to Now.
   - The Now and Typical pipelines are off while the comparison is visible.
-  - The view shows the FT8 and FT4 statement and both area labels.
+  - The view shows the FT8 and FT4 statement, and a line with the locator for a callsign.
 - **Verification:** The operator can set home, switch places and see each state from the state diagram.
 
 ### U4. Difference matrix with time control

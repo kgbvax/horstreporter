@@ -18,3 +18,9 @@ var StaticFiles embed.FS
 //
 //go:embed cty.dat
 var CtyData []byte
+
+// CitiesData is cities.tsv, the city list behind /api/places. It comes from
+// GeoNames (CC BY 4.0) and is built by scripts/build-cities.mjs.
+//
+//go:embed cities.tsv
+var CitiesData string

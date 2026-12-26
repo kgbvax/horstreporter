@@ -10,6 +10,7 @@ import { initHomeCompare } from './home-compare-view.js';
 import { initHotBandIndicator } from './hot-band-indicator.js';
 import { initCondNow } from './cond-now.js';
 import { initCondDock } from './cond-dock.js';
+import { addPlaceSearch, isCity, takePlace } from './place-search.js';
 import { initHorstKevin } from './horst-kevin.js';
 import { initSettingsPanels } from './settings-panels.js';
 import { updateMapVisualization, updateBandLabels, refreshBandLabels, setBandNormalRateProvider, clearWsprMarkers, resetRenderFingerprint, visibleMapSpots, setRailSpanOverride } from './renderers.js';
@@ -1595,10 +1596,20 @@ document.getElementById('btn-geo')?.addEventListener('click', () => {
 document.getElementById('fetch-form')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target?.id === 'qth' && !e.isComposing) {
         e.preventDefault();
+        // A city name: the suggestions call back with its locator.
+        if (takePlace('qth', e.target.value)) return;
         const btnSubmit = document.getElementById('btn-submit');
         if (btnSubmit) setSubmitMode(btnSubmit, 'go');
         document.getElementById('fetch-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     }
+});
+
+// A city chosen from the suggestions starts the stream on its locator.
+addPlaceSearch('qth', (locator) => {
+    setQthValue(locator);
+    const btnSubmit = document.getElementById('btn-submit');
+    if (btnSubmit) setSubmitMode(btnSubmit, 'go');
+    document.getElementById('fetch-form')?.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
 });
 
 // Surface an invalid-target error in the stream status line (same place the
@@ -1672,14 +1683,16 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
 
     const rawQth = document.getElementById('qth')?.value.trim().toUpperCase() || '';
     if (!rawQth) {
-        alert('Enter your locator or callsign.');
+        alert('Enter your locator, callsign or city.');
         keepSubmitModeOfRunningStream();
         return;
     }
 
     const qth = normalizeQth(rawQth);
     if (!qth) {
-        showStreamError(`"${rawQth}" is not a valid locator (e.g. JO32) or callsign.`);
+        showStreamError(isCity(rawQth)
+            ? 'Choose a city from the list, or enter a locator (e.g. JO32) or callsign.'
+            : `"${rawQth}" is not a valid locator (e.g. JO32) or callsign.`);
         keepSubmitModeOfRunningStream();
         return;
     }
@@ -1691,6 +1704,7 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
         window.dispatchEvent(new CustomEvent(STREAM_QTH_EVENT, { detail: { qth } }));
     }
     localStorage.setItem('qth', qth);
+    window.__horstQthSaved?.(qth);
     localStorage.setItem('minutes', minutes);
 
     // The session ring only holds frames the server filtered for the current
@@ -2224,6 +2238,10 @@ document.getElementById('fetch-form')?.addEventListener('submit', (e) => {
         updateWsprMatrix();
         return;
     }
+
+    // Go with a city name in the field. Only for a real click: other code also
+    // submits this form, for example after a filter change.
+    if (e.submitter && takePlace('qth', document.getElementById('qth')?.value)) return;
 
     // Starting a stream (go) mid-timeline — the single point all qth-change
     // paths funnel through (they set the submit button to 'go' first): exit

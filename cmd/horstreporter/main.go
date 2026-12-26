@@ -583,6 +583,7 @@ func main() {
 	appMux.HandleFunc("/api/almanac/season", almanacSeasonHandler)
 	// Normal day of two places side by side ("vs Home" view). 503 without Postgres.
 	appMux.HandleFunc("/api/home_compare", homeCompareHandler)
+	appMux.HandleFunc("/api/places", placesHandler)
 	appMux.HandleFunc("/api/square_details", squareDetailsHandler)
 	// Stations that PSKReporter receivers in an area heard (75auto band survey).
 	appMux.HandleFunc("/api/area_heard", areaHeardHandler)
