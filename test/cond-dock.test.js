@@ -3,6 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../static/band-lab.js', () => ({ setBandLabVisible: vi.fn() }));
 vi.mock('../static/wspr-matrix.js', () => ({ setWsprMatrixVisible: vi.fn() }));
 vi.mock('../static/almanac.js', () => ({ setAlmanacVisible: vi.fn() }));
+vi.mock('../static/geomag.js', () => ({ setGeomagVisible: vi.fn() }));
 vi.mock('../static/home-compare-view.js', () => ({ setHomeCompareVisible: vi.fn() }));
 
 import { initCondDock, migrateLegacyState, __test } from '../static/cond-dock.js';
@@ -10,6 +11,7 @@ import { state, STREAM_QTH_EVENT } from '../static/state.js';
 import { setBandLabVisible } from '../static/band-lab.js';
 import { setWsprMatrixVisible } from '../static/wspr-matrix.js';
 import { setAlmanacVisible } from '../static/almanac.js';
+import { setGeomagVisible } from '../static/geomag.js';
 import { setHomeCompareVisible } from '../static/home-compare-view.js';
 
 // Node's own localStorage global shadows jsdom's; use a Map-backed one.
@@ -113,6 +115,7 @@ describe('cond dock', () => {
         expect(setBandLabVisible).toHaveBeenLastCalledWith(true);
         expect(setWsprMatrixVisible).toHaveBeenLastCalledWith(true);
         expect(setAlmanacVisible).toHaveBeenLastCalledWith(false);
+        expect(setGeomagVisible).toHaveBeenLastCalledWith(true);
         expect(ls.getItem(__test.OPEN_KEY)).toBe('true');
         expect(onLayoutChange).toHaveBeenCalledTimes(1);
     });
@@ -154,12 +157,15 @@ describe('cond dock', () => {
         expect(hidden('cond-typical')).toBe(true);
         for (const off of [setBandLabVisible, setWsprMatrixVisible, setAlmanacVisible]) expect(off).toHaveBeenLastCalledWith(false);
         expect(setHomeCompareVisible).toHaveBeenLastCalledWith(true);
+        // The Kp line belongs to every horizon.
+        expect(setGeomagVisible).toHaveBeenLastCalledWith(true);
 
         initCondDock();
         expect(__test.runtime.horizon).toBe('home');
         expect(setHomeCompareVisible).toHaveBeenLastCalledWith(true);
         click('cond-close');
         expect(setHomeCompareVisible).toHaveBeenLastCalledWith(false);
+        expect(setGeomagVisible).toHaveBeenLastCalledWith(false);
     });
 
     it('falls back to Now on an unknown saved horizon', () => {

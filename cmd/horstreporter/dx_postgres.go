@@ -898,6 +898,7 @@ func initSchemaStmts() []string {
 		);`,
 	}
 	stmts = append(stmts, almanacSeasonSchemaStmts()...)
+	stmts = append(stmts, geomagSchemaStmt)
 	return stmts
 }
 

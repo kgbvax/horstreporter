@@ -80,6 +80,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `dx_conditions.go` — DX baseline scoring engine
 - `feed_lag.go` — measures how late the PSKReporter MQTT feed runs; dx_conditions / hot_bands / prop_intel v2 end their "now" window at the feed head instead of the wall clock while it is late (capped to the hub retention and the restart gap; v2 moves PSKReporter spots only)
 - `no_show.go` / `no_show_handler.go` / `geomag.go` — `/api/no_show`: missing usual lower-band paths of one 3×3 area plus the magnetic storm state (GFZ Kp / Hp30 poller, `-geomag-enable`); Horst-Kevin's sign and MCP `whats_unusual` read it. Stateless per request; `TestNoShowReplay` replays saved days from a directory outside the repo (`HORST_NO_SHOW_REPLAY`)
+- `geomag_store.go` / `geomag_handler.go` — Kp history in Postgres (`geomag_kp`, synced from the oldest value that GFZ can still correct) and `/api/geomag` (Kp now, last 24 h, `days=N`); read by the dock's Kp line and MCP `geomagnetic_index`
 - `live_area.go` — adaptive live area (`rings=auto`): widens a sparse home square ring by ring, cached per grid4, shared by stream / dx_conditions / hot_bands / prop_intel v2
 - `dx_postgres.go` — Postgres persistence for raw spots and baseline
 - `rbn.go` — optional RBN (Reverse Beacon Network) CW/RTTY raw telnet ingest; `source_type='rbn'`, activity + live + prop_intel v2 (kept out of the FT8-SNR baseline). Spots carry calls only; locators come from:
@@ -104,6 +105,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `state.js` — shared frontend state
 - `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical / vs Home horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle
 - `place-search.js` — city suggestions for `#qth` and `#home-qth`. A text without a digit is a city name; the field gets the locator of the chosen city, so the rest of the app sees only locators
+- `geomag.js` — the Kp line at the top of the dock, in every horizon
 - `home-compare.js` / `home-compare-view.js` — the vs Home horizon: pure comparison rules (scaling, limits, likely reasons; symmetric in both places) and the band × region matrix with a time slider. Check the limits on real data with `node scripts/check-home-compare.mjs <server address>`
 - `settings-panels.js` — the Layers / Display buttons below the band rail and the panels they open beside the sidebar
 - `cond-now.js` — the dock's Now rows: verdict, reports / normal and mini plot columns added to the Propagation matrix (`wspr-matrix.js` row-extras hook, numbers from `band-lab.js`)
@@ -125,6 +127,7 @@ Canonical reference: `docs/api.md` (includes response shapes, caches, and explic
 - `GET /api/prop_intel` — WSPR propagation-intelligence nowcast per (band × region); params: `qth`, `minutes`, `surroundings`, `cw_min_db`, `surge_threshold`, `from_here`. Sibling summary endpoint `GET /api/prop_intel/summary` (60s cached) feeds the mobile app's home-screen widgets
 - `GET /api/places` — cities by name with their locator; param: `q` (2 to 60 characters)
 - `GET /api/home_compare` — normal day (48 slots) of two places per band × region; params: `qth`, `home`; answers `pending: true` while a cold query runs
+- `GET /api/geomag` — Kp now, the last 24 hours and the storm state; `days` (max 400) adds daily values from Postgres. No `qth`
 - `GET /api/stats` — active connections, history size/minutes
 
 ## Related repositories

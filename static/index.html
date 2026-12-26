@@ -32,6 +32,7 @@
     <link rel="modulepreload" href="hot-band-indicator.js">
     <link rel="modulepreload" href="cond-now.js">
     <link rel="modulepreload" href="cond-dock.js">
+    <link rel="modulepreload" href="geomag.js">
     <link rel="modulepreload" href="horst-kevin.js">
     <link rel="modulepreload" href="band-line.js">
     <link rel="modulepreload" href="no-show.js">
@@ -333,6 +334,8 @@
             <button id="cond-close" type="button" class="btn btn-sm btn-outline-secondary" title="Hide conditions" aria-label="Hide conditions">×</button>
         </div>
         <div id="cond-conditions" class="cond-pane" role="tabpanel" aria-labelledby="cond-tab-conditions">
+            <!-- Kp now and in the last 24 hours (geomag.js) -->
+            <div id="cond-geomag" class="cond-geomag small" hidden></div>
             <div class="cond-horizon">
                 <div class="btn-group w-100 segmented-equal" role="group" id="cond-horizon" aria-label="Time horizon">
                     <input type="radio" class="btn-check" id="cond-horizon-now" name="cond-horizon" value="now" autocomplete="off" checked />

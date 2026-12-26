@@ -24,6 +24,8 @@ Horstreporter はアマチュア無線家のためのツールです。**現在�
 * **Now：** 上部の要約で、いま無線機の電源を入れる価値があるかの大まかな目安が分かります。その下には、各バンドの活動状況の短い評価と、この時間帯の平常値と比べたレポート数が表示されます。その隣には小さな距離／SNR のグラフと世界の地域グリッドがあり、あなたのエリアからどこに向けてバンドが開いているかが分かります。
 * **Typical：** 時間帯ごとの普段の開け方を示します。
 
+**Kp：** 一番上の行に、現在と過去 24 時間の地磁気指数（Kp）を示します。Kp 5 以上は磁気嵐で、遠距離のパスが途絶えることがあります。薄い色の棒は暫定値です。
+
 期間の選択欄で、評価とグラフの対象期間（15 分、30 分、1 時間）を指定します。**?** ボタンは評価の意味を説明します。
 
 地域のマスをクリックすると、地図にはそのバンドと地域だけが表示されます。もう一度マスをクリックするか、地図上の **Clear filter** ボタンを押すと、すべての表示に戻ります。
@@ -55,6 +57,8 @@ horstreporter は中核として pskreporter の firehose を *一度だけ* 購
 このプロジェクトは Affero GPL のもとでオープンソースです。
 
 都市名のデータは <a href="https://www.geonames.org" target="_blank">GeoNames</a>（ライセンス <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>）を短縮・変換したものです。
+
+地磁気指数 Kp は <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>（ライセンス <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>）のデータです。
 
 ## 発行者情報とプライバシー
 

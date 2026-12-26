@@ -11,7 +11,7 @@ import (
 )
 
 // Planetary magnetic index, polled from GFZ Potsdam (CC BY 4.0) and kept in
-// memory. Kp covers three hours and is published after they end; Hp30 is the
+// memory. geomag_store.go keeps the Kp history in Postgres. Kp covers three hours and is published after they end; Hp30 is the
 // half-hour index on the same scale and stands in for the hours that Kp does
 // not cover yet. The first poll loads more than a day, so the storm state is
 // complete right after a start.
@@ -32,8 +32,9 @@ const (
 var geomagURL = "https://kp.gfz.de/app/json/"
 
 type geomagSample struct {
-	Start int64
-	Value float64
+	Start      int64
+	Value      float64
+	Definitive bool // Kp only: GFZ no longer corrects the value
 }
 
 type geomagSeries struct {
@@ -94,11 +95,12 @@ func (g *geomagSeries) stormAt(now int64) geomagStorm {
 	return out
 }
 
-func fetchGeomagIndex(client *http.Client, index string, now int64) ([]geomagSample, error) {
+// fetchGeomagIndex reads the intervals that start from from to to.
+func fetchGeomagIndex(client *http.Client, index string, from, to int64) ([]geomagSample, error) {
 	const layout = "2006-01-02T15:04:05Z"
 	q := url.Values{
-		"start": {time.Unix(now-geomagHistorySec, 0).UTC().Format(layout)},
-		"end":   {time.Unix(now, 0).UTC().Format(layout)},
+		"start": {time.Unix(from, 0).UTC().Format(layout)},
+		"end":   {time.Unix(to, 0).UTC().Format(layout)},
 		"index": {index},
 	}
 	resp, err := client.Get(geomagURL + "?" + q.Encode())
@@ -124,11 +126,18 @@ func fetchGeomagIndex(client *http.Client, index string, now int64) ([]geomagSam
 	if len(times) != len(values) {
 		return nil, fmt.Errorf("%s: %d times for %d values", index, len(times), len(values))
 	}
+	// Kp only: "def" or "pre" (preliminary). Without it no value is definitive.
+	var status []string
+	if raw["status"] != nil {
+		if err := json.Unmarshal(raw["status"], &status); err != nil {
+			return nil, fmt.Errorf("%s status: %w", index, err)
+		}
+	}
 	out := make([]geomagSample, 0, len(values))
 	for i, v := range values {
 		// A missing value arrives as null or as a negative filler.
 		if v != nil && *v >= 0 && *v <= 15 {
-			out = append(out, geomagSample{Start: times[i].Unix(), Value: *v})
+			out = append(out, geomagSample{Start: times[i].Unix(), Value: *v, Definitive: i < len(status) && status[i] == "def"})
 		}
 	}
 	return out, nil
@@ -137,14 +146,14 @@ func fetchGeomagIndex(client *http.Client, index string, now int64) ([]geomagSam
 // pollGeomag replaces the series when Kp arrives. If only Hp30 fails, its old
 // values stay: a storm that only Hp30 shows must not end with one bad read.
 func pollGeomag(client *http.Client, now int64) error {
-	kp, err := fetchGeomagIndex(client, "Kp", now)
+	kp, err := fetchGeomagIndex(client, "Kp", now-geomagHistorySec, now)
 	if err != nil {
 		return err
 	}
 	if len(kp) == 0 {
 		return fmt.Errorf("Kp: no values")
 	}
-	hp, err := fetchGeomagIndex(client, "Hp30", now)
+	hp, err := fetchGeomagIndex(client, "Hp30", now-geomagHistorySec, now)
 	if old := geomagLatest.Load(); err != nil && old != nil {
 		hp = old.Hp30
 	}

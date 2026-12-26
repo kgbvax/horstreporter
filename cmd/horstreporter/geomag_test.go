@@ -66,7 +66,7 @@ func TestPollGeomag(t *testing.T) {
 			http.Error(w, "down", s)
 			return
 		}
-		fmt.Fprintf(w, `{"%s":[5.333,null,-1],"datetime":["2026-12-24T03:00:00Z","2026-12-24T06:00:00Z","2026-12-24T09:00:00Z"],"meta":{}}`, index)
+		fmt.Fprintf(w, `{"%s":[5.333,null,-1],"datetime":["2026-12-24T03:00:00Z","2026-12-24T06:00:00Z","2026-12-24T09:00:00Z"],"meta":{}%s}`, index, map[string]string{"Kp": `,"status":["def","pre","pre"]`}[index])
 	}))
 	defer srv.Close()
 	geomagURL = srv.URL
@@ -77,6 +77,9 @@ func TestPollGeomag(t *testing.T) {
 	g := geomagLatest.Load()
 	if len(g.Kp) != 1 || g.Kp[0].Value != 5.333 || len(g.Hp30) != 1 || g.FetchedAt != 1000 {
 		t.Fatalf("series %+v", g)
+	}
+	if !g.Kp[0].Definitive || g.Hp30[0].Definitive {
+		t.Errorf("only Kp has a status: %+v", g)
 	}
 	status["Hp30"] = 503
 	if err := pollGeomag(srv.Client(), 2000); err == nil {
