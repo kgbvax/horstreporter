@@ -1121,6 +1121,41 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
 | `since_day` | `almanac_snr_since_day` after a successful run (omitted until then) |
 | `last_error` / `last_error_unix` | the last failure (omitted when none); the done key stays unset and the next start retries |
 
+A sibling `almanac_record` sub-object reports the repair of days whose counts
+were cut off at 255 (`null` when `-almanac-record-repair=false` or the fold is
+off):
+
+| Field | Meaning |
+|---|---|
+| `state` | `waiting` (start delay or pause before a new attempt), `running`, `disk_full` (paused until the disk has room) or `done` |
+| `repaired_days` | days stored with complete counts by this process |
+| `remaining_days` | days that still wait |
+| `skipped_days` | days that cannot be repaired, because the daily table does not match the counted totals (omitted when none) |
+| `last_error` / `last_error_unix` | the last failure (omitted when none) |
+
+With `-record-copy-status`, a top-level `record_copy` block reports the last
+good copy of the permanent tables (`docs/runbooks/permanent-record-copies.md`):
+`last_good_unix` (0 = none yet), `age_seconds` (-1 = none yet) and `bytes`.
+
+#### Complete counts
+
+`almanac_complete_days` has one row per day and layer whose stored counts are
+proven complete: the daily table matches the totals that the live ingest
+counted, and the stored rows add up to the daily table. A day without a row is
+cut off at 255 per cell, or not proven. "Complete" means "not cut off". Reports
+that never reached the database are not in any total. The `wspr` layer has no
+rows here.
+
+- `-almanac-record-repair` (default `true`): background job
+  (`almanac_record_repair.go`, 5 min after startup) that stores every folded
+  day again that `dx_region_baseline_daily` still holds and that has no row in
+  `almanac_complete_days`. One day per transaction, oldest first, with a
+  `VACUUM` after each day. It writes nothing while the `-almanac-disk-path`
+  disk is 88% full or more, or when the probe fails. Failed days are tried
+  again after an hour.
+- `-record-copy-status` (default empty = not shown): the status file of
+  `scripts/record-export.sh`.
+
 #### Almanac fold flags
 
 - `-almanac-fold-enable` (default `true`): fold every final day of
@@ -1133,8 +1168,10 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
   deletes only `day_index < min(cutoff, watermark + 1)`; unfolded days may
   outlive the cutoff by a 7-day grace period, after which a forced prune
   advances the watermark, records the days in `almanac_lost_days` and logs at
-  ERROR. `false`: no fold and the prune is ungated. The `wspr_` and
-  `prop_region_baseline_daily` prunes are never gated.
+  ERROR. `false`: no fold and the prune is ungated. A day that waits for the
+  record repair (below) outlives the cutoff by at most 14 days, unless the disk
+  is over 95% full. `wspr_region_baseline_daily` and
+  `prop_region_baseline_daily` are never pruned.
 - `-almanac-disk-path` (default empty): filesystem path whose usage is probed
   (statfs) before the prune. On prod this is the Postgres data directory. Above 80%
   used the grace period is skipped. Fail-safe: an unset, missing or
@@ -1186,7 +1223,7 @@ A sibling `almanac_snr_backfill` sub-object reports the one-off SNR backfill
 - dx_meta `almanac_snr_since_day`: the first UTC day index with complete SNR
   counters (the day after the columns were first confirmed); written once.
 - The seasonal record (`almanac_season_counts.counts`) stores, from that day
-  on, a 6-bin SNR histogram per cell (sparse encoding v2, see
+  on, a 6-bin SNR histogram per cell (sparse encoding v3, see
   `almanac_sparse.go`); the WSPR backfill writes the same bins from
   wspr.live's `snr`.
 - dx_meta `almanac_snr_columns_added_unix`: unix time the ALTER added the
