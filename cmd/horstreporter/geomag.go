@@ -11,9 +11,9 @@ import (
 )
 
 // Planetary magnetic index, polled from GFZ Potsdam (CC BY 4.0) and kept in
-// memory. geomag_store.go keeps the Kp history in Postgres. Kp covers three hours and is published after they end; Hp30 is the
-// half-hour index on the same scale and stands in for the hours that Kp does
-// not cover yet. Each poll loads the whole history that the storm and the
+// memory. geomag_store.go keeps the Kp history in Postgres. Kp covers three
+// hours and is published after they end; Hp30 is the half-hour index on the same
+// scale and stands in for the hours that Kp does not cover yet. Each poll loads the whole history that the storm and the
 // recovery need, so both are complete right after a start.
 
 const (

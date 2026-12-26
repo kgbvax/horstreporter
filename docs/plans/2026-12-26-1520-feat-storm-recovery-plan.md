@@ -195,7 +195,7 @@ Replay of the rule for the sign: calm days with at least one hit, out of 21 (2 t
 ### Key Technical Decisions
 
 - KTD1. **The recovery is a pure function of the Kp series and the time, next to `stormAt`.** It needs no stored state, so a restart and a new page give the same answer (R18). Complete Kp intervals at storm level that are at most 24 hours apart form one storm. Hp30 has no part in it (R15).
-- KTD2. **The poller reads 16 days of Kp and still 30 hours of Hp30.** Five days of recovery, one day until the sign ends and ten days for a chain of storms fit in 16 days. 128 values in memory are cheap. The table `geomag_kp` of the open pull request 22 is not used, because the feature must also work without Postgres. `fetchGeomagIndex` gets the same `from, to` signature as in that pull request, so that the two changes merge easily.
+- KTD2. **The poller reads 16 days of Kp and still 30 hours of Hp30.** Five days of recovery, one day until the sign ends and ten days for a chain of storms fit in 16 days. 128 values in memory are cheap. The table `geomag_kp` from pull request 22 is not used, because the feature must also work without Postgres.
 - KTD3. **Each storm keeps its own recovery end.** The answer names the latest end (R14). The sign of R1 is on while the five days of any strong storm run. If an ordinary storm ends later, the panel continues without the sign. The recovery object therefore has two times: `until` for the message and `sign_until` for the sign of R1.
 - KTD4. **The recovery is a separate object in the answer and a new state `recovery`.** `storm.active` keeps its meaning. Readers that must learn the new state: `renderSign` in `static/horst-kevin.js` (the picture), `pickBandLine` in `static/band-line.js` (the line below the section), and the text about `no_show` in `cmd/horstreporter/mcp.go`. The object is absent outside covered places (R9, R10) and during a storm (R13).
 - KTD5. **R5 reuses the test for three complete half hours plus the live window.** Only the condition changes: two lower bands to the far side of the Atlantic instead of three bands to any region. The quiet-area rule and the feed guard apply without a change (R6, R17). (session-settled: user-directed — chosen over 60 minutes and over no waiting time: they marked 16% and 40% of calm days, 90 minutes marked 8%.)
@@ -221,7 +221,7 @@ The first row that applies decides:
 
 ### Risks
 
-- Pull request 22 and the uncommitted work in `feat/agenda-knows-today` change the same files. The changes are in different functions, so a small conflict is possible.
+- The uncommitted work in `feat/agenda-knows-today` changes the same files. The changes are in different functions, so a small conflict is possible.
 - Many ordinary storms in a row keep the panel message on for most days. The sign stays off in that case.
 
 ---
