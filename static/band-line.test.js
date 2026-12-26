@@ -45,6 +45,19 @@ describe('pickBandLine', () => {
         expect(facts({ noShow: uncertain, levels: { '30m': 'below', '80m': 'above' } })).toEqual(['above', '80m', 'usual']);
     });
 
+    it('follows the storm rule after a strong storm and never calls the days after a storm nothing new', () => {
+        const after = (sign) => ({ state: 'recovery', sign, paths: { status: 'ok', missing: [{ band: '40m', regions: [] }] } });
+        const on40 = { '40m': { code: 'confirming' } };
+        expect(facts({ noShow: after(true), levels: { '80m': 'above' } })).toEqual(['', '', 'bad_news']);
+        expect(facts({ noShow: after(true), bands: [] })).toEqual(['', '', 'bad_news']);
+        expect(pick({ noShow: after(true), why: on40 }).band).toBe('40m');
+        expect(facts({ noShow: after(false), levels: { '80m': 'above' } })).toEqual(['above', '80m', 'usual']);
+        expect(pick({ noShow: after(false), bands: [] }).fact).toBe('bands_off');
+        expect(pick({ noShow: after(false), why: on40 }).band).toBe('');
+        const nothingMissing = { state: 'recovery', sign: false, paths: { status: 'ok', missing: [] } };
+        expect(facts({ noShow: nothingMissing, levels: { '80m': 'normal' } })).toEqual(['', '', 'bad_news']);
+    });
+
     it('claims nothing about the bands when he cannot see', () => {
         const levels = { '30m': 'below' };
         expect(pick({ status: 'no_answer', levels }).fact).toBe('no_answer');

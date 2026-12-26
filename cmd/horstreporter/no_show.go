@@ -31,6 +31,7 @@ const (
 	noShowAreaMinShare   = 0.4 // of the area's usual reports; below it the area itself went quiet
 	noShowStormBands     = 2   // missing bands to one region during a storm
 	noShowSustainedBands = 3   // missing bands with or without a storm ...
+	noShowRecoveryBands  = 2   // the same after a storm, for the Atlantic path only
 	noShowSustainedSlots = 3   // ... in this many complete half hours
 	noShowSlotSettleSec  = 300 // a half hour is complete this long after its end
 	noShowMaxLagSec      = 600
@@ -41,13 +42,14 @@ const (
 )
 
 const (
-	noShowClear     = "clear"
-	noShowUncertain = "uncertain"
-	noShowStormOnly = "storm"
-	noShowActive    = "no_show"
-	noShowBlind     = "blind"
-	noShowTooLittle = "too_little"
-	noShowPathsOK   = "ok"
+	noShowClear      = "clear"
+	noShowUncertain  = "uncertain"
+	noShowStormOnly  = "storm"
+	noShowRecovering = "recovery"
+	noShowActive     = "no_show"
+	noShowBlind      = "blind"
+	noShowTooLittle  = "too_little"
+	noShowPathsOK    = "ok"
 )
 
 // noShowLowerBands are the bands the test covers. The higher bands fade with
@@ -96,18 +98,21 @@ type noShowOpening struct {
 }
 
 type noShowResponse struct {
-	QTH            string         `json:"qth"`
-	Grid4          string         `json:"grid4,omitempty"`
-	GeneratedAt    int64          `json:"generated_at"`
-	FeedLagSeconds int64          `json:"feed_lag_seconds"`
-	WindowMinutes  int            `json:"window_minutes"`
-	State          string         `json:"state"`
-	Sign           bool           `json:"sign"`
-	NotYourRadio   bool           `json:"not_your_radio"`
-	Storm          geomagStorm    `json:"storm"`
-	Paths          noShowPaths    `json:"paths"`
-	WorksNow       *noShowOption  `json:"works_now,omitempty"`
-	NextOpening    *noShowOpening `json:"next_opening,omitempty"`
+	QTH            string      `json:"qth"`
+	Grid4          string      `json:"grid4,omitempty"`
+	GeneratedAt    int64       `json:"generated_at"`
+	FeedLagSeconds int64       `json:"feed_lag_seconds"`
+	WindowMinutes  int         `json:"window_minutes"`
+	State          string      `json:"state"`
+	Sign           bool        `json:"sign"`
+	NotYourRadio   bool        `json:"not_your_radio"`
+	Storm          geomagStorm `json:"storm"`
+	// Recovery is the time after a storm, nil during one, without one and at
+	// places where no lasting effect was measured.
+	Recovery    *geomagRecovery `json:"recovery,omitempty"`
+	Paths       noShowPaths     `json:"paths"`
+	WorksNow    *noShowOption   `json:"works_now,omitempty"`
+	NextOpening *noShowOpening  `json:"next_opening,omitempty"`
 	// OpeningsUnknown: the Almanac was not readable, so a missing next_opening
 	// does not mean that there is none.
 	OpeningsUnknown bool `json:"openings_unknown,omitempty"`
@@ -232,7 +237,8 @@ func noShowNewestSlot(now int64) int64 { return (now-noShowSlotSettleSec)/1800 -
 type noShowInput struct {
 	Now       int64 // end of the live window (feed time)
 	Storm     geomagStorm
-	History   *noShowHistory // nil: not readable
+	Recovery  *geomagRecovery // nil: none, or not at this place
+	History   *noShowHistory  // nil: not readable
 	Live      map[propIntelCellKey]int
 	LiveWorld float64
 	LagSec    int64 // how late the feed runs
@@ -246,14 +252,23 @@ type noShowInput struct {
 
 // evaluateNoShow applies the state table of the plan.
 func evaluateNoShow(in noShowInput) noShowResponse {
-	out := noShowResponse{GeneratedAt: in.Now, WindowMinutes: noShowWindowMinutes, Storm: in.Storm}
+	out := noShowResponse{GeneratedAt: in.Now, WindowMinutes: noShowWindowMinutes, Storm: in.Storm, Recovery: in.Recovery}
 	out.Paths.Missing = []noShowBand{}
-	// Without usable paths a storm is all that can be said.
-	quiet := func(status, reason string) noShowResponse {
-		out.Paths.Status, out.Paths.Reason, out.State = status, reason, status
-		if in.Storm.Active {
+	// unlessStorm sets the state that a storm or its recovery replaces.
+	unlessStorm := func(state string) {
+		switch {
+		case in.Storm.Active:
 			out.State, out.Sign = noShowStormOnly, true
+		case in.Recovery != nil:
+			out.State, out.Sign = noShowRecovering, in.Recovery.SignUntil > 0
+		default:
+			out.State = state
 		}
+	}
+	// Without usable paths a storm or its recovery is all that can be said.
+	quiet := func(status, reason string) noShowResponse {
+		out.Paths.Status, out.Paths.Reason = status, reason
+		unlessStorm(status)
 		return out
 	}
 	if in.LagSec > noShowMaxLagSec {
@@ -304,15 +319,21 @@ func evaluateNoShow(in noShowInput) noShowResponse {
 	for _, n := range perRegion {
 		stormNoShow = stormNoShow || (in.Storm.Active && n >= noShowStormBands)
 	}
+	recoveryNoShow := func() bool {
+		if in.Recovery == nil {
+			return false
+		}
+		atlantic := maps.Clone(missing)
+		maps.DeleteFunc(atlantic, func(k propIntelCellKey, _ bool) bool { return k.region != in.Recovery.Region })
+		return in.History.sustained(atlantic, in.Now, noShowRecoveryBands)
+	}
 	switch {
-	case !out.Paths.AreaQuiet && (stormNoShow || in.History.sustained(missing, in.Now)):
+	case !out.Paths.AreaQuiet && (stormNoShow || in.History.sustained(missing, in.Now, noShowSustainedBands) || recoveryNoShow()):
 		out.State, out.Sign, out.NotYourRadio = noShowActive, true, true
-	case in.Storm.Active:
-		out.State, out.Sign = noShowStormOnly, true
 	case len(missing) > 0:
-		out.State = noShowUncertain
+		unlessStorm(noShowUncertain)
 	default:
-		out.State = noShowClear
+		unlessStorm(noShowClear)
 	}
 	if len(missing) == 0 {
 		return out
@@ -352,14 +373,14 @@ func evaluateNoShow(in noShowInput) noShowResponse {
 }
 
 // sustained reports whether the same paths are missing now and were missing in
-// the newest complete half hours, on enough lower bands.
-func (h *noShowHistory) sustained(missing map[propIntelCellKey]bool, now int64) bool {
+// the newest complete half hours, on at least minBands lower bands.
+func (h *noShowHistory) sustained(missing map[propIntelCellKey]bool, now int64, minBands int) bool {
 	enough := func(keep map[propIntelCellKey]bool) bool {
 		bands := map[string]bool{}
 		for k := range keep {
 			bands[k.band] = true
 		}
-		return len(bands) >= noShowSustainedBands
+		return len(bands) >= minBands
 	}
 	keep := missing
 	for i := int64(0); enough(keep) && i < noShowSustainedSlots; i++ {
@@ -594,3 +615,23 @@ func noShowHistoryFor(squares []string, now int64, wait time.Duration) *noShowHi
 
 // noShowSquares is the tested area: the 3×3 squares around the operator.
 func noShowSquares(grid4 string) []string { return maidenhead.QTHSquares(grid4, true) }
+
+// noShowRecovery is the recovery r at one square, with the far end of its
+// Atlantic path. It is nil where no lasting effect of a storm was measured:
+// everywhere but Europe from 50° and North America from 40° north.
+func noShowRecovery(grid4 string, r *geomagRecovery) *geomagRecovery {
+	_, y, ok := maidenhead.SquareXY(grid4)
+	if r == nil || !ok {
+		return nil
+	}
+	out := *r
+	switch home, south := regionFromLocatorCached(grid4), y-90; {
+	case home == region.EU && south >= 50:
+		out.Region = string(region.NA)
+	case home == region.NA && south >= 40:
+		out.Region = string(region.EU)
+	default:
+		return nil
+	}
+	return &out
+}

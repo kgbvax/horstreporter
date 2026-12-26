@@ -79,7 +79,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `server.go` — HTTP handlers
 - `dx_conditions.go` — DX baseline scoring engine
 - `feed_lag.go` — measures how late the PSKReporter MQTT feed runs; dx_conditions / hot_bands / prop_intel v2 end their "now" window at the feed head instead of the wall clock while it is late (capped to the hub retention and the restart gap; v2 moves PSKReporter spots only)
-- `no_show.go` / `no_show_handler.go` / `geomag.go` — `/api/no_show`: missing usual lower-band paths of one 3×3 area plus the magnetic storm state (GFZ Kp / Hp30 poller, `-geomag-enable`); Horst-Kevin's sign and MCP `whats_unusual` read it. Stateless per request; `TestNoShowReplay` replays saved days from a directory outside the repo (`HORST_NO_SHOW_REPLAY`)
+- `no_show.go` / `no_show_handler.go` / `geomag.go` — `/api/no_show`: missing usual lower-band paths of one 3×3 area plus the magnetic storm state and the 2 or 5 days after a storm (GFZ Kp / Hp30 poller, `-geomag-enable`); Horst-Kevin's sign and MCP `whats_unusual` read it. Stateless per request; `TestNoShowReplay` replays saved days from a directory outside the repo (`HORST_NO_SHOW_REPLAY`)
 - `geomag_store.go` / `geomag_handler.go` — Kp history in Postgres (`geomag_kp`, synced from the oldest value that GFZ can still correct) and `/api/geomag` (Kp now, last 24 h, `days=N`); read by the dock's Kp line and MCP `geomagnetic_index`
 - `live_area.go` — adaptive live area (`rings=auto`): widens a sparse home square ring by ring, cached per grid4, shared by stream / dx_conditions / hot_bands / prop_intel v2
 - `dx_postgres.go` — Postgres persistence for raw spots and baseline

@@ -127,7 +127,7 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
     if (['feed_late', 'feed_low'].includes(paths?.reason) || (fresh && noShow.feed_lag_seconds > MAX_FEED_LAG_S)) return line('feed', 'feed');
 
     const badNews = line('', 'bad_news');
-    const signState = noShow?.state === 'storm' || noShow?.state === 'no_show';
+    const signState = ['storm', 'no_show'].includes(noShow?.state) || (noShow?.state === 'recovery' && noShow.sign);
     if (!bands.length) return signState ? badNews : line('bands_off', 'bands_off');
 
     const regionsOf = (b) => usual[b] || [];
@@ -159,8 +159,8 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
         // Quiet is a statement only when the server judged the feed as good.
         || (fresh && paths.reason !== 'no_square' ? about(at('below').filter(isUsual), () => 'below', () => 'quieter') : null);
     if (news) return news;
-    // Something is missing, so "nothing new" would contradict the section.
-    if (listed.size) return badNews;
+    // Something is missing or can be weak after a storm, so "nothing new" would contradict the section.
+    if (listed.size || noShow?.state === 'recovery') return badNews;
     const normal = about(at('normal').filter(isUsual), () => 'normal', () => 'nothing_new');
     if (normal) return normal;
     if (bands.some((b) => COMPARED.includes(levels[b]))) return line('nothing', 'quiet');

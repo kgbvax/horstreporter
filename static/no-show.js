@@ -27,6 +27,7 @@ const TEXT = {
         titles: {
             no_show: 'It is probably not your radio',
             storm: 'Magnetic storm. Do not blame your radio yet',
+            recovery: 'The storm is over. The bands can still feel it',
             uncertain: 'Something is missing',
             blind: 'I cannot see right now',
             too_little: 'I cannot judge your paths',
@@ -34,6 +35,8 @@ const TEXT = {
         storm: (s, when) => `Magnetic storm: ${s.index} ${s.value}, ${when}.`,
         stormWarns: 'Long paths on the lower bands can fail in the next hours, and they can fail fast.',
         stormContext: 'The storm can be the reason. I cannot prove it.',
+        recovery: (r, ended) => `A magnetic storm ended on ${ended}. It reached Kp ${r.value}.`,
+        recoveryWarns: (r, until) => `40m and 80m to ${r} can still be weak until ${until}.`,
         looksNormal: 'So far the usual paths from your area look normal.',
         severalMissing: 'Paths that are here almost every day are missing on several bands.',
         notCertain: 'Not certain yet. A gap like this can be chance.',
@@ -54,7 +57,7 @@ const TEXT = {
         noSquare: 'I do not know exactly where you are. Enter a locator, then I can look at your paths.',
         shortHistory: 'I have less than ten days of records. That is too short to judge single paths.',
         source: 'Magnetic index:',
-        sign: { storm: 'Horst-Kevin warns: magnetic storm. Open his panel', no_show: 'Horst-Kevin says: it is probably not your radio. Open his panel' },
+        sign: { storm: 'Horst-Kevin warns: magnetic storm. Open his panel', recovery: 'Horst-Kevin warns: the magnetic storm is over, but the bands can still feel it. Open his panel', no_show: 'Horst-Kevin says: it is probably not your radio. Open his panel' },
     },
     de: {
         locale: 'de-DE',
@@ -62,6 +65,7 @@ const TEXT = {
         titles: {
             no_show: 'Es liegt wohl nicht an deinem Funkgerät',
             storm: 'Magnetsturm. Schimpf noch nicht auf dein Funkgerät',
+            recovery: 'Der Sturm ist vorbei. Die Bänder merken ihn vielleicht noch',
             uncertain: 'Da fehlt etwas',
             blind: 'Ich sehe gerade nichts',
             too_little: 'Über deine Wege kann ich nichts sagen',
@@ -69,6 +73,8 @@ const TEXT = {
         storm: (s, when) => `Magnetsturm: ${s.index} ${String(s.value).replace('.', ',')}, ${when}.`,
         stormWarns: 'Weite Wege auf den unteren Bändern können in den nächsten Stunden ausfallen, und zwar schnell.',
         stormContext: 'Der Sturm kann der Grund sein. Beweisen kann ich es nicht.',
+        recovery: (r, ended) => `Am ${ended} ging ein Magnetsturm zu Ende. Er kam auf Kp ${String(r.value).replace('.', ',')}.`,
+        recoveryWarns: (r, until) => `40m und 80m ${r} können noch bis ${until} schwach sein.`,
         looksNormal: 'Bisher sehen die üblichen Wege aus deiner Gegend normal aus.',
         severalMissing: 'Wege, die sonst fast jeden Tag da sind, fehlen auf mehreren Bändern.',
         notCertain: 'Noch nicht sicher. So eine Lücke kann Zufall sein.',
@@ -89,13 +95,14 @@ const TEXT = {
         noSquare: 'Ich weiß nicht genau, wo du bist. Gib einen Locator ein, dann sehe ich mir deine Wege an.',
         shortHistory: 'Ich habe erst Aufzeichnungen von weniger als zehn Tagen. Das ist zu kurz, um einzelne Wege zu beurteilen.',
         source: 'Magnetindex:',
-        sign: { storm: 'Horst-Kevin warnt: Magnetsturm. Öffne sein Fenster', no_show: 'Horst-Kevin sagt: Es liegt wohl nicht an deinem Funkgerät. Öffne sein Fenster' },
+        sign: { storm: 'Horst-Kevin warnt: Magnetsturm. Öffne sein Fenster', recovery: 'Horst-Kevin warnt: Der Magnetsturm ist vorbei, aber die Bänder merken ihn vielleicht noch. Öffne sein Fenster', no_show: 'Horst-Kevin sagt: Es liegt wohl nicht an deinem Funkgerät. Öffne sein Fenster' },
     },
 };
 
 /**
- * The answer as it still holds at `now`. A storm stays a fact until its end
- * time; statements about paths expire with the answer. Null without an answer.
+ * The answer as it still holds at `now`. A storm and the days after it stay a
+ * fact until their end time; statements about paths expire with the answer.
+ * Null without an answer.
  * @param {any} data /api/no_show response
  * @param {number} receivedAt ms
  * @param {number} now ms
@@ -106,12 +113,14 @@ export function currentNoShow(data, receivedAt, now) {
     if (data === NO_ANSWER) return now - receivedAt > NO_SHOW_STALE_MS ? NO_ANSWER : null;
     if (now - receivedAt <= NO_SHOW_STALE_MS) return data;
     const active = Boolean(data.storm?.active) && now < (data.storm.until || 0) * 1000;
+    const recovery = data.recovery && now < data.recovery.until * 1000 ? data.recovery : null;
     return {
         ...data,
-        state: active ? 'storm' : 'blind',
-        sign: active,
+        state: active ? 'storm' : recovery ? 'recovery' : 'blind',
+        sign: active || now < (recovery?.sign_until || 0) * 1000,
         not_your_radio: false,
         storm: active ? data.storm : { ...data.storm, active: false },
+        recovery,
         paths: { status: 'blind', reason: 'stale', usual: 0, looks_normal: false, missing: [] },
         works_now: null,
         next_opening: null,
@@ -128,16 +137,20 @@ export function noShowSection(data, lang, bandNamed = false) {
     if (!data || data.state === 'clear' || !data.paths) return null;
     const t = TEXT[lang] || TEXT.en;
     if (!t.titles[data.state]) return null;
-    const { storm, paths } = data;
+    const { storm, recovery, paths } = data;
+    const date = (sec) => new Date(sec * 1000).toLocaleDateString(t.locale, { day: 'numeric', month: 'short' });
     const active = Boolean(storm?.active);
     const lines = [];
     const outro = [];
 
     if (data.state === 'no_show') lines.push(t.severalMissing);
     if (active) {
-        const day = new Date(storm.from * 1000).toLocaleDateString(t.locale, { day: 'numeric', month: 'short' });
-        lines.push(t.storm(storm, `${day} ${clock(storm.from, t)}–${clock(storm.to, t)}`));
+        lines.push(t.storm(storm, `${date(storm.from)} ${clock(storm.from, t)}–${clock(storm.to, t)}`));
         lines.push(data.state === 'no_show' ? t.stormContext : t.stormWarns);
+    }
+    if (recovery) {
+        lines.push(t.recovery(recovery, date(recovery.ended)), t.recoveryWarns(t.to(recovery.region), date(recovery.until - 1)));
+        if (data.state === 'no_show') lines.push(t.stormContext);
     }
     if (paths.status === 'blind') lines.push(t.blind[paths.reason] || t.blind.feed);
     if (paths.status === 'too_little') lines.push({ no_square: t.noSquare, short_history: t.shortHistory }[paths.reason] || t.tooLittle);
@@ -158,7 +171,7 @@ export function noShowSection(data, lang, bandNamed = false) {
         else if (n) outro.push(t.next(n.band, t.to(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
         else if (!bandNamed) outro.push(data.openings_unknown ? t.noAlmanac : t.nothing);
     }
-    return { title: t.titles[data.state], lines, missing, outro, source: active ? t.source : '', sourceName: active ? storm.source || '' : '' };
+    return { title: t.titles[data.state], lines, missing, outro, source: active || recovery ? t.source : '', sourceName: (active ? storm.source : recovery?.source) || '' };
 }
 
 /** Title and screen-reader label of the sign, '' without a sign. */

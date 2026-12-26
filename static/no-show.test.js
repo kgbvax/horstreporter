@@ -76,6 +76,60 @@ describe('noShowSection', () => {
     });
 });
 
+describe('the days after a storm', () => {
+    const day = 86400;
+    const at = 1798100000;
+    const recovery = (over = {}) => ({ region: 'NA', value: 5.3, ended: at - 3600, until: at + 2 * day, source: 'GFZ Potsdam', ...over });
+    const calm = (over = {}) => answer({ state: 'recovery', recovery: recovery(), ...over });
+
+    it('names the last day of the recovery, not the day that starts at its end', () => {
+        const until = new Date(2026, 11, 28).getTime() / 1000; // midnight in the browser's time zone
+        expect(allText(noShowSection(calm({ recovery: recovery({ until }) }), 'en'))).toContain('until 27 Dec');
+    });
+    const date = (sec, locale) => new Date(sec * 1000).toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+
+    it('says that a storm ended, how strong it was and until when the path can be weak', () => {
+        const s = noShowSection(calm(), 'en');
+        expect(allText(s)).toContain(`ended on ${date(at - 3600, 'en-GB')}`);
+        expect(allText(s)).toMatch(/Kp 5\.3/);
+        expect(allText(s)).toContain(`40m and 80m to North America can still be weak until ${date(at + 2 * day, 'en-GB')}`);
+        expect(allText(s)).toMatch(/look normal/);
+        expect(s.sourceName).toBe('GFZ Potsdam');
+        const de = allText(noShowSection(calm({ recovery: recovery({ region: 'EU' }) }), 'de'));
+        expect(de).toMatch(/Kp 5,3/);
+        expect(de).toContain(`40m und 80m nach Europa können noch bis ${date(at + 2 * day, 'de-DE')} schwach sein`);
+        expect(de).not.toMatch(/undefined|NaN/);
+    });
+
+    it('calls a missing path not certain until the server is sure', () => {
+        const early = allText(noShowSection(calm({ paths: paths({ missing: missing() }) }), 'en'));
+        expect(early).toMatch(/Not certain/);
+        const sure = noShowSection(calm({ state: 'no_show', sign: true, paths: paths({ missing: missing() }) }), 'en');
+        expect(sure.title).toMatch(/not your radio/);
+        expect(allText(sure)).toMatch(/ended on[^]*cannot prove/);
+        expect(allText(sure)).not.toMatch(/Not certain/);
+    });
+
+    it('has its own label, and only with a sign', () => {
+        expect(noShowSignLabel(calm(), 'en')).toBe('');
+        expect(noShowSignLabel(calm({ sign: true }), 'en')).toMatch(/storm is over/);
+        expect(noShowSignLabel(calm({ sign: true }), 'de')).toMatch(/sturm ist vorbei/);
+    });
+
+    it('keeps the message and the sign of an old answer until their own end', () => {
+        const data = answer({ state: 'no_show', sign: true, recovery: recovery({ sign_until: at + day }), paths: paths({ missing: missing() }) });
+        const old = (sec) => currentNoShow(data, at * 1000, sec * 1000);
+        expect(old(at + 600)).toMatchObject({ state: 'recovery', sign: true });
+        expect(allText(noShowSection(old(at + 600), 'en'))).toMatch(/can still be weak[^]*no fresh answer/);
+        expect(old(at + 600).paths.missing).toEqual([]);
+        expect(old(at + day)).toMatchObject({ state: 'recovery', sign: false });
+        expect(old(at + 2 * day)).toMatchObject({ state: 'blind', sign: false });
+        expect(allText(noShowSection(old(at + 2 * day), 'en'))).not.toMatch(/storm/i);
+        const ordinary = currentNoShow(calm({ state: 'no_show', sign: true }), at * 1000, (at + 600) * 1000);
+        expect(ordinary).toMatchObject({ state: 'recovery', sign: false });
+    });
+});
+
 describe('honest limits', () => {
     const uncertain = (over) => answer({ state: 'uncertain', paths: paths({ missing: missing() }), ...over });
 
