@@ -97,6 +97,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `places.go` — `/api/places`: city search in the embedded `cities.tsv` (GeoNames, CC BY 4.0, credited in `static/info*.md`). To refresh the list, unpack GeoNames `cities5000.zip` and run `node scripts/build-cities.mjs <cities5000.txt>`. The script and `foldPlaceName` must use the same fold rules
 - `home_compare.go` — `/api/home_compare`: normal day curves of the current place and of home (5x5 squares each, from the from-here day-curve cache) for the dock's vs Home view
 - `mcp.go` + `mcp_tools_*.go` + `mcp_call.go` — opt-in read-only MCP endpoint at `/mcp` (`-mcp-enable`, `-mcp-default-qth`); tools call the API handlers in-process and return compact "vs normal" answers, see `docs/api.md`
+- `cmd/pathrecord/` — offline program, not part of the server: reads files with PSKReporter reports and writes the skip zone edge and the sporadic E openings as CSV without callsigns, see `docs/reference/path-record.md`
 - `internal/httpx/` — gzip middleware for JSON/static responses + precompressed embedded assets
 - `internal/maidenhead/` — Maidenhead locator arithmetic (validation, square XY, rings/clusters, lat/lng)
 
