@@ -130,4 +130,10 @@ describe('sign and age of the answer', () => {
         const noStorm = answer({ state: 'no_show', sign: true });
         expect(currentNoShow(noStorm, at, at + NO_SHOW_STALE_MS + 1)).toMatchObject({ state: 'blind', sign: false });
     });
+
+    it('does not say that nothing works when the line below names a band', () => {
+        const data = { state: 'uncertain', generated_at: 0, storm: { active: false }, paths: { status: 'ok', missing: [{ band: '40m', regions: [{ region: 'NA', live: 1, usual: 30 }] }] } };
+        expect(noShowSection(data, 'en').outro.join(' ')).toMatch(/no path that works/);
+        expect(noShowSection(data, 'en', true).outro.join(' ')).not.toMatch(/no path that works/);
+    });
 });

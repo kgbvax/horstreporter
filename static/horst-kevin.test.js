@@ -559,6 +559,51 @@ function installLocalStorageMock() {
     return mock;
 }
 
+describe('why he is silent', () => {
+    const almanac = { m_min: 10, usually_share: 0.5, slot_minutes: 30, lanes: [{ band: '20m', region: 'EU', n: Array(48).fill(30), m: Array(48).fill(30) }] };
+    const poll = (s, t, bands, ctx = {}, kind = 'surprise') => reduce(s, bands.map((b) => rec(b, kind)), t, { ctxKey: 'x', ...ctx });
+    // Polls the same bands n times and returns the last answer.
+    const polls = (n, bands, { state = createState(), start = T0, ...ctx } = {}, kind) => {
+        let out = { state };
+        for (let i = 0; i < n; i++) out = poll(out.state, start + i * P, bands, ctx, kind);
+        return out;
+    };
+
+    it('names the reason on each poll, not only when it starts', () => {
+        expect(polls(1, ['20m']).why).toEqual({ '20m': { code: 'confirming' } });
+        expect(polls(2, ['20m']).why).toEqual({ '20m': { code: 'confirming' } });
+        expect(polls(3, ['20m']).why).toEqual({ '20m': { code: 'said' } });
+        expect(polls(6, ['20m']).why).toEqual({ '20m': { code: 'said' } });
+        expect(polls(4, ['20m'], { answeredBands: ['20m'] }).why).toEqual({ '20m': { code: 'answered' } });
+        expect(polls(4, ['20m'], { almanac }, 'rising').why).toEqual({ '20m': { code: 'usual', kind: 'rising' } });
+        expect(polls(4, []).why).toEqual({});
+    });
+
+    it('says when a limit holds him back', () => {
+        // 10m and 12m confirm together: one speaks, the other waits.
+        const two = polls(2, ['10m', '12m']);
+        const held = Object.entries(two.why).find(([, w]) => w.code !== 'said');
+        expect(held[1]).toEqual({ code: 'min_gap', until: T0 + P + TUNING.GLOBAL_MIN_GAP_MS });
+
+        const call = (band, ago) => ({ id: `${band}${ago}`, band, rung: 0, ts: T0 - ago * MIN, verdict: 'void' });
+        const cooled = polls(4, ['10m'], { state: createState({ calls: [call('10m', 20)] }) });
+        expect(cooled.why).toEqual({ '10m': { code: 'cooldown', until: T0 - 20 * MIN + 30 * MIN } });
+        const spent = Array.from({ length: TUNING.DAILY_SURPRISE_CAP }, (_, i) => call('40m', 40 + i));
+        for (const n of [1, 4]) expect(polls(n, ['10m'], { state: createState({ calls: spent }) }).why).toEqual({ '10m': { code: 'cap' } });
+    });
+
+    it('says nothing about a band that may be gone', () => {
+        const spoken = polls(4, ['20m']);
+        expect(poll(spoken.state, T0 + 4 * P, []).why).toEqual({});
+        // The operator sits on 20m: the episode goes on, but that does not prove an open band.
+        const on = { answeredBands: ['20m'] };
+        const taken = poll(spoken.state, T0 + 4 * P, ['20m'], on);
+        const held = (status, spm) => poll(taken.state, T0 + 5 * P, [], { ...on, holding: [{ band: '20m', status, spots_per_minute: spm }] }).why;
+        expect(held('grey', 0)).toEqual({});
+        expect(held('green', 5)).toEqual({ '20m': { code: 'answered' } });
+    });
+});
+
 describe('initHorstKevin', () => {
     let fetchMock;
     let storage;
@@ -606,7 +651,7 @@ describe('initHorstKevin', () => {
         expect(q.get('max')).toBe(String(TUNING.MAX_RECS));
         expect(q.get('bands').split(',')).toEqual([...dareBandsAt(Date.now())]);
         expect(q.has('current_band')).toBe(false);
-        expect(q.has('include')).toBe(false);
+        expect(q.get('include')).toBe(q.get('bands'));
         const alm = fetchMock.mock.calls.map((c) => String(c[0])).find((u) => u.startsWith('/api/almanac'));
         expect(alm).toBe('/api/almanac?qth=JO32');
 
@@ -617,7 +662,7 @@ describe('initHorstKevin', () => {
         kevin.stop();
     });
 
-    it('tracks a band via include=, and counts the focused band as answered', async () => {
+    it('asks for the state of all his bands, and counts the focused band as answered', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);
         let focused = '';
@@ -637,9 +682,8 @@ describe('initHorstKevin', () => {
             .filter((u) => u.startsWith('/api/hot_bands'))
             .map((u) => new URL(u, 'http://x').searchParams);
         await vi.advanceTimersByTimeAsync(0);
-        expect(hotQueries()[0].has('include')).toBe(false);
+        expect(hotQueries()[0].get('include')).toBe([...dareBandsAt(T0)].join(','));
         await vi.advanceTimersByTimeAsync(P);
-        expect(hotQueries()[1].get('include')).toBe('20m');
 
         // Third poll confirms 20m and speaks the rung-0 dare; then the map switches to 20m.
         await vi.advanceTimersByTimeAsync(P);
@@ -690,6 +734,7 @@ describe('initHorstKevin', () => {
         expect(document.querySelector('.hk-panel').hidden).toBe(false);
         expect(document.querySelector('.hk-panel-body').firstElementChild.className).toContain('hk-no-show');
         expect(document.querySelector('.hk-no-show').textContent).toMatch(/look normal/);
+        expect(document.querySelector('.hk-line').textContent.trim()).toBe('Bad news stays in here. I do not shout it.');
         expect(button.hidden).toBe(true);
         expect(document.activeElement).toBe(document.querySelector('.hk-panel'));
         expect(document.querySelector('[role="status"]').textContent).toMatch(/magnetic storm/);
@@ -710,6 +755,125 @@ describe('initHorstKevin', () => {
         kevin.stop();
     });
 
+    it('says in the panel what is notable and why he kept quiet', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        const cells = (v) => Array(48).fill(v);
+        const lanes = [
+            { band: '80m', region: 'EU', n: cells(30), m: cells(30) },
+            { band: '80m', region: 'NA', n: cells(20), m: cells(30) },
+            { band: '80m', region: 'JA', n: cells(3), m: cells(30) },
+            { band: '30m', region: 'EU', n: cells(30), m: cells(30) },
+        ];
+        let up = true;
+        let qth = 'JO32';
+        let almanacHere;
+        fetchMock.mockImplementation((url) => {
+            const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+            if (String(url).startsWith('/api/almanac')) return new Promise((done) => { almanacHere = () => done(ok({ m_min: 10, usually_share: 0.5, slot_minutes: 30, lanes })); });
+            if (!up) return Promise.resolve({ ok: false, status: 502 });
+            if (String(url).startsWith('/api/no_show')) return Promise.resolve(ok({ state: 'clear', paths: { status: 'ok', missing: [] } }));
+            return Promise.resolve(ok({ recommendations: [], area: {}, holding: [
+                { band: '80m', activity_level: 'above', spots_per_minute: 30 },
+                { band: '30m', activity_level: 'below', spots_per_minute: 0.1 },
+            ] }));
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.setItem('hk:lang', JSON.stringify('en'));
+        const kevin = initHorstKevin({ getQth: () => qth, getCurrentBand: () => '', onBandSwitch: () => true });
+        const avatar = document.querySelector('.hk-avatar');
+        const line = () => document.querySelector('.hk-line')?.textContent.replace(/\s+/g, ' ').trim();
+        avatar.click();
+        expect(line()).toMatch(/^I am looking/);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(line()).toBe('80m is busier than usual. I do not see a clear opening yet.');
+
+        // The almanac arrives after the poll: the line knows at once that this is usual.
+        almanacHere();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(line()).toBe('80m is busier than usual. At this hour it usually reaches Europe and North America. That is not news, that is Tuesday.');
+        expect(avatar.title).toBe(`Horst-Kevin: ${line()}`);
+        expect(document.querySelector('.hk-bubble').hidden).toBe(true);
+
+        const langSel = document.querySelector('.hk-lang');
+        langSel.innerHTML = '<option value="en"></option><option value="de"></option>';
+        langSel.value = 'de';
+        langSel.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(line()).toMatch(/geht es da meist nach Europa und nach Nordamerika/);
+
+        up = false;
+        await vi.advanceTimersByTimeAsync(2 * P);
+        expect(line()).toMatch(/^Auf 80m/);
+        await vi.advanceTimersByTimeAsync(4 * P);
+        expect(line()).toMatch(/^Ich sehe die Bänder gerade nicht/);
+
+        up = true;
+        await vi.advanceTimersByTimeAsync(P);
+        expect(line()).toMatch(/^Auf 80m/);
+        // The server takes the requests but never answers.
+        const answer = fetchMock.getMockImplementation();
+        fetchMock.mockImplementation(() => new Promise(() => {}));
+        await vi.advanceTimersByTimeAsync(7 * P);
+        expect(line()).toMatch(/^Ich sehe die Bänder gerade nicht/);
+        // After five minutes the section above says it, once.
+        await vi.advanceTimersByTimeAsync(6 * P);
+        expect(document.querySelector('.hk-no-show').textContent).toMatch(/Der Server antwortet mir nicht/);
+        expect(line()).toBeUndefined();
+        fetchMock.mockImplementation(answer);
+        qth = 'JM19';
+        fetchMock.mockImplementation(() => new Promise(() => {}));
+        kevin.refresh();
+        expect(line()).toMatch(/^Ich schau gerade nach/);
+        kevin.stop();
+    });
+
+    it('corrects the line when a late almanac calls the opening usual, and speaks no more or less', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        const cells = Array(48).fill(30);
+        let almanacHere;
+        fetchMock.mockImplementation((url) => {
+            const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+            if (String(url).startsWith('/api/almanac')) return new Promise((done) => { almanacHere = () => done(ok({ m_min: 10, usually_share: 0.5, slot_minutes: 30, lanes: [{ band: '20m', region: 'EU', n: cells, m: cells }] })); });
+            if (String(url).startsWith('/api/no_show')) return Promise.resolve(ok({ state: 'clear', paths: { status: 'ok', missing: [] } }));
+            return Promise.resolve(ok({ recommendations: [rec('20m', 'rising')], holding: [], area: {} }));
+        });
+        storage.setItem('hk:lang', JSON.stringify('en'));
+        const kevin = initHorstKevin({ getQth: () => 'JO32', getCurrentBand: () => '', onBandSwitch: () => true });
+        document.querySelector('.hk-avatar').click();
+        const fact = () => document.querySelector('.hk-line-fact').textContent;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fact()).toBe('20m is opening.');
+        almanacHere();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fact()).toBe('20m is picking up.');
+        await vi.advanceTimersByTimeAsync(5 * P);
+        expect(fact()).toBe('20m is picking up.');
+        expect(document.querySelector('.hk-bubble').hidden).toBe(true);
+        kevin.stop();
+    });
+
+    it('does not blame the server for the time the tab was hidden', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        fetchMock.mockImplementation((url) => (String(url).startsWith('/api/hot_bands')
+            ? Promise.resolve({ ok: true, status: 200, json: async () => ({ recommendations: [], holding: [], area: {} }) })
+            : new Promise(() => {})));
+        storage.setItem('hk:lang', JSON.stringify('en'));
+        const kevin = initHorstKevin({ getQth: () => 'JO32', getCurrentBand: () => '', onBandSwitch: () => true });
+        document.querySelector('.hk-avatar').click();
+        await vi.advanceTimersByTimeAsync(0);
+        fetchMock.mockImplementation(() => new Promise(() => {}));
+        await vi.advanceTimersByTimeAsync(P); // this poll stays open
+        const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        await vi.advanceTimersByTimeAsync(10 * P);
+        visible.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(document.querySelector('.hk-line').textContent).toMatch(/I am looking/);
+        visible.mockRestore();
+        kevin.stop();
+    });
+
     it('filters the recommendations through the enabled bands', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);
@@ -726,7 +890,6 @@ describe('initHorstKevin', () => {
         await vi.advanceTimersByTimeAsync(5 * P);
         const hot = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/hot_bands'));
         expect(hot.length).toBeGreaterThanOrEqual(5);
-        expect(hot.every((u) => !new URL(u, 'http://x').searchParams.has('include'))).toBe(true);
         expect(document.querySelector('.hk-bubble').hidden).toBe(true);
         expect(storage.getItem('hk:calls')).toBeNull();
         kevin.stop();
@@ -768,6 +931,7 @@ describe('initHorstKevin', () => {
         await vi.advanceTimersByTimeAsync(10 * MIN);
         expect(setItem).not.toHaveBeenCalled();
         expect(fetchMock).not.toHaveBeenCalled();
+        expect(document.querySelector('.hk-line')).toBeNull();
         const spoken = log.mock.calls.filter((c) => c[0] === '[hk-trace]').flatMap((c) => c[1].speech);
         expect(spoken.some((x) => /^dare 20m/.test(x))).toBe(true);
         expect(spoken.some((x) => /^fade 20m: openings came and went/.test(x))).toBe(true);
