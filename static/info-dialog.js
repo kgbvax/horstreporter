@@ -5,10 +5,12 @@
 // the iframe (which cannot bubble key events out; info.html reports it with
 // postMessage). Closing puts focus back where it was.
 
+import { settings } from './settings-store.js';
+
 const FIRST_VISIT_KEY = 'infoShown';
 const CLOSE_MESSAGE = 'horst-info-close';
 
-export function initInfoDialog({ trigger, storage = window.localStorage } = {}) {
+export function initInfoDialog({ trigger, storage = settings } = {}) {
     const overlay = document.createElement('div');
     overlay.id = 'info-overlay';
     overlay.innerHTML = `
@@ -75,13 +77,14 @@ export function initInfoDialog({ trigger, storage = window.localStorage } = {}) 
     };
     window.addEventListener('message', window.__horstInfoDialogMessage);
 
-    // First visit: show the help once.
-    let seen = true;
-    try { seen = Boolean(storage.getItem(FIRST_VISIT_KEY)); } catch { /* storage blocked: stay quiet */ }
-    if (!seen) {
-        open();
-        try { storage.setItem(FIRST_VISIT_KEY, 'true'); } catch { /* ignore */ }
-    }
+    // First visit: show the help once. Not if the storage cannot remember it:
+    // the help would open at every start.
+    try {
+        if (!storage.getItem(FIRST_VISIT_KEY)) {
+            storage.setItem(FIRST_VISIT_KEY, 'true');
+            if (storage.getItem(FIRST_VISIT_KEY)) open();
+        }
+    } catch { /* storage blocked: stay quiet */ }
 
     return { open, close, isOpen, overlay };
 }

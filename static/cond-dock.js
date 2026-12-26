@@ -5,6 +5,7 @@ import { setAlmanacVisible } from './almanac.js';
 import { setHomeCompareVisible } from './home-compare-view.js';
 import { setGeomagVisible } from './geomag.js';
 import { setPanelToggleState } from './panel-toggle.js';
+import { settings } from './settings-store.js';
 
 // cond-dock.js — the Conditions dock: one in-flow column right of the map that
 // replaces the Band stats, Propagation and Typical openings panels. Tabs:
@@ -18,10 +19,6 @@ import { setPanelToggleState } from './panel-toggle.js';
 const OPEN_KEY = 'condDockOpen';
 const HORIZON_KEY = 'condHorizon';
 const WIDTH_KEY = 'condDockWidth';
-// Enable flags of the three panels this dock replaced (migrated once).
-const LEGACY_ENABLE_KEYS = ['bandLabEnabled', 'wsprMatrixEnabled', 'almanacEnabled'];
-// Placement storage of the old floating / docked panels; dead now.
-const LEGACY_LAYOUT_KEYS = ['wsprMatrixPos', 'almanacPos', 'bandLabWindowSize'];
 
 const HORIZONS = ['now', 'usual', 'home'];
 const MIN_W = 360;
@@ -35,29 +32,13 @@ const runtime = {
     initialized: false,
 };
 
-// One-time move from the three per-panel enable flags to condDockOpen /
-// condHorizon: open if any panel was on; Typical only when it was the only one.
-export function migrateLegacyState(storage = localStorage) {
-    if (storage.getItem(OPEN_KEY) === null) {
-        const on = (k) => storage.getItem(k) === 'true';
-        const now = on('bandLabEnabled') || on('wsprMatrixEnabled');
-        const usual = on('almanacEnabled');
-        if (now || usual) {
-            storage.setItem(OPEN_KEY, 'true');
-            storage.setItem(HORIZON_KEY, now ? 'now' : 'usual');
-        }
-    }
-    for (const k of [...LEGACY_ENABLE_KEYS, ...LEGACY_LAYOUT_KEYS]) storage.removeItem(k);
-}
-
 export function initCondDock({ onLayoutChange } = {}) {
     runtime.onLayoutChange = onLayoutChange || null;
     const dock = document.getElementById('cond-dock');
     if (!dock) return null;
 
-    migrateLegacyState();
-    runtime.open = localStorage.getItem(OPEN_KEY) === 'true';
-    const savedHorizon = localStorage.getItem(HORIZON_KEY);
+    runtime.open = settings.getItem(OPEN_KEY) === 'true';
+    const savedHorizon = settings.getItem(HORIZON_KEY);
     runtime.horizon = HORIZONS.includes(savedHorizon) ? savedHorizon : 'now';
     runtime.tab = 'conditions';
 
@@ -108,7 +89,7 @@ function syncQthLabel() {
 export function setOpen(open) {
     if (runtime.open === open) return;
     runtime.open = open;
-    localStorage.setItem(OPEN_KEY, open ? 'true' : 'false');
+    settings.setItem(OPEN_KEY, open ? 'true' : 'false');
     apply();
     // The control that was pressed is now hidden; keep keyboard focus useful.
     document.getElementById(open ? 'cond-tab-conditions' : 'cond-open')?.focus();
@@ -117,8 +98,14 @@ export function setOpen(open) {
 export function setHorizon(horizon) {
     if (runtime.horizon === horizon) return;
     runtime.horizon = horizon;
-    localStorage.setItem(HORIZON_KEY, horizon);
+    settings.setItem(HORIZON_KEY, horizon);
     apply();
+}
+
+// What the dock shows, with the names of the address (view-address.js).
+export function dockPanel() {
+    if (!runtime.open) return 'closed';
+    return runtime.horizon === 'usual' ? 'typical' : runtime.horizon;
 }
 
 function setTab(tab) {
@@ -190,7 +177,7 @@ function setupResize(dock) {
         document.body.style.cursor = '';
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', stop);
-        localStorage.setItem(WIDTH_KEY, JSON.stringify({ width: dock.offsetWidth }));
+        settings.setItem(WIDTH_KEY, JSON.stringify({ width: dock.offsetWidth }));
         runtime.onLayoutChange?.();
     };
     handle.addEventListener('mousedown', (e) => {
@@ -208,7 +195,7 @@ function setupResize(dock) {
 
 function restoreWidth(dock) {
     try {
-        const width = Number(JSON.parse(localStorage.getItem(WIDTH_KEY) || 'null')?.width);
+        const width = Number(JSON.parse(settings.getItem(WIDTH_KEY) || 'null')?.width);
         if (Number.isFinite(width) && width >= MIN_W) dock.style.setProperty('--cond-w', `${Math.round(width)}px`);
     } catch {
         // ignore invalid persisted values

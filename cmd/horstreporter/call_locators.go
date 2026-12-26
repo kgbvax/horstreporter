@@ -9,11 +9,12 @@ import (
 )
 
 // Callsign → locator cache for the ingests whose spots name stations by call
-// only (RBN). PSKReporter and WSPR spots carry a self-reported grid for both
-// stations, so every call seen there is a free lookup: a background pass over
-// hub.history (callLocatorWalker) records them, and the QRZ worker
-// (qrz_worker.go) adds the calls the feeds never showed, including the ones
-// QRZ has no grid for (negative entries, so they are not asked again).
+// only (RBN) and for /api/call_square. PSKReporter and WSPR spots carry a
+// self-reported grid for both stations, so every call seen there is a free
+// lookup: a background pass over hub.history (callLocatorWalker) records them,
+// and the QRZ worker (qrz_worker.go) adds the calls the feeds never showed,
+// including the ones QRZ has no grid for (negative entries, so they are not
+// asked again).
 //
 // The ingest hot path stays untouched: the walker reads history by sequence
 // number on its own goroutine, and RBN reads with resolve, which takes a read
@@ -129,6 +130,19 @@ func (c *callLocatorCache) lookupLocked(call string, now int64) (string, resolve
 		return e.loc, resolveQRZ
 	}
 	return e.loc, resolveFeed
+}
+
+// feedSquare returns the 4-character square that a report gave for exactly this
+// upper-case call, or "" without a fresh one. It has no fallback to QRZ or to
+// the plain call: those say where the station lives, not where it operates.
+func (c *callLocatorCache) feedSquare(call string, now int64) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	loc, st := c.lookupLocked(call, now)
+	if st != resolveFeed {
+		return ""
+	}
+	return loc[:4]
 }
 
 func portableSuffix(s string) bool {

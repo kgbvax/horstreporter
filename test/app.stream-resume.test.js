@@ -64,11 +64,11 @@ vi.mock('../static/renderers.js', () => ({
 }));
 
 vi.mock('../static/cond-now.js', () => ({ initCondNow: vi.fn() }));
-vi.mock('../static/cond-dock.js', () => ({ initCondDock: vi.fn() }));
+vi.mock('../static/cond-dock.js', () => ({ initCondDock: vi.fn(), dockPanel: () => 'closed' }));
 vi.mock('../static/band-lab.js', () => ({
     initBandLab: vi.fn(),
     updateBandLab: vi.fn(),
-    getBandLabLookbackMinutes: vi.fn(() => 15),
+    getBandLabLookbackMinutes: () => parseInt(document.getElementById('band-lab-time-range')?.value || '15', 10),
     getBandNormalRate: vi.fn(() => null)
 }));
 
@@ -76,7 +76,8 @@ vi.mock('../static/wspr-matrix.js', () => ({
     initWsprMatrix: vi.fn(),
     updateWsprMatrix: vi.fn(),
     clearDrillDown: vi.fn(),
-    updateDrillDownButton: vi.fn()
+    updateDrillDownButton: vi.fn(),
+    matrixSources: () => []
 }));
 
 // timeline.js is mocked so a test can flip isTimelineActive() to prove the
@@ -127,6 +128,7 @@ function setupDom() {
         <form id="fetch-form"></form>
         <input id="qth" value="" />
         <input id="minutes" value="15" />
+        <select id="band-lab-time-range"><option value="15">15</option><option value="60">60</option></select>
         <input id="ssb-min-db" value="0" />
         <input id="cw-min-db" value="-15" />
 
@@ -523,6 +525,72 @@ describe('app.js stream v2 client', () => {
         const count = esInstances.length;
         vi.advanceTimersByTime(10_000);
         expect(esInstances).toHaveLength(count);
+    });
+
+    // Move a control: `input` for each step, `change` when it is released.
+    function setControl(id, value, events = ['input', 'change']) {
+        const control = document.getElementById(id);
+        control.value = String(value);
+        for (const name of events) control.dispatchEvent(new Event(name, { bubbles: true }));
+    }
+
+    it('a longer spot age asks for a complete new window and keeps the spots until it is there', async () => {
+        const { state } = await importAppFresh();
+        const es = await startStream();
+        expect(urlOf(es).searchParams.get('minutes')).toBe('15');
+        deliverSpots(es, [['JO32', '20m', -6, 120]]);
+        endHistory(es, 'ep-5');
+
+        for (let step = 16; step <= 25; step++) setControl('minutes', step, ['input']);
+        expect(esInstances).toHaveLength(1);
+
+        setControl('minutes', 60);
+        expect(esInstances).toHaveLength(2);
+        const q = urlOf(esInstances[1]).searchParams;
+        expect(q.get('minutes')).toBe('60');
+        expect(q.has('since')).toBe(false);
+        expect(state.liveSpots).toHaveLength(1);
+        // The new dump repeats that spot and adds an older one.
+        deliverSpots(esInstances[1], [['JO32', '20m', -6, 120], ['JO33', '20m', -6, 3000]]);
+        endHistory(esInstances[1], 'ep-6');
+        expect(state.liveSpots).toHaveLength(2);
+
+        setControl('minutes', 60);
+        expect(esInstances).toHaveLength(2);
+    });
+
+    it('a longer Conditions time range widens the window but not the map', async () => {
+        await importAppFresh();
+        const { updateMapVisualization } = await import('../static/renderers.js');
+        endHistory(await startStream(), 'ep-5');
+        setControl('band-lab-time-range', 60, ['change']);
+        expect(esInstances).toHaveLength(2);
+        expect(urlOf(esInstances[1]).searchParams.get('minutes')).toBe('60');
+        expect(localStorage.getItem('minutes')).toBe('15');
+        deliverSpots(esInstances[1], [['JO32', '20m', -6, 120], ['JO33', '20m', -6, 3000]]);
+        updateMapVisualization.mockClear();
+        endHistory(esInstances[1], 'ep-6');
+        vi.advanceTimersByTime(1000);
+        await vi.waitFor(() => expect(updateMapVisualization).toHaveBeenCalled());
+        expect(updateMapVisualization.mock.calls.at(-1)[0].map((s) => s.locator)).toEqual(['JO32']);
+
+        // The stream already covers this spot age.
+        setControl('minutes', 30);
+        expect(esInstances).toHaveLength(2);
+    });
+
+    it('a change of the window during a replay waits for its end, and one without a stream starts nothing', async () => {
+        await importAppFresh();
+        setControl('minutes', 30);
+        expect(esInstances).toHaveLength(0);
+        endHistory(await startStream(), 'ep-5');
+        timelineMock.timelineActive = true;
+        setControl('minutes', 60);
+        expect(esInstances).toHaveLength(1);
+        timelineMock.timelineActive = false;
+        timelineMock.onExitCb();
+        expect(esInstances).toHaveLength(2);
+        expect(urlOf(esInstances[1]).searchParams.get('minutes')).toBe('60');
     });
 
     it('a qth change starts fresh without since', async () => {

@@ -6,6 +6,7 @@ import { getGridResolution, latLngToLocator, locatorToBounds, getMinSnrMode, get
 // init-closure surface.
 import { escapeHtml, getHoverSquareStyle, hoverSquareAzimuth, buildHoverRequestKey, setCapped } from './ui-helpers.js';
 import { initInfoDialog } from './info-dialog.js';
+import { settings } from './settings-store.js';
 
 export function initUI() {
     initInfoOverlay();
@@ -40,10 +41,10 @@ function initAutoLocateCoachmark() {
     }
 
     // Explicitly disable any legacy TTL-based reappearance behavior.
-    LEGACY_REAPPEAR_KEYS.forEach((key) => localStorage.removeItem(key));
+    LEGACY_REAPPEAR_KEYS.forEach((key) => settings.removeItem(key));
 
-    const hasExistingQth = !!localStorage.getItem('qth');
-    if (hasExistingQth || localStorage.getItem(DISMISS_KEY) === 'true') {
+    const hasExistingQth = !!settings.getItem('qth');
+    if (hasExistingQth || settings.getItem(DISMISS_KEY) === 'true') {
         return;
     }
 
@@ -57,7 +58,7 @@ function initAutoLocateCoachmark() {
     document.body.appendChild(coachmark);
 
     const dismiss = () => {
-        localStorage.setItem(DISMISS_KEY, 'true');
+        settings.setItem(DISMISS_KEY, 'true');
         if (coachmark.parentNode) {
             coachmark.parentNode.removeChild(coachmark);
         }

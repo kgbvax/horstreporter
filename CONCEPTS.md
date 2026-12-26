@@ -35,6 +35,9 @@ The operator's own station — the point-of-view for all analysis (live spot mat
 ### Home
 The place whose propagation the operator knows from experience, used as the reference in the "vs Home" view of the Conditions dock. **QTH** is where the operator is now. Home stays the same when the QTH changes, and the comparison has meaning only when the two differ.
 
+### Visit
+A page start from an address whose view differs from the saved settings, for example a link from a friend or a bookmark. The view (QTH square, bands, panel, filters) shows at once, but nothing of it is saved until the operator selects "Keep this view". The opposite is the *own view*, which shows the saved settings. An address holds a QTH or a Home only as a 4-char Locator, never as a callsign or a city.
+
 ### Locator
 A Maidenhead grid locator — the compact alphanumeric encoding of a station's position (e.g. JO32, FN31AB) used throughout instead of latitude/longitude.
 *Avoid:* grid.

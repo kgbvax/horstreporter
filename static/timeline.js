@@ -17,6 +17,7 @@
 import { getMinSnrMode, getSelectedBand, getEnabledBands } from './utils.js';
 import { state } from './state.js';
 import { sessionRing } from './session-ring.js';
+import { updateAddress } from './view-address.js';
 
 // --- Tunables ------------------------------------------------------------
 
@@ -851,23 +852,18 @@ function setPressed(btn, on) {
 
 // --- URL state (shareable past views) ------------------------------------
 
-// encodeTimelineURL writes ?tl=1&t0=&t1=&spd= into the URL (replaceState, no
-// history spam) while timeline mode is active.
+// The parts of an address without a replay.
+export const NO_REPLAY = { tl: null, t0: null, t1: null, spd: null };
+
+// syncTimelineURL writes ?tl=1&t0=&t1=&spd= into the address while timeline
+// mode is active, and removes them after it. The parts of the view stay.
 export function syncTimelineURL() {
-    const u = new URL(window.location.href);
-    if (controller.active) {
-        u.searchParams.set('tl', '1');
-        u.searchParams.set('t0', String(controller.t0));
-        u.searchParams.set('t1', String(controller.t1));
-        u.searchParams.set('spd', String(controller.speed));
-    } else {
-        u.searchParams.delete('tl');
-        u.searchParams.delete('t0');
-        u.searchParams.delete('t1');
-        u.searchParams.delete('spd');
-    }
-    // Status is emitted per frame while a chunk loads: skip the no-op writes.
-    if (u.toString() !== window.location.href) window.history.replaceState(null, '', u.toString());
+    updateAddress(controller.active ? {
+        tl: '1',
+        t0: String(controller.t0),
+        t1: String(controller.t1),
+        spd: String(controller.speed),
+    } : NO_REPLAY);
 }
 
 // readTimelineURL parses the timeline params (null when absent).

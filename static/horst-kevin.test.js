@@ -952,6 +952,46 @@ describe('initHorstKevin', () => {
         kevin.stop();
     });
 
+    it('during a visit, saves nothing about calls and sends no notification', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        const notify = vi.fn();
+        notify.permission = 'granted';
+        vi.stubGlobal('Notification', notify);
+        const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        fetchMock.mockImplementation(async (url) => (String(url).startsWith('/api/hot_bands')
+            ? { ok: true, status: 200, json: async () => ({ recommendations: [rec('20m')], holding: [], area: {} }) }
+            : { ok: false, status: 503, json: async () => ({}) }));
+        // A dare that nobody answers until the opening is over.
+        const run = async (address) => {
+            storage = installLocalStorageMock();
+            storage.setItem('hk:desktop', 'true');
+            storage.setItem('hk:lang', '"en"');
+            storage.setItem('hk:calls', '[]');
+            storage.setItem('hk:grudges', '[]');
+            window.history.replaceState(null, '', address);
+            vi.resetModules();
+            const fresh = await import('./horst-kevin.js');
+            mountDom();
+            notify.mockClear();
+            const kevin = fresh.initHorstKevin({ getQth: () => 'JO32', getCurrentBand: () => '', onBandSwitch: () => true });
+            for (let i = 0; i < 80; i += 1) {
+                await vi.advanceTimersByTimeAsync(P);
+                kevin.refresh();
+            }
+            const spoken = document.querySelector('.hk-bubble-text').textContent;
+            kevin.stop();
+            return { spoken, calls: storage.getItem('hk:calls'), notes: notify.mock.calls.length };
+        };
+        const own = await run('/');
+        const visit = await run('/?qth=JO32');
+        hidden.mockRestore();
+        expect(own.notes).toBeGreaterThan(0);
+        expect(own.calls).not.toBe('[]');
+        expect(visit).toEqual({ spoken: expect.any(String), calls: '[]', notes: 0 });
+        expect(storage.getItem('hk:grudges')).toBe('[]');
+    });
+
     it('runs the ?hk-demo scenario without touching localStorage', async () => {
         vi.useFakeTimers();
         window.history.replaceState({}, '', '/?hk-demo&hk-trace');

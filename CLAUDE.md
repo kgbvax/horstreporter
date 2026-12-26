@@ -87,7 +87,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `record_copy.go` + `scripts/record-export.sh` / `scripts/record-fetch.sh` — copies of the permanent tables for a second machine, see `docs/runbooks/permanent-record-copies.md`
 - `rbn.go` — optional RBN (Reverse Beacon Network) CW/RTTY raw telnet ingest; `source_type='rbn'`, activity + live + prop_intel v2 (kept out of the FT8-SNR baseline). Spots carry calls only; locators come from:
   - `rbn_skimmers.go` — RBN's published skimmer list (grid per skimmer, refetched every 6 h)
-  - `call_locators.go` — callsign → locator cache, filled from PSKReporter / WSPR history by a background walker (never on the ingest hot path)
+  - `call_locators.go` — callsign → locator cache, filled from PSKReporter / WSPR history by a background walker (never on the ingest hot path). The walker also runs without RBN, for `call_square.go`
   - `qrz_worker.go` + `internal/qrzlookup/` — rate-limited QRZ.com lookups for calls the feeds never showed (`QRZ_USERNAME` / `QRZ_PASSWORD`), persisted in `callsign_locators`
 - `wspr.go` — optional WSPR ingest (wspr.live ClickHouse HTTP poller); `source_type='wspr'`, reference-only (kept out of the FT8-SNR baseline, like RBN)
 - `places.go` — `/api/places`: city search in the embedded `cities.tsv` (GeoNames, CC BY 4.0, credited in `static/info*.md`). To refresh the list, unpack GeoNames `cities5000.zip` and run `node scripts/build-cities.mjs <cities5000.txt>`. The script and `foldPlaceName` must use the same fold rules
@@ -105,6 +105,9 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `band-line.js` — the top line of Horst-Kevin's panel: the most notable fact now and why he did not say it aloud (choice and texts), pure
 - `no-show.js` — texts for `/api/no_show` (Horst-Kevin's sign and panel section), pure
 - `state.js` — shared frontend state
+- `settings-store.js` — the only module that touches `localStorage` (`test/settings-store-guard.test.js` checks it). It decides once at the start between own view and visit; during a visit a layer in memory holds all keys of the view, so nothing of a link reaches the saved settings. `app.js` imports it first; the Svelte bundle reads it from `window.__horstSettings`, never by import (that would be a second store)
+- `view-address.js` — the format of a view in the page address (parser, builder, square check) and `updateAddress`, the only writer of the address. The format is public: never change a released table of standard values, add a version. A place in an address has four characters, and never a callsign or a city
+- `view-link.js` — collects the present view for the address, asks `/api/call_square` for the square of a callsign, and shows the visit line ("Keep this view" / "Back to my view"). A new part of the view needs an entry in the parser and builder, in `presentParts` here, and in the layer and `VIEW_KEYS` of `settings-store.js`
 - `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical / vs Home horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle
 - `place-search.js` — city suggestions for `#qth` and `#home-qth`. A text without a digit is a city name; the field gets the locator of the chosen city, so the rest of the app sees only locators
 - `geomag.js` — the Kp line at the top of the dock, in every horizon
@@ -130,6 +133,7 @@ Canonical reference: `docs/api.md` (includes response shapes, caches, and explic
 - `GET /api/places` — cities by name with their locator; param: `q` (2 to 60 characters)
 - `GET /api/home_compare` — normal day (48 slots) of two places per band × region; params: `qth`, `home`; answers `pending: true` while a cold query runs
 - `GET /api/geomag` — Kp now, the last 24 hours and the storm state; `days` (max 400) adds daily values from Postgres. No `qth`
+- `GET /api/call_square` — square of a callsign from reports only (never QRZ or the country centre); params: `call`. The page writes it into its address
 - `GET /api/stats` — active connections, history size/minutes
 
 ## Related repositories

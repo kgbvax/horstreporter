@@ -496,6 +496,10 @@ func main() {
 	}
 	go startMQTT()
 
+	// The callsign cache, fed from PSKReporter/WSPR history: /api/call_square
+	// and /api/chase_check read it on every server, RBN only when enabled.
+	go startCallLocatorWalker()
+
 	if *geomagEnable {
 		go runGeomagPoller()
 		if st := geomagHistory(); st != nil {
@@ -518,10 +522,9 @@ func main() {
 				rbnCall = strings.TrimSpace(os.Getenv("DXCLUSTER_USERNAME"))
 			}
 			// Locators for the call-only RBN spots: the skimmer list, the
-			// callsign cache fed from PSKReporter/WSPR history and, with
+			// callsign cache (its walker runs always, see above) and, with
 			// credentials, QRZ lookups (call_locators.go).
 			go startRBNSkimmerList(strings.TrimSpace(*rbnSkimmerURL))
-			go startCallLocatorWalker()
 			if client := qrzlookup.NewClient(firstNonEmpty(*qrzUsername, os.Getenv("QRZ_USERNAME")), firstNonEmpty(*qrzPassword, os.Getenv("QRZ_PASSWORD"))); client != nil {
 				w := newQRZWorker(client, callLocators, dxBaseline.callLocatorStore())
 				qrzLookups = w
@@ -595,6 +598,7 @@ func main() {
 	// Normal day of two places side by side ("vs Home" view). 503 without Postgres.
 	appMux.HandleFunc("/api/home_compare", homeCompareHandler)
 	appMux.HandleFunc("/api/places", placesHandler)
+	appMux.HandleFunc("/api/call_square", callSquareHandler)
 	appMux.HandleFunc("/api/square_details", squareDetailsHandler)
 	// Stations that PSKReporter receivers in an area heard (75auto band survey).
 	appMux.HandleFunc("/api/area_heard", areaHeardHandler)

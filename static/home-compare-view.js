@@ -3,6 +3,8 @@ import { WSPR_REGIONS, WSPR_REGION_NAMES, bandColors } from './utils.js';
 import { escapeHtml } from './ui-helpers.js';
 import { addPlaceSearch, takePlace } from './place-search.js';
 import { HF_BANDS, QUIET, SLOTS, buildModel, dayMark, likelyReason, pathOf, readingAt, todayMark } from './home-compare.js';
+import { settings } from './settings-store.js';
+import { scheduleAddress } from './view-address.js';
 
 // home-compare-view.js — the "vs Home" horizon of the Conditions dock: a
 // band × region matrix of how the current place differs from home at a chosen
@@ -48,6 +50,7 @@ const runtime = {
     tickTimer: null,
     manualSlot: null,   // UTC slot chosen on the slider; null follows the clock
     selected: '',       // "band|region"
+    linked: false,      // selected comes from the address and did not show yet
     today: null,        // Map "band|region" -> cell; null = no marks
     todayFailed: false,
     todayToken: 0,
@@ -59,7 +62,7 @@ const runtime = {
 
 const el = (id) => document.getElementById(id);
 const norm = (v) => String(v || '').trim().toUpperCase();
-const storedHome = () => norm(localStorage.getItem(HOME_KEY));
+const storedHome = () => norm(settings.getItem(HOME_KEY));
 const wantedHome = () => runtime.candidate || storedHome();
 const mod = (v, n) => ((v % n) + n) % n;
 const pad2 = (v) => String(v).padStart(2, '0');
@@ -114,11 +117,13 @@ export function initHomeCompare() {
         }
         renderSlot();
         refreshToday();
+        scheduleAddress();
     });
     el('home-compare-now')?.addEventListener('click', () => {
         runtime.manualSlot = null;
         renderSlot();
         refreshToday();
+        scheduleAddress();
     });
     const body = el(BODY_ID);
     body?.addEventListener('click', (e) => {
@@ -143,6 +148,8 @@ export function setHomeCompareVisible(visible) {
     if (!visible) {
         stopRequests();
         clearInterval(runtime.tickTimer);
+        if (runtime.linked) runtime.selected = '';
+        runtime.linked = false;
         return;
     }
     runtime.manualSlot = null;
@@ -151,6 +158,33 @@ export function setHomeCompareVisible(visible) {
     if (field) field.value = wantedHome();
     runtime.tickTimer = setInterval(onTick, TICK_MS);
     update();
+}
+
+// The detail and the time that the address asks for. They wait in the runtime
+// until the matrix is there.
+export function linkHomeCompare({ detail, at }) {
+    if (!runtime.visible) return;
+    if (detail && HF_BANDS.includes(detail.band)) {
+        runtime.selected = `${detail.band}|${detail.region}`;
+        runtime.linked = true;
+    }
+    if (at !== null) {
+        runtime.manualSlot = at;
+        stopToday();
+        runtime.today = null;
+    }
+    renderSlot();
+}
+
+// What the view shows, for the address. home is '' while the server has not
+// accepted an entered one.
+export function shownHomeCompare() {
+    const [band, region] = runtime.selected.split('|');
+    return {
+        home: runtime.candidate ? '' : runtime.pairKey.split('|')[1] || '',
+        detail: region ? { band, region } : null,
+        at: runtime.manualSlot,
+    };
 }
 
 function onTick() {
@@ -184,7 +218,7 @@ function stopToday() {
 // --- Home ----------------------------------------------------------------------
 
 function storeHome(value) {
-    localStorage.setItem(HOME_KEY, value);
+    settings.setItem(HOME_KEY, value);
     runtime.candidate = '';
     runtime.homeError = '';
 }
@@ -222,6 +256,7 @@ function update({ force = false } = {}) {
     const key = `${qth}|${home}`;
     if (key !== runtime.pairKey || force) dropData();
     runtime.pairKey = key;
+    scheduleAddress();
     if (!qth) runtime.status = 'needs-place';
     else if (!home) runtime.status = 'needs-home';
     else if (samePlace(qth, home)) runtime.status = 'same-place';
@@ -449,6 +484,7 @@ function render() {
 // Everything that depends on the chosen time.
 function renderSlot() {
     if (runtime.status !== 'ready') return;
+    runtime.linked = false;
     const slot = shownSlot();
     const isNow = slot === currentSlot();
     const slider = el('home-compare-time');
@@ -552,6 +588,7 @@ function toggleSelected(cell) {
     runtime.selected = runtime.selected === path ? '' : path;
     setTabStop(cell);
     renderSlot();
+    scheduleAddress();
 }
 
 // --- Detail of one path -------------------------------------------------------------
@@ -608,7 +645,7 @@ export const __test = {
         stopRequests();
         Object.assign(runtime, {
             status: 'needs-home', failure: '', retryable: false, candidate: '', homeError: '', pairKey: '', places: null,
-            payload: null, model: null, loadedDay: -1, manualSlot: null, selected: '', today: null, todayFailed: false, todayRetried: false,
+            payload: null, model: null, loadedDay: -1, manualSlot: null, selected: '', linked: false, today: null, todayFailed: false, todayRetried: false,
         });
     },
 };

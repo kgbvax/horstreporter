@@ -97,6 +97,26 @@ func TestConcurrentLoadHarness(t *testing.T) {
 		}
 	}()
 
+	// The callsign walker, as main.go runs it: one pass at the start and one
+	// every callLocatorWalkInterval.
+	stopWalker := make(chan struct{})
+	ingestWG.Add(1)
+	go func() {
+		defer ingestWG.Done()
+		var w callLocatorWalker
+		cache := newCallLocatorCache()
+		tick := time.NewTicker(callLocatorWalkInterval)
+		defer tick.Stop()
+		for {
+			w.pass(hub, cache)
+			select {
+			case <-stopWalker:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+
 	// Peak process memory sampler (Go runtime's view of mapped memory).
 	var peakTotal uint64
 	stopSample := make(chan struct{})
@@ -158,6 +178,7 @@ func TestConcurrentLoadHarness(t *testing.T) {
 	}
 	wg.Wait()
 	close(stopIngest)
+	close(stopWalker)
 	close(stopSample)
 	ingestWG.Wait()
 	sampleWG.Wait()
