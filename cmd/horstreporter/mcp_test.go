@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -663,13 +664,18 @@ func TestMCPBandMeaning(t *testing.T) {
 		t.Errorf("80m item: %v", it)
 	}
 
+	generatedAt := regexp.MustCompile(`"generated_at":\d+,?`)
 	for tool, off := range map[string]map[string]any{"rank_bands": offRank, "compare_areas": offCompare} {
 		args := qth
 		if tool == "compare_areas" {
 			args = places
 		}
 		on := call(tool, args)
-		if a, b := mustJSON(t, off), mustJSON(t, on); a != b {
+		// The clock can pass to the next second between the two answers.
+		noTime := func(answer map[string]any) string {
+			return generatedAt.ReplaceAllString(mustJSON(t, answer), "")
+		}
+		if a, b := noTime(off), noTime(on); a != b {
 			t.Errorf("%s changed with the switch:\n%s\n%s", tool, a, b)
 		}
 		if !strings.Contains(on["summary"].(string), "all reports") {
