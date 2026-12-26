@@ -541,6 +541,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 			AlmanacFold:             almanacFoldStats(dxBaseline.Store()),
 			AlmanacSNRBackfill:      almanacSNRBackfillState.stats(),
 			AlmanacRecord:           almanacRecordRepairState.stats(),
+			StationHalfHours:        stationHalfHours.stats(),
 		}
 	}
 
@@ -713,6 +714,8 @@ type postgresStatsBlock struct {
 	// AlmanacRecord is the repair of the days with cut-off counts (null when
 	// -almanac-record-repair=false).
 	AlmanacRecord *almanacRecordStats `json:"almanac_record"`
+	// StationHalfHours is the health of the station counts per half hour.
+	StationHalfHours *stationHalfHourStatsBlock `json:"station_halfhours"`
 }
 
 // almanacFoldStatsBlock is postgres.almanac_fold in /api/stats. A watermark
@@ -829,6 +832,7 @@ func dxConditionsHandler(w http.ResponseWriter, r *http.Request) {
 	resp.GeneratedAt = now
 	resp.FeedLagSeconds = feedLag
 	resp.PSKRFeedLagSeconds = feedLagRaw
+	resp.StationBands = stationBandsFor(stationWordOn, resp.OperatorCluster, now)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
@@ -880,6 +884,9 @@ func hotBandsHandler(w http.ResponseWriter, r *http.Request) {
 
 	if dxBaseline != nil {
 		resp = dxBaseline.HotBandsAreaWindow(qth, surroundings, minutes, cwMinDb, currentBand, win, evalNow, area, opts)
+		if len(opts.Include) > 0 {
+			resp.StationBands = stationBandsFor(stationWordOn, dxBaseline.deriveOperatorCluster(qth), now)
+		}
 	}
 	resp.GeneratedAt = now
 	resp.FeedLagSeconds = feedLag

@@ -62,7 +62,7 @@ vi.mock('../static/renderers.js', () => ({
 }));
 
 vi.mock('../static/cond-now.js', () => ({ initCondNow: vi.fn() }));
-vi.mock('../static/cond-dock.js', () => ({ initCondDock: vi.fn() }));
+vi.mock('../static/cond-dock.js', () => ({ initCondDock: vi.fn(), dockPanel: () => 'closed' }));
 vi.mock('../static/band-lab.js', () => ({
     initBandLab: vi.fn(),
     updateBandLab: vi.fn(),

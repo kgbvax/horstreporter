@@ -407,17 +407,26 @@ func almanacActiveOrNext(day, next *[almanacSlotsPerDay]bool, s int) bool {
 // without a row count as 0 in the median). Lost days are never alive.
 func almanacAliveMask(ingest *[almanacAccumDays][almanacSlotsPerDay]int64, lost *[almanacAccumDays]bool) [almanacWindowDays][almanacSlotsPerDay]bool {
 	var alive [almanacWindowDays][almanacSlotsPerDay]bool
-	var sorted [almanacWindowDays]int64
-	for s := 0; s < almanacSlotsPerDay; s++ {
-		for di := 0; di < almanacWindowDays; di++ {
-			sorted[di] = ingest[di][s]
-		}
-		median := almanacAliveMedian(sorted[:])
+	medians := almanacFeedMedians(ingest)
+	for s, median := range medians {
 		for di := 0; di < almanacWindowDays; di++ {
 			alive[di][s] = almanacIsAlive(ingest[di][s], lost[di], median)
 		}
 	}
 	return alive
+}
+
+// almanacFeedMedians is the median ingest total of each slot over the window
+// days (days without a row count as 0).
+func almanacFeedMedians(ingest *[almanacAccumDays][almanacSlotsPerDay]int64) (medians [almanacSlotsPerDay]float64) {
+	var sorted [almanacWindowDays]int64
+	for s := range medians {
+		for di := range sorted {
+			sorted[di] = ingest[di][s]
+		}
+		medians[s] = almanacAliveMedian(sorted[:])
+	}
+	return medians
 }
 
 // ---------------------------------------------------------------------------
@@ -436,6 +445,12 @@ type almanacLane struct {
 	M      [almanacSlotsPerDay]uint8
 	Share  [almanacSlotsPerDay]uint16
 	MMin   uint8
+	// Open3x3 marks the half hours of the last almanacMaskDays complete days
+	// with at least k spots in the 3×3 squares, whatever the list's radius
+	// (bit s of day i; see almanac_today.go). With an SNR floor Open3x3 counts
+	// only the spots at or above it; Any3x3 always counts all.
+	Open3x3 [almanacMaskDays]uint64
+	Any3x3  [almanacMaskDays]uint64
 }
 
 // almanacShareCode codes num/den as 1 + the share in per mille (1..1001);
@@ -494,6 +509,8 @@ type almanacTypical struct {
 	// window days carrying SNR data (floored views only, else 0).
 	MMin    int
 	SNRDays int
+	// Days tells on which half hours of the last days the feed ran.
+	Days almanacFeedDays
 }
 
 // preliminary: a floored view judged against less than the full M_min.
@@ -523,18 +540,21 @@ func computeAlmanacTypical(a *almanacAccum) *almanacTypical {
 	if a.hasWM {
 		wm = a.wm
 	}
+	lanes := a.cells(radius, mMin)
+	a.fillOpen3x3(lanes)
 	return &almanacTypical{
 		Centre:      a.centre,
 		Window:      a.win,
 		Watermark:   wm,
 		Radius:      radius,
 		Squares:     squares,
-		Lanes:       a.cells(radius, mMin),
+		Lanes:       lanes,
 		Tier:        a.tier,
 		SNRSince:    a.snrSince,
 		HasSNRSince: a.hasSNRSince,
 		MMin:        mMin,
 		SNRDays:     snrDays,
+		Days:        a.feedDays(),
 	}
 }
 
@@ -658,9 +678,11 @@ func (a *almanacAccum) cells(radius, mMin int) []almanacLane {
 // ---------------------------------------------------------------------------
 
 // almanacToday holds the ring's per-lane spot sums for yesterday's last slot
-// (index 0) and today's 48 slots (index 1+s), at the typical radius.
+// (index 0) and today's 48 slots (index 1+s), at the typical radius, and next
+// to them all of yesterday and today at 3×3 for the facts of today.
 type almanacToday struct {
 	lanes map[almanacLaneKey]*[almanacSlotsPerDay + 1]uint16
+	near  almanacNear
 }
 
 type almanacLaneKey struct {
@@ -704,7 +726,7 @@ func (a *almanacAccum) today(radius int) *almanacToday {
 	if radius >= almanacLevels {
 		radius = almanacLevels - 1
 	}
-	t := &almanacToday{}
+	t := &almanacToday{near: a.near()}
 	yd := almanacWindowDays - 1
 	td := almanacWindowDays
 	open := a.openCounts()
@@ -822,6 +844,9 @@ type almanacAgendaEntry struct {
 	// PeakShare is the SNR share at the peak slot (0..1) when an SNR floor
 	// is applied and the slot has SNR data (KTD13); omitted otherwise.
 	PeakShare *float64 `json:"peak_share,omitempty"`
+	// Today holds the facts and the judgment of today (almanac_judgment.go);
+	// omitted without usable facts.
+	Today *almanacEntryToday `json:"today,omitempty"`
 }
 
 func almanacHHMM(slot int) string {
@@ -873,16 +898,31 @@ func almanacAgendaEntryFor(l almanacLane, w almanacSlotWindow, today *almanacTod
 }
 
 // almanacAgenda lists the windows that are open now or usually start within
-// the look-ahead, ongoing first, then by start time, then by strength.
-func almanacAgenda(t *almanacTypical, today *almanacToday, nowMin int) []almanacAgendaEntry {
+// the look-ahead, ongoing first, then by start time, then by strength. now is
+// in Unix seconds. With usable facts each entry says what is true today;
+// facts never change which entries are listed or their order (R11).
+func almanacAgenda(t *almanacTypical, today *almanacToday, now int64, facts *almanacFacts) []almanacAgendaEntry {
+	return almanacAgendaWith(t, today, now, facts, almanacJudgeSwitches)
+}
+
+// almanacAgendaWith is almanacAgenda with a given switch table (the replay
+// turns every switch on).
+func almanacAgendaWith(t *almanacTypical, today *almanacToday, now int64, facts *almanacFacts, switches map[string]almanacJudgeSwitch) []almanacAgendaEntry {
 	if t == nil {
 		return nil
 	}
+	nowMin := int(now % 86400 / 60)
 	out := []almanacAgendaEntry{}
-	for _, l := range t.Lanes {
-		for _, w := range almanacUsualWindows(l) {
-			e := almanacAgendaEntryFor(l, w, today, nowMin)
+	for i := range t.Lanes {
+		l := &t.Lanes[i]
+		for _, w := range almanacUsualWindows(*l) {
+			e := almanacAgendaEntryFor(*l, w, today, nowMin)
 			if e.Status == almanacStatusOngoing || e.StartsInMin <= almanacAgendaLookAheadSlots*almanacSlotMinutes {
+				if facts.usable() {
+					o := almanacOpeningFor(almanacPathDays{typ: t, lane: l, today: today}, w, now, facts)
+					judged := judgeOpening(o, switches[l.Band])
+					e.Today = &judged
+				}
 				out = append(out, e)
 			}
 		}

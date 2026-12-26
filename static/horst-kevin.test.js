@@ -858,6 +858,58 @@ describe('initHorstKevin', () => {
         kevin.stop();
     });
 
+    it('makes the same calls with and without station_bands, and says the word of the band', async () => {
+        vi.useFakeTimers();
+        const holding = [{ band: '17m', status: 'green', activity_level: 'above', spots_per_minute: 9 }, { band: '30m', status: 'yellow', activity_level: 'normal', spots_per_minute: 2 }];
+        const polls = [
+            [rec('20m')], [rec('20m')], [rec('20m')], [rec('20m'), rec('15m', 'rising')], [rec('15m', 'rising')],
+            [rec('15m', 'rising')], [rec('15m', 'rising')], [], [], [], [], [], [rec('10m')], [rec('10m')], [rec('10m')], [], [],
+        ];
+        const stationBands = [
+            { band: '20m', meaning: 'per_station', level: 'below' }, { band: '17m', meaning: 'per_station', level: 'below' }, { band: '15m', meaning: 'per_station', level: 'too_few' },
+            { band: '30m', meaning: 'per_station', level: 'below' }, { band: '12m', meaning: 'per_station', level: 'weak' },
+        ];
+        const run = async (extra) => {
+            vi.setSystemTime(T0);
+            storage.clear();
+            resetHotBandsClient();
+            mountDom();
+            storage.setItem('hk:lang', JSON.stringify('en'));
+            const rnd = vi.spyOn(Math, 'random').mockReturnValue(0);
+            let i = 0;
+            fetchMock.mockImplementation(async (url) => {
+                if (String(url).startsWith('/api/no_show')) return { ok: true, status: 200, json: async () => ({ state: 'clear', paths: { status: 'ok', missing: [] } }) };
+                if (!String(url).startsWith('/api/hot_bands')) return { ok: false, status: 503, json: async () => ({}) };
+                const recommendations = polls[i++] || [];
+                return { ok: true, status: 200, json: async () => ({ recommendations, holding, area: {}, ...extra }) };
+            });
+            const kevin = initHorstKevin({ getQth: () => 'JO32', getCurrentBand: () => '', onBandSwitch: () => true });
+            document.querySelector('.hk-avatar').click();
+            const spoken = [];
+            let last = '';
+            for (let k = 0; k < polls.length + 40; k++) {
+                await vi.advanceTimersByTimeAsync(k ? P : 0);
+                const bubble = document.querySelector('.hk-bubble');
+                const text = bubble.hidden ? '' : document.querySelector('.hk-bubble-text').textContent;
+                if (text !== last) spoken.push([k, text]);
+                last = text;
+            }
+            const calls = JSON.parse(storage.getItem('hk:calls')).map(({ id, ...c }) => c);
+            const line = document.querySelector('.hk-line').textContent;
+            kevin.stop();
+            rnd.mockRestore();
+            return { spoken, calls, line };
+        };
+        const before = await run({});
+        const after = await run({ station_bands: stationBands });
+        expect(before.calls.length).toBeGreaterThan(0);
+        expect(after.calls).toEqual(before.calls);
+        expect(after.spoken).toEqual(before.spoken);
+        expect(before.line).toMatch(/17m is busier than usual/);
+        expect(after.line).toMatch(/12m is weak/);
+        expect(after.line).not.toMatch(/busier|operators/);
+    });
+
     it('corrects the line when a late almanac calls the opening usual, and speaks no more or less', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);
@@ -950,6 +1002,46 @@ describe('initHorstKevin', () => {
         expect(document.querySelector('.hk-chip.is-warn').textContent).toMatch(/3rd time/);
         expect(document.querySelector('.hk-panel-sub').textContent).toBe('Watching the bands from JO32');
         kevin.stop();
+    });
+
+    it('during a visit, saves nothing about calls and sends no notification', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        const notify = vi.fn();
+        notify.permission = 'granted';
+        vi.stubGlobal('Notification', notify);
+        const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        fetchMock.mockImplementation(async (url) => (String(url).startsWith('/api/hot_bands')
+            ? { ok: true, status: 200, json: async () => ({ recommendations: [rec('20m')], holding: [], area: {} }) }
+            : { ok: false, status: 503, json: async () => ({}) }));
+        // A dare that nobody answers until the opening is over.
+        const run = async (address) => {
+            storage = installLocalStorageMock();
+            storage.setItem('hk:desktop', 'true');
+            storage.setItem('hk:lang', '"en"');
+            storage.setItem('hk:calls', '[]');
+            storage.setItem('hk:grudges', '[]');
+            window.history.replaceState(null, '', address);
+            vi.resetModules();
+            const fresh = await import('./horst-kevin.js');
+            mountDom();
+            notify.mockClear();
+            const kevin = fresh.initHorstKevin({ getQth: () => 'JO32', getCurrentBand: () => '', onBandSwitch: () => true });
+            for (let i = 0; i < 80; i += 1) {
+                await vi.advanceTimersByTimeAsync(P);
+                kevin.refresh();
+            }
+            const spoken = document.querySelector('.hk-bubble-text').textContent;
+            kevin.stop();
+            return { spoken, calls: storage.getItem('hk:calls'), notes: notify.mock.calls.length };
+        };
+        const own = await run('/');
+        const visit = await run('/?qth=JO32');
+        hidden.mockRestore();
+        expect(own.notes).toBeGreaterThan(0);
+        expect(own.calls).not.toBe('[]');
+        expect(visit).toEqual({ spoken: expect.any(String), calls: '[]', notes: 0 });
+        expect(storage.getItem('hk:grudges')).toBe('[]');
     });
 
     it('runs the ?hk-demo scenario without touching localStorage', async () => {

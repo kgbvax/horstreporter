@@ -35,6 +35,9 @@ The operator's own station — the point-of-view for all analysis (live spot mat
 ### Home
 The place whose propagation the operator knows from experience, used as the reference in the "vs Home" view of the Conditions dock. **QTH** is where the operator is now. Home stays the same when the QTH changes, and the comparison has meaning only when the two differ.
 
+### Visit
+A page start from an address whose view differs from the saved settings, for example a link from a friend or a bookmark. The view (QTH square, bands, panel, filters) shows at once, but nothing of it is saved until the operator selects "Keep this view". The opposite is the *own view*, which shows the saved settings. An address holds a QTH or a Home only as a 4-char Locator, never as a callsign or a city.
+
 ### Locator
 A Maidenhead grid locator — the compact alphanumeric encoding of a station's position (e.g. JO32, FN31AB) used throughout instead of latitude/longitude.
 *Avoid:* grid.
@@ -73,6 +76,15 @@ A baseline bucket is one aggregated count keyed by the context a spot occurred i
 ### Grid cluster
 A 6×6 block of Maidenhead squares (12° longitude × 6° latitude, ~900 cover the globe) anchored by its bottom-left square — the granularity the cluster baseline is keyed on. Small enough to distinguish US East Coast from West Coast, large enough that hundreds of reporters contribute in populated areas, so the baseline reaches statistical significance. A cluster is named by its anchor: Berlin (JO62) → cluster `JN68`, New York (FN31) → `EM86`. Coarser than a Locator block (2×2) and finer than a DXPulse region (11 global areas). Derived per Evaluate call from the QTH: a locator maps directly to its cluster anchor; a callsign is resolved via its DXCC entity centroid → anchor → anchor.
 
+### Reports per station
+The reports that the stations of a **Grid cluster** got for their own signals in 30 minutes, divided by the number of these stations. Only stations that were heard at least twice count. It says how well stations get out. In contrast to the number of all reports, it does not grow only because more operators are active. The band word compares it with its median at the same **Slot-of-day**.
+
+### Meaning of a band word
+What a word such as "above" compares. "Per station" compares the **Reports per station**. "All reports" compares the number of reports, and applies where the first comparison is not possible. The meaning is always given with the word, because the two can disagree.
+
+### Weak band
+A band on which far fewer stations than usual are heard, although stations of the same area still report others. The band itself is then poor. Without such reports, the state is "too few", which is no judgment.
+
 ### Slot-of-day
 A 30-minute window of the UTC day (48 per day) used as the time dimension of a Baseline bucket. Day-of-week is intentionally collapsed — propagation patterns repeat daily, not weekly — so all observations for the same slot across days aggregate together.
 
@@ -103,13 +115,26 @@ The short-term direction of a band's recent activity — rising, falling, or sta
 A recommender that surfaces a few bands worth attention right now for the QTH, each tagged by why: a "surprise" opening on a normally quiet band, a "dx_surge" of unusually long paths, or a "rising" trend. Bands the operator is already on are suppressed.
 
 ### No-show
-A path that is open on almost every day at this **Slot-of-day**, but now has far fewer reports than its normal for the QTH. It is planned as Horst-Kevin's first bad news. A no-show is not the same as a closed path: "closed" needs support from WSPR beacons, because few reports can also mean that few operators are active.
+A path that is open on almost every day at this **Slot-of-day**, but now has far fewer reports than its normal for the QTH. Horst-Kevin's panel and the AI assistant report it. A no-show is never called "closed", because such a path is usually open at this hour, and about half of these paths have a report again within 30 minutes. When WSPR beacons are active at both ends and also fail, the text says so.
+
+### Reason for an empty cell
+Why the matrix has no report for a band and region.
+- **Closed**: stations are active at both ends, no report connected them for an hour, and the path is usually almost empty at this hour. The word has this one meaning in all places. It refers to digital and CW reports, not to SSB.
+- **Nobody there**: stations are active near the operator, and no station of the region is heard now. It does not say that nobody is on the air.
+
+Without proof there is no reason. In contrast to a **No-show**, an empty cell is a path that is not expected to be open.
 
 ### Almanac
 The planned from-your-QTH view of *typical* propagation. For each region and band, it shows the Slot-of-day windows in which the path was usually open, expressed as "opened N of M days". It also shows how those windows shift month by month. It describes what is usual, not what is happening now, so it is distinct from the live DX Potential Score and the prop_intel nowcast. "P(open)" is not used for it, because that name belongs to the nowcast.
 
 ### Opened N of M days
 The Almanac statistic. A slot is *open* on a day when it reaches a fixed spot floor between the QTH's area and the region. M counts the days on which the QTH's area was active on that band. A cell with too few active days reads as "not enough data", never as "closed". With an SNR floor (the Min SNR slider, snapped to a 5 dB tier from −20 to 0 dB) only spots at or above the floor count toward the spot floor, and days before SNR data was collected drop out of both N and M, so they read as unknown rather than closed.
+
+### On time
+A usual opening came on time on a day when its path was open in the first usual hour. An earlier opening on that day changes nothing. The agenda of the Almanac counts this over the last 5 days before it calls an opening "likely today" or "doubtful today".
+
+### Early end
+A usual opening ended early on a day when its path was not open in the last usual hour. The agenda of the Almanac counts this over the last 5 days before it says that an open path "may end early".
 
 ### SNR share
 For an Almanac slot with an SNR floor: of all spots with a real SNR report over the slot's observed days, the share that reached the floor, pooled across days rather than averaged per day. Spots without an SNR report are left out. It says how reliably the path carried a signal strong enough for the chosen mode, beyond whether it opened at all.

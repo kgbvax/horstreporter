@@ -251,6 +251,35 @@ ratios. The live span starts no earlier than the in-memory history is complete
 reports, same span) converts `baseline_activity_by_slot` into
 `activity_by_bin` units for charting.
 
+`station_bands[]` (top level) compares the reports per station with their usual
+value (`station_reading.go`). **It is not in any answer yet.** The constant
+`stationWordLive` switches it on, after the test on ordinary days. The list has
+one entry for each in-scope band, also for a band that `bands[]` does not have.
+It always covers the last 30 full minutes up to the feed head, whatever
+`minutes` is. The block is `qth_cluster`'s 6×6 squares, the same as for
+`activity_ratio`.
+
+| Field | Meaning |
+|---|---|
+| `band` | band |
+| `meaning` | `per_station`: the entry has its own `level`. `all_reports`: use `activity_level` and `activity_ratio` of the band |
+| `reason` | only with `all_reports`: `learning` (fewer than 10 good days), `few_stations` (usually fewer than 20 stations) or `incomplete` (the live window has a gap, the feed is broken, or the stored days are not readable) |
+| `level` | only with `per_station`: `above` (ratio at least 1.40), `normal`, `below` (ratio at most 0.71), `weak` or `too_few` |
+| `ratio` | `reports_per_station` / `usual_reports_per_station`, 2 decimals. Not present for `weak` and `too_few` |
+| `note` | `more` (at least 1.25 × the usual number of stations) or `fewer` (at most 0.80 ×) |
+| `good_days` | number of days behind the usual values, at most 28 of the last 35 |
+| `reports_per_station`, `usual_reports_per_station` | sent reports per station that was heard at least twice. The usual value is the median of the good days |
+| `stations`, `usual_stations` | stations of the block that were heard at least twice. This is not the number of all operators |
+| `sent_reports` | reports of all stations of the block in the window |
+
+`weak` means that at least 40 stations are usual, fewer than 20 are heard now,
+and at least 5 stations of the block still report others. With fewer than 20
+stations and no such proof the level is `too_few`, which is no judgment. A good
+day has 30 covered minutes and at least 60% of the usual world total. A window
+that touches two half hours uses the mean of both usual values, weighted by
+time. A request waits at most 0.5 s for the stored days. The score, the status
+and all other fields do not read `station_bands`.
+
 Cluster-sourced baseline rates divide by `cluster_baseline_history_minutes`
 (top level): `baseline_history_minutes` × the cluster table's coverage,
 refreshed hourly. The coverage comes from `dx_meta`
@@ -299,7 +328,9 @@ holding?: [{band, spots_per_minute, status, activity_level}]}`.
 `activity_level` is present only when `activity_ratio` is the like-for-like
 regional ratio from `/api/dx_conditions` (then it reads as "× normal"); in
 `holding` it is always the raw `/api/dx_conditions` level (incl.
-`low_sample`/`no_baseline`). Also `rings` (see Conventions); the response then
+`low_sample`/`no_baseline`). With `include` and the new band word switched on,
+the response also carries `station_bands`, the same list as in
+`/api/dx_conditions`. The recommendations and `holding` do not read it. Also `rings` (see Conventions); the response then
 carries `area` (with `widened` when `rings=auto` widened it).
 
 Every band must first have ≥ 2 trailing sparkline bins at ≥ 30 (of 100) and
@@ -345,7 +376,7 @@ sign, not_your_radio, storm: {available, active, index?, value?, from?, to?,
 until?, source?}, recovery?: {region, value, ended, until, sign_until?, source},
 paths: {status, reason?, usual, looks_normal, area_quiet, missing:
 [{band, regions: [{region, live, usual, closed}]}]}, works_now?: {band, region,
-live}, next_opening?: {band, region, start (UTC), starts_in_min}, openings_unknown?}`.
+live}, next_opening?: {band, region, start (UTC), starts_in_min, judgment?}, openings_unknown?}`.
 
 | `state` | Meaning | `sign` |
 |---|---|---|
@@ -359,11 +390,16 @@ live}, next_opening?: {band, region, start (UTC), starts_in_min}, openings_unkno
 
 `paths.status` is `ok`, `blind` or `too_little` in every state, so a `storm`
 or `recovery` answer also tells whether the paths could be judged. `closed` is true only when
-WSPR beacons are active at both ends and no report of any source crosses.
+WSPR beacons are active at both ends and no report of any source crosses. The
+clients do not show it as the word "closed", because the path is usually open at
+this hour: they say "no reports" and that the beacons fail too.
 `area_quiet` is true when the usual paths together have less than 40% of their
 usual reports. One busy station that stopped can cause that, so the state is then
 never `no_show`. `openings_unknown` is true when the Almanac was not readable, so
 a missing `next_opening` does not mean that there is none.
+`next_opening.judgment` is `likely` or `doubtful` today, by the rules of
+`/api/almanac` (see Facts and judgments of today). It is absent when there is no
+judgment, and it does not change which opening is named.
 
 A storm is Kp 5 or more (published value ≥ 4.66) in the last 24 hours. The
 half-hour index Hp30 counts for the hours without a complete Kp interval. GFZ also
@@ -554,11 +590,17 @@ glance from the QTH Almanac for the requesting QTH.
   - `grid4`: the Almanac centre.
   - `approximate`: true when a callsign resolved only to its DXCC centroid.
   - `text`: one line, no emojis, e.g.
-    `Now usually: 20m NA, 17m AS. Next: 40m OC ~21:00`.
+    `Now usually: 20m NA, 17m AS. Next: 40m OC ~21:00`. "Now usually" leaves
+    out paths that are not open now: fewer than 2 PSKReporter reports in the
+    last 30 minutes in the 3×3 squares. When usual paths exist but none is open,
+    the text starts with `Nothing usual open now`. This check reads memory only.
+    When the feed is more than 10 minutes late or has too few arrivals, or the
+    live history is not complete after a restart, no path is left out.
   - `entries`: the first ≤3 `/api/almanac` agenda windows, ongoing first and
     then by start time. Each entry has `band`, `region`, `start`/`end` (UTC
     `HH:MM`), `status` (`ongoing`|`upcoming`), `starts_in_min`, `n`/`m` (the
-    peak slot opened on n of m active days) and `open_today`.
+    peak slot opened on n of m active days) and `open_today`. The check of
+    `text` does not change them, so an entry can name a path that is not open.
 
 ```
 "almanac": {
@@ -629,6 +671,26 @@ Params: v1's (`qth` required, `surroundings`, `minutes`, `surge_threshold`,
     the wall clock while the feed is on time, and `feed_lag_seconds` earlier
     while it runs late (see Late PSKReporter feed). The trend does not move
     with it, so its last bins are then empty: they show the delay.
+
+- `reasons=1` (only with `from_here=true`) adds `cell_reasons` to the envelope:
+  a list of `{"band", "region", "reason"}` for cells without a report
+  (`cell_reasons.go`). An empty cell that is not in the list has no proof for
+  either reason.
+  - `closed`: at least 5 stations are active near the operator and at least 5 in
+    the region in the last 30 minutes. No report of any source connects the 7×7
+    squares around the operator with the region in the last 60 minutes, and at
+    least 45 of these minutes are complete. The usual value is below 1 report in
+    this and in the next half hour. A silent cell never gets `closed`.
+  - `nobody`: at least 5 stations are active near the operator and none in the
+    region. Stations in the operator's own area do not count for the region.
+  - The rule reads the reports of all sources, also of those that `sources`
+    leaves out. A station is active when it sends or reports.
+  - The key is absent when the server cannot judge: the feed delay is above 10
+    minutes or not measured, the feed brings less than 60% of its usual total,
+    the last 30 minutes have a gap, the usual total is not known, or not read
+    yet (the answer does not wait for it, a later poll has it), the area is
+    wider than 7×7 squares, or the square of a callsign is not known. An empty
+    list means that the server judged and found no reason.
 
 - `sources`: source selection, CSV or repeated (`?sources=wspr,pskr` or
   `?sources=wspr&sources=rbn`). Public names: `wspr` (WSPR beacons),
@@ -706,14 +768,15 @@ slider value of the active CW/SSB mode.
 
 Status: `400` missing or invalid qth, or `min_snr` not an integer in
 −40…+30 · `404` callsign that cannot be located ·
-`503` no Postgres, read over the 4 s budget, or a failed read in the last
+`503` no Postgres, read over the 10 s budget, or a failed read in the last
 30 s (negative cache; `Retry-After: 30`).
 
 Caching (keyed by the centre grid4 plus the applied SNR tier, not the raw
 `min_snr`; LRU of 256): the typical part (lanes, radius) is kept 6 h, or
 until the fold watermark changes or the UTC day rolls; the today overlay
-(`open_today`) is re-read after 120 s. Served with
-`Cache-Control: max-age=60`.
+(`open_today`) is re-read after 120 s. The facts of now are shared for 20 s
+per square and SNR tier. Served with `Cache-Control: max-age=60`, or with
+`no-store` while `facts.status` is `pending`: ask again after about 3 seconds.
 
 Response:
 ```
@@ -737,8 +800,11 @@ Response:
      "start": "13:00", "end": "18:00", "crosses_midnight": false,
      "all_day": false, "status": "upcoming", "starts_in_min": 30,
      "peak_slot": 27, "peak_n": 24, "peak_m": 30, "open_today": false,
-     "peak_share": 0.64}
-  ]
+     "peak_share": 0.64,
+     "today": {"state": "not_open", "band_factor": 0.3, "days_on_time": 1,
+               "reason": "band_not_tested"}}
+  ],
+  "facts": {"status": "ok", "as_of": 1792067400, "feed_lag_seconds": 0}
 }
 ```
 
@@ -793,6 +859,78 @@ Response:
 - The widget summary (`/api/prop_intel/summary` `almanac`) always uses any
   SNR.
 
+#### Facts and judgments of today
+
+Each `agenda` entry has an object `today` when `facts.status` is `ok`. It says
+what is true for this opening now. All counts in it come from the 3×3 squares
+around the operator, also when `area.radius` is 0. The times and the "N of M
+days" of the entry still come from the squares of the list. The facts never
+change which entries are listed or their order.
+
+`facts.status`:
+
+| Status | Meaning |
+|---|---|
+| `ok` | the entries have `today` |
+| `pending` | the 14-day history is still being read |
+| `feed_late` | the PSKReporter feed is more than 10 minutes late |
+| `feed_low` | the world total is below 60% of its usual value |
+| `history` | the history cannot be read |
+| `short_history` | fewer than 10 usable days of history |
+| `restart` | the server started a short time ago, and the last 30 minutes are not complete |
+
+`facts.as_of` is the end of the 30-minute live window. When the feed is 2 to 10
+minutes late (`facts.feed_lag_seconds`), the window ends earlier by that time.
+
+Fields of `today`:
+
+| Field | Meaning |
+|---|---|
+| `state` | `open`: at least `k` reports in the last 30 minutes. `open_earlier`: closed now, but open in a half hour since the usual start (for an all-day entry: in the last 24 hours). `not_open`: neither. An `upcoming` entry has only `open` or `not_open`. Absent when the path is closed now, was not seen open since the start, and the feed was down in one of these half hours |
+| `band_factor` | reports on the band now, divided by the median of the same 30 minutes on the last 14 days, over all regions except the operator's own: `(live + 3) / (median + 3)`. Absent when the median is below 10 |
+| `days_on_time` | `upcoming` only: on how many of the last 5 days the path was open in the first usual hour ("on time"). Absent when the feed was down on one of them |
+| `days_ended_early` | `ongoing` only: on how many of the last 5 days the path was not open in the last usual hour ("early end"). Absent when the feed was down on one of them, and for an all-day entry |
+| `path_weak` | open `ongoing` path only: true when `(live + 1) / (median + 1)` of the path is at most 0.67. Absent without a history of this path |
+| `judgment` | `likely`, `doubtful` or `may_end_early`. Absent when there is none |
+| `reason` | why there is no judgment. Absent when there is one |
+
+With `min_snr`, only `state` uses the reports at or above the floor. The judgment
+and its signs (`days_on_time`, `days_ended_early`, `band_factor`, `path_weak`)
+always count all reports, because the rules were tested only that way. So `likely`
+says that the path opens, not that signals reach the floor. A client must show
+this: the web app adds "(any signal)". The usual times in the entry still follow
+the floor, and the test did not cover those times. `may_end_early` also needs a
+path that is open at the floor.
+
+Judgments (a band is weak when its factor is at most 0.67):
+
+- `doubtful`: the opening starts in at most 2 hours, came on time on at most 2
+  of the last 5 days, is not open now, and its band is weak or has no factor.
+- `likely`: the opening starts in at most 2 hours, came on time on all of the
+  last 5 days, and its band is not weak or has no factor.
+- `may_end_early`: the path is open and weak, usually ends in more than 1 and at
+  most 2 hours, and ended early on at least 3 of the last 5 days.
+
+A band gets only the judgments that passed a test on saved days: `likely` on
+20m, 17m, 15m, 12m and 10m, `doubtful` on 12m and 10m, and `may_end_early` on
+17m, 12m and 10m.
+
+`reason` is the first one of these that applies:
+
+| Reason | Meaning |
+|---|---|
+| `approximate_place` | the place is only the center of a country |
+| `own_region` | the path stays in the operator's own region |
+| `region_not_tested` | the test did not cover this region (KH6) |
+| `all_day` | the path is usually open all day |
+| `band_not_tested` | no passed test for this judgment on this band |
+| `not_near` | the start or the end is too far away, or the end is too near |
+| `not_open` | an ongoing opening is not open now |
+| `days_missing` | the feed was down on one of the last 5 days |
+| `already_open` | few days on time, but the path is open now (with `min_snr`: at any signal) |
+| `signs_disagree` | the last days and the present point in opposite directions |
+| `no_clear_sign` | the signs do not say enough |
+
 ### `GET /api/almanac/season`: Almanac seasonal drill-down (month × hour)
 
 For one band and far-end region of the operator's area: one row per calendar
@@ -815,7 +953,7 @@ Params: `qth` (as `/api/almanac`), `band` (`160m`…`10m`, case-insensitive),
 (as `/api/almanac`).
 
 Status: `400` missing or invalid qth, band, region or `min_snr` · `404` callsign that
-cannot be located · `503` no Postgres, read over the 4 s budget, or a
+cannot be located · `503` no Postgres, read over the 10 s budget, or a
 failed read in the last 30 s (`Retry-After: 30`).
 
 Radius: the same as the landing view. The server takes `area.radius` from the
@@ -931,6 +1069,25 @@ comes last. Inside each of these groups, the larger city comes first.
 
 The data is a shortened copy of GeoNames `cities5000` (places above about 5000
 people, CC BY 4.0). It is part of the binary.
+
+### `GET /api/call_square`: the square of a callsign
+
+Gives the grid square from which a station was last reported. The page uses it to write
+a square, and not the callsign, into its address.
+
+- **`call`** (required): the callsign, 3 to 15 characters, upper or lower case. It
+  needs at least one letter and one digit. Other values give `400`.
+
+```json
+{"call":"XX1AAA","square":"JO32"}
+```
+
+`square` always has four characters. It is empty (with status 200) if no report
+of the last 7 days that this server received gave a locator for exactly this call. The
+answer never comes from QRZ or from the centre of the country, and `XX1AAA/P` does
+not get the square of `XX1AAA`. The server collects the squares every 30 seconds
+from PSKReporter and WSPR reports, also without `-rbn-enable`. After a restart it knows
+only the squares from the saved reports of the last hour. `Cache-Control` is `no-store`.
 
 ### `GET /api/square_details`: one grid square's reports
 
@@ -1064,10 +1221,10 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 
 | Tool | Compares | Built on |
 |---|---|---|
-| `band_conditions` | each band vs its own normal (activity, reach, trend) | `dx_conditions` |
+| `band_conditions` | each band vs its own normal (activity, reach, trend), with the `meaning` of `vs_normal` when `station_bands` is there | `dx_conditions` |
 | `path_conditions` | band x far-end region vs normal, open flags, silent paths | `prop_intel/v2` from-here, `silent=1` |
-| `whats_unusual` | one ranked list: no_show, storm, storm_recovery, path_missing, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
-| `today_vs_typical` | usual openings now and in the next hours vs live | `almanac`, `prop_intel/v2` |
+| `whats_unusual` | one ranked list: no_show, storm, storm_recovery, path_missing, surprise, dx_surge, path_surge, rising, band_busy, silent, band_quiet; plus the `no_show` answer, where `closed` has the name `beacons_fail_too` | `no_show`, `hot_bands`, `prop_intel/v2`, `dx_conditions` |
+| `today_vs_typical` | usual openings now and in the next hours vs live, with the state and the judgment of today | `almanac`, `prop_intel/v2` |
 | `band_timeline` | last hour (5-min bins) vs the 48-slot normal day | `prop_intel/v2` `normal_day=1&trend=1` |
 | `seasonal_pattern` | usually-open UTC windows per month | `almanac/season` |
 | `compare_areas` | 2 to 5 areas side by side, each vs its own normal | `dx_conditions` |
@@ -1079,7 +1236,11 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `geomagnetic_index` | Kp now with its level, the last 24 hours, the storm state; with `days` the highest and mean Kp per UTC day | `geomag` |
 | `chase_check` | up to 50 DX spots (call + band): the chance that somebody near the operator hears the station (FT8, with estimates for CW and SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it, the radius used and whether the evidence is thin) from live PSKReporter reports between the operator's area and the DX area; reports of the DX station itself only as `heard_near` | `chase_check` |
 
+When `dx_conditions` has `station_bands`, `band_conditions` and `whats_unusual` follow it. Each row or band item then has a `meaning`. With `per_station`, `vs_normal` and `level` come from the reports per station. With `all_reports`, they stay as before, and `meaning_reason` says why. A weak band without a live report gets a row of its own. For `weak` and `too_few`, `vs_normal` is 0, because there is no ratio. `rank_bands` and `compare_areas` always compare all reports, and their summaries say so.
+
 SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the rule is in the `horstreporter://reference/glossary` resource, not in each answer. `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the source floors are in the glossary. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for DX spots.
+
+`today_vs_typical` rows carry the facts of `/api/almanac` (see Facts and judgments of today): `state`, `days_on_time`, `days_ended_early`, `path_weak` and `judgment`. `band_vs_normal` is `today.band_factor`, because `vs_normal` means the path. `no_judgment_reason` is `today.reason`. `open_now` then follows `state`. The tool waits up to 8 seconds for the facts. Without usable facts these fields are absent, `open_now` comes from `prop_intel/v2`, and `warnings` gives the reason.
 
 Resources: `horstreporter://reference/bands`, `horstreporter://reference/regions`, `horstreporter://reference/glossary`. Prompt: `should_i_get_on_the_air` (arguments `qth`, `mode`). Without Postgres, `today_vs_typical` and `seasonal_pattern` return a tool error, and the other tools answer with live data only.
 
@@ -1190,6 +1351,17 @@ rows here.
 - `-record-copy-status` (default empty = not shown): the status file of
   `scripts/record-export.sh`.
 
+A sibling `station_halfhours` sub-object reports the station counts per half
+hour (tables `dx_station_halfhour` and `dx_station_halfhour_coverage`, see
+`SCHEMA.md`). `station_bands` reads these tables. This block shows that the
+collection has stopped, before the readers miss the days:
+
+| Field | Meaning |
+|---|---|
+| `last_stored_end_unix` | end of the last half hour in the database (0 = none since the start). Each half hour is stored 15 minutes after its end, so a healthy value is less than 46 minutes old. While the PSKReporter feed runs late, the half hour waits for its reports, at most 40 minutes, and the value can be 71 minutes old |
+| `queued` | half hours that wait for the database. Healthy: 0. At most 48; each failure is logged once per half hour |
+| `dropped` | half hours lost since the start because the queue was full. Healthy: 0 |
+
 #### Almanac fold flags
 
 - `-almanac-fold-enable` (default `true`): fold every final day of
@@ -1206,6 +1378,7 @@ rows here.
   record repair (below) outlives the cutoff by at most 14 days, unless the disk
   is over 95% full. `wspr_region_baseline_daily` and
   `prop_region_baseline_daily` are never pruned.
+  The prune of the two station count tables is not gated.
 - `-almanac-disk-path` (default empty): filesystem path whose usage is probed
   (statfs) before the prune. On prod this is the Postgres data directory. Above 80%
   used the grace period is skipped. Fail-safe: an unset, missing or

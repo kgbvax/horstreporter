@@ -41,12 +41,16 @@ describe('noShowSection', () => {
         expect(s.sourceName).toBe('GFZ Potsdam');
     });
 
-    it('calls a path closed only with beacon support', () => {
+    it('AE9: never calls a usual path closed, and names the beacons only when they fail too', () => {
         const build = (closed, lang) => allText(noShowSection(answer({ state: 'uncertain', paths: paths({ missing: missing(closed) }) }), lang));
-        expect(build(false, 'en')).not.toMatch(/closed/i);
-        expect(build(true, 'en')).toMatch(/closed/);
-        expect(build(false, 'de')).not.toMatch(/ist zu\b/);
-        expect(build(true, 'de')).toMatch(/ist zu\b/);
+        for (const closed of [false, true]) {
+            expect(build(closed, 'en')).not.toMatch(/closed/i);
+            expect(build(closed, 'de')).not.toMatch(/\bzu\b/);
+        }
+        expect(build(true, 'en')).toMatch(/North America: no reports, usually 40\. The beacons fail too/);
+        expect(build(true, 'de')).toMatch(/Nordamerika: keine Meldungen, sonst 40\. Baken fehlen auch/);
+        expect(build(false, 'en')).not.toMatch(/beacons/);
+        expect(build(false, 'de')).not.toMatch(/Baken/);
     });
 
     it('marks a path without a storm as not certain and states no storm', () => {
@@ -62,6 +66,21 @@ describe('noShowSection', () => {
         const base = { paths: paths({ missing: missing() }), next_opening: next };
         expect(allText(noShowSection(answer({ ...base, state: 'uncertain' }), 'en'))).toMatch(/17m to Asia usually opens at about \d\d:\d\d\./);
         expect(allText(noShowSection(answer({ ...base, state: 'no_show', storm }), 'en'))).toMatch(/if the storm lets it/);
+    });
+
+    it('says the judgment of the next opening, and drops it with an old answer', () => {
+        const data = (judgment, band = '10m') => answer({ state: 'uncertain', paths: paths({ missing: missing() }), next_opening: { band, region: 'NA', start: '14:00', starts_in_min: 60, judgment } });
+        const outro = (d, lang) => noShowSection(d, lang).outro;
+        expect(outro(data('doubtful'), 'en').at(-1)).toBe('Today I doubt it.');
+        expect(outro(data('doubtful'), 'de').at(-1)).toBe('Heute habe ich da Zweifel.');
+        expect(outro(data('likely'), 'en').at(-1)).toMatch(/probably open today/);
+        expect(outro(data('likely'), 'de').at(-1)).toMatch(/wahrscheinlich/);
+        // Without a judgment the text is the one without this field.
+        expect(outro(data(undefined, '40m'), 'en').at(-1)).toMatch(/^40m to North America usually opens at about \d\d:\d\d\.$/);
+        const at = 1798100000_000;
+        const old = currentNoShow(data('doubtful'), at, at + NO_SHOW_STALE_MS + 1);
+        expect(old.next_opening).toBeNull();
+        expect(allText(noShowSection(old, 'en'))).not.toMatch(/doubt/);
     });
 
     it('has every state in both languages', () => {

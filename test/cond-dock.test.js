@@ -6,7 +6,8 @@ vi.mock('../static/almanac.js', () => ({ setAlmanacVisible: vi.fn() }));
 vi.mock('../static/geomag.js', () => ({ setGeomagVisible: vi.fn() }));
 vi.mock('../static/home-compare-view.js', () => ({ setHomeCompareVisible: vi.fn() }));
 
-import { initCondDock, migrateLegacyState, __test } from '../static/cond-dock.js';
+import { initCondDock, __test } from '../static/cond-dock.js';
+import { migrateLegacyState } from '../static/settings-store.js';
 import { state, STREAM_QTH_EVENT } from '../static/state.js';
 import { setBandLabVisible } from '../static/band-lab.js';
 import { setWsprMatrixVisible } from '../static/wspr-matrix.js';

@@ -43,7 +43,8 @@ const (
 	areaIndexMaxRadius = 6
 	// Distinct (area, cluster) keys kept; least recently used is evicted. It
 	// has to exceed the number of areas polling at once, or each request
-	// rebuilds from the whole window. An entry is at most a few hundred kB.
+	// rebuilds from the whole window. An entry is a few hundred kB for 3x3
+	// squares, and up to 3 MB for a wide area in a busy region.
 	areaIndexMaxEntries = 128
 	// Above this share of matching messages (matches / window > Num/Den) the
 	// index is skipped; see positions.

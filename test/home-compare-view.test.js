@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { initHomeCompare, setHomeCompareVisible, __test } from '../static/home-compare-view.js';
+import { initHomeCompare, linkHomeCompare, setHomeCompareVisible, shownHomeCompare, __test } from '../static/home-compare-view.js';
 import { state, STREAM_QTH_EVENT } from '../static/state.js';
 
 const { runtime, HOME_KEY, PENDING_RETRY_MS, TODAY_RETRY_MS, TICK_MS } = __test;
@@ -548,5 +548,47 @@ describe('today against normal', () => {
         await vi.advanceTimersByTimeAsync(TICK_MS);
         expect(document.querySelector('.hc-today')).not.toBe(null);
         expect(text()).not.toContain('not available');
+    });
+});
+
+describe('a detail and a time from the address', () => {
+    const NA = { band: '20m', region: 'NA' };
+
+    it('wait for the matrix and then show', async () => {
+        localStorage.setItem(HOME_KEY, 'JO32KB');
+        setHomeCompareVisible(true);
+        linkHomeCompare({ detail: NA, at: 29 });
+        expect(shownHomeCompare()).toEqual({ home: 'JO32KB', detail: NA, at: 29 });
+        await flush();
+        expect(document.getElementById('home-compare-time-text').textContent).toBe('15:30–16:00');
+        expect(document.querySelector('.hc-detail-title').textContent).toContain('20m to North America');
+        expect(document.activeElement).toBe(document.body);
+        document.getElementById('home-compare-now').click();
+        expect(shownHomeCompare().at).toBeNull();
+    });
+
+    it('end with a change of the panel before the matrix shows', async () => {
+        localStorage.setItem(HOME_KEY, 'JO32');
+        setHomeCompareVisible(true);
+        linkHomeCompare({ detail: NA, at: 29 });
+        setHomeCompareVisible(false);
+        await show();
+        expect(shownHomeCompare()).toEqual({ home: 'JO32', detail: null, at: null });
+    });
+
+    it('ignore a band that the matrix does not have', async () => {
+        localStorage.setItem(HOME_KEY, 'JO32');
+        await show();
+        linkHomeCompare({ detail: { band: '6m', region: 'NA' }, at: null });
+        expect(shownHomeCompare().detail).toBeNull();
+    });
+
+    it('name no home while the server has not accepted it', async () => {
+        await show();
+        compare = () => reply(400, { place: 'home' });
+        const setting = setHome('XX1AAA');
+        expect(shownHomeCompare().home).toBe('');
+        await setting;
+        expect(shownHomeCompare().home).toBe('');
     });
 });

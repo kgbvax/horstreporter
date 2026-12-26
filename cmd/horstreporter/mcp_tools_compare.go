@@ -144,7 +144,7 @@ func mcpCompareAreas(ctx context.Context, in mcpCompareIn) (mcpCompareOut, error
 	if len(lines) == 0 {
 		out.Summary = "No band has enough reports in two or more of the areas to compare them against their normals."
 	} else {
-		out.Summary = "Each area vs its own normal: " + strings.Join(lines, "; ") + "."
+		out.Summary = "Each area vs its own normal, all reports: " + strings.Join(lines, "; ") + "."
 	}
 	return out, nil
 }
@@ -197,7 +197,7 @@ var mcpModeBandNotes = map[string]map[string]string{
 	"ssb": {"60m": "60m: SSB is limited to channels or a narrow segment and low power in many countries; check your licence"},
 }
 
-const mcpRankBasis = "score = number of far-end regions open for the mode from here + log2(vs_normal) clamped to -2..2 (0 when the band has no usable normal); ties by live reports"
+const mcpRankBasis = "score = number of far-end regions open for the mode from here + log2(vs_normal) clamped to -2..2 (0 when the band has no usable normal); ties by live reports; vs_normal compares all reports, for each band"
 
 func mcpRankBands(ctx context.Context, in mcpRankIn) (mcpRankOut, error) {
 	qth, err := mcpQTH(in.QTH)
@@ -358,16 +358,16 @@ func rankSummary(qth, mode string, rows []mcpRankRow, lag int64) string {
 		parts = append(parts, s+")")
 	}
 	if len(parts) == 0 {
-		return fmt.Sprintf("%s, %s: no band is open from here right now.%s", qth, strings.ToUpper(mode), feedNote(lag))
+		return fmt.Sprintf("%s, %s: no band is open from here right now (ranked by all reports).%s", qth, strings.ToUpper(mode), feedNote(lag))
 	}
-	return fmt.Sprintf("%s, best bands for %s: %s.%s", qth, strings.ToUpper(mode), strings.Join(parts, ", "), feedNote(lag))
+	return fmt.Sprintf("%s, best bands for %s: %s. The figures vs normal compare all reports.%s", qth, strings.ToUpper(mode), strings.Join(parts, ", "), feedNote(lag))
 }
 
 func registerMCPCompareTools(s *mcp.Server) {
 	mcpAddTool(s, "compare_areas", "Compare areas",
-		"Compares 2 to 5 grid squares (or callsigns) side by side: per band, each area's activity vs its own normal, spots per minute and reach, and which area is furthest above its normal.",
+		"Compares 2 to 5 grid squares (or callsigns) side by side: per band, each area's activity vs its own normal, spots per minute and reach, and which area is furthest above its normal. It compares all reports in each area, so more operators also raise a figure.",
 		mcpCompareAreas)
 	mcpAddTool(s, "rank_bands", "Rank bands for a mode",
-		"Ranks the bands for one mode (ssb, cw, ft8) from the operator's area: how many far-end regions are open for that mode now, weighted by the band's activity vs its normal. No feed reports phone, so with mode=ssb a region counts as SSB-open when the strongest FT8/FT4 report on the path reaches 0 dB SNR (WSPR: 10 dB at 100 W). Use it for 'which band for phone now?'.",
+		"Ranks the bands for one mode (ssb, cw, ft8) from the operator's area: how many far-end regions are open for that mode now, weighted by the band's activity (all reports) vs its normal. No feed reports phone, so with mode=ssb a region counts as SSB-open when the strongest FT8/FT4 report on the path reaches 0 dB SNR (WSPR: 10 dB at 100 W). Use it for 'which band for phone now?'.",
 		mcpRankBands)
 }

@@ -2,7 +2,9 @@
 //
 // The server decides (cmd/horstreporter/no_show.go); this module only turns its
 // answer into text. Pure, no DOM. A storm is always a fact with a time, never
-// the proven cause, and "closed" is said only for paths the server calls closed.
+// the proven cause. A missing path is never called "closed", because it is
+// usually open at this hour and half of these paths come back soon. "closed" of
+// the server only adds that the beacons fail too.
 
 import { WSPR_REGION_NAMES } from './utils.js';
 
@@ -42,10 +44,11 @@ const TEXT = {
         notCertain: 'Not certain yet. A gap like this can be chance.',
         areaQuiet: 'Nearly everything from your area is gone, short paths too. That can be the bands. It can also be one busy station that stopped. Make sure that it is not yours.',
         less: (r, live, usual) => `${r}: ${live} ${live === 1 ? 'report' : 'reports'}, usually ${usual}`,
-        closed: (r, usual) => `${r}: closed, usually ${usual}. The beacons fail too`,
+        closed: (r, usual) => `${r}: no reports, usually ${usual}. The beacons fail too`,
         to: (code) => (['CAR'].includes(code) ? `the ${WSPR_REGION_NAMES[code]}` : TEXT.en.region(code)),
         works: (band, r, live) => `${band} to ${r} works now (${live} reports). Go there.`,
         next: (band, r, at, storm) => `${band} to ${r} usually opens at about ${at}${storm ? ', if the storm lets it' : ''}.`,
+        judged: { likely: 'It will probably open today.', doubtful: 'Today I doubt it.' },
         noAlmanac: 'I know no path that works now, and I cannot look up the next opening.',
         nothing: 'I know no path that works now and no opening in the next hours. Go to bed.',
         blind: {
@@ -80,10 +83,11 @@ const TEXT = {
         notCertain: 'Noch nicht sicher. So eine Lücke kann Zufall sein.',
         areaQuiet: 'Aus deiner Gegend fehlt fast alles, auch die kurzen Wege. Das können die Bänder sein. Es kann aber auch eine fleißige Station sein, die gerade aus ist. Schau nach, ob es deine ist.',
         less: (r, live, usual) => `${r}: ${live} ${live === 1 ? 'Meldung' : 'Meldungen'}, sonst ${usual}`,
-        closed: (r, usual) => `${r}: Band ist zu, sonst ${usual}. Baken fehlen auch`,
+        closed: (r, usual) => `${r}: keine Meldungen, sonst ${usual}. Baken fehlen auch`,
         to: (code) => (['CAR', 'AN'].includes(code) ? `in die ${REGIONS_DE[code]}` : `nach ${TEXT.de.region(code)}`),
         works: (band, r, live) => `${band} ${r} geht jetzt (${live} Meldungen). Ab dahin.`,
         next: (band, r, at, storm) => `${band} ${r} öffnet meist gegen ${at}${storm ? ', falls der Sturm es zulässt' : ''}.`,
+        judged: { likely: 'Heute klappt das wahrscheinlich.', doubtful: 'Heute habe ich da Zweifel.' },
         noAlmanac: 'Ich kenne keinen Weg, der jetzt geht. Die nächste Öffnung kann ich gerade nicht nachsehen.',
         nothing: 'Ich kenne keinen Weg, der jetzt geht, und keine Öffnung in den nächsten Stunden. Geh ins Bett.',
         blind: {
@@ -168,7 +172,10 @@ export function noShowSection(data, lang, bandNamed = false) {
         const w = data.works_now;
         const n = data.next_opening;
         if (w) outro.push(t.works(w.band, t.to(w.region), w.live));
-        else if (n) outro.push(t.next(n.band, t.to(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
+        else if (n) {
+            outro.push(t.next(n.band, t.to(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
+            if (t.judged[n.judgment]) outro.push(t.judged[n.judgment]);
+        }
         else if (!bandNamed) outro.push(data.openings_unknown ? t.noAlmanac : t.nothing);
     }
     return { title: t.titles[data.state], lines, missing, outro, source: active || recovery ? t.source : '', sourceName: (active ? storm.source : recovery?.source) || '' };

@@ -95,6 +95,8 @@ type noShowOpening struct {
 	Region      string `json:"region"`
 	Start       string `json:"start"` // HH:MM UTC
 	StartsInMin int    `json:"starts_in_min"`
+	// Judgment is "likely" or "doubtful" today (judgeOpening), else absent.
+	Judgment string `json:"judgment,omitempty"`
 }
 
 type noShowResponse struct {
@@ -167,25 +169,32 @@ type noShowBaseline struct {
 	usual  map[propIntelCellKey]bool // lower-band usual paths
 }
 
-// baseline reads the previous 14 days for a window ending on day. A day on
-// which the feed was down says nothing about the paths and is left out.
-func (h *noShowHistory) baseline(segs []windowSegment, day int64) noShowBaseline {
-	b := noShowBaseline{median: map[propIntelCellKey]float64{}, usual: map[propIntelCellKey]bool{}}
+// worldBaseline reads the previous 14 days of the world's totals for a window
+// ending on day: the median, and the days with a working feed. A day on which
+// the feed was down says nothing about the paths and is left out.
+func worldBaseline(world map[fromHereDaySlot]int64, segs []windowSegment, day int64) (days []int64, median float64) {
 	worlds := make([]float64, 0, noShowHistoryDays)
 	for d := day - noShowHistoryDays; d < day; d++ {
-		if w := weighted(h.World, segs, d); w > 0 {
+		if w := weighted(world, segs, d); w > 0 {
 			worlds = append(worlds, w)
 		}
 	}
-	b.world = medianOf(worlds)
-	if b.world <= 0 {
-		return b
+	median = medianOf(worlds)
+	if median <= 0 {
+		return nil, median
 	}
 	for d := day - noShowHistoryDays; d < day; d++ {
-		if weighted(h.World, segs, d) >= noShowFeedMinShare*b.world {
-			b.days = append(b.days, d)
+		if weighted(world, segs, d) >= noShowFeedMinShare*median {
+			days = append(days, d)
 		}
 	}
+	return days, median
+}
+
+// baseline reads the previous 14 days for a window ending on day.
+func (h *noShowHistory) baseline(segs []windowSegment, day int64) noShowBaseline {
+	b := noShowBaseline{median: map[propIntelCellKey]float64{}, usual: map[propIntelCellKey]bool{}}
+	b.days, b.world = worldBaseline(h.World, segs, day)
 	if len(b.days) < noShowMinHistoryDays {
 		return b
 	}
@@ -205,6 +214,30 @@ func (h *noShowHistory) baseline(segs []windowSegment, day int64) noShowBaseline
 		}
 	}
 	return b
+}
+
+// bandMedians is each band's median of the reports to all regions but home, on
+// the given days of a baseline.
+func (h *noShowHistory) bandMedians(segs []windowSegment, days []int64, home string) map[string]float64 {
+	sums := map[string][]float64{}
+	for k, m := range h.Counts {
+		if k.region == home {
+			continue
+		}
+		v := sums[k.band]
+		if v == nil {
+			v = make([]float64, len(days))
+			sums[k.band] = v
+		}
+		for i, d := range days {
+			v[i] += weighted(m, segs, d)
+		}
+	}
+	out := make(map[string]float64, len(sums))
+	for band, v := range sums {
+		out[band] = medianOf(v)
+	}
+	return out
 }
 
 // slotSegments is the window of the complete half hour with the absolute
@@ -424,7 +457,8 @@ func noShowWorksNow(in noShowInput, base noShowBaseline, missing map[propIntelCe
 }
 
 // noShowNextOpening picks the next opening from the Almanac agenda: to a
-// missing region first, then the earliest one.
+// missing region first, then the earliest one. It carries its judgment of
+// today, but the judgment does not change the choice.
 func noShowNextOpening(agenda []almanacAgendaEntry, skip map[propIntelCellKey]bool, prefer map[string]bool) *noShowOpening {
 	var first *almanacAgendaEntry
 	for i := range agenda {
@@ -439,7 +473,11 @@ func noShowNextOpening(agenda []almanacAgendaEntry, skip map[propIntelCellKey]bo
 	if first == nil {
 		return nil
 	}
-	return &noShowOpening{Band: first.Band, Region: first.Region, Start: first.Start, StartsInMin: first.StartsInMin}
+	out := &noShowOpening{Band: first.Band, Region: first.Region, Start: first.Start, StartsInMin: first.StartsInMin}
+	if first.Today != nil {
+		out.Judgment = first.Today.Judgment
+	}
+	return out
 }
 
 // noShowWorldTotal counts the window's PSKReporter reports in the unit of
@@ -450,23 +488,31 @@ func noShowWorldTotal(history []MQTTMessage, from, to int64) float64 {
 	n := 0
 	for i := range history {
 		m := &history[i]
-		if m.T < from || m.T > to || (m.Source != "" && m.Source != "mqtt") || feedBandIndex(m.B) < 0 {
+		if m.T < from || m.T > to || !isPSKRSource(m.Source) || feedBandIndex(m.B) < 0 {
 			continue
 		}
 		sl, rl := strings.TrimSpace(m.SL), strings.TrimSpace(m.RL)
-		// A key needs a square at one end and a region at the other.
-		_, _, okS := maidenhead.SquareXYFold(sl)
-		_, _, okR := maidenhead.SquareXYFold(rl)
-		fromS := okS && regions.get(rl) >= 0
-		fromR := okR && regions.get(sl) >= 0
-		if fromS {
-			n++
-		}
-		if fromR && !(fromS && strings.EqualFold(sl[:4], rl[:4])) {
-			n++
-		}
+		n += regionBaselineKeyCount(sl, rl, regions.get(sl), regions.get(rl))
 	}
 	return float64(n)
+}
+
+func isPSKRSource(source string) bool { return source == "" || source == "mqtt" }
+
+// regionBaselineKeyCount is how many region-baseline keys one report has. A key
+// needs a square at one end and a region (index, -1 for none) at the other.
+func regionBaselineKeyCount(sl, rl string, sRegion, rRegion int) (n int) {
+	_, _, okS := maidenhead.SquareXYFold(sl)
+	_, _, okR := maidenhead.SquareXYFold(rl)
+	fromS := okS && rRegion >= 0
+	fromR := okR && sRegion >= 0
+	if fromS {
+		n++
+	}
+	if fromR && !(fromS && strings.EqualFold(sl[:4], rl[:4])) {
+		n++
+	}
+	return n
 }
 
 // noShowClosed tells for each missing path whether it can be called closed:

@@ -105,8 +105,12 @@ func noShowAt(ctx context.Context, grid4 string, wallNow int64) noShowResponse {
 					openingsUnknown = true
 					return nil
 				}
-				u := time.Unix(wallNow, 0).UTC()
-				return noShowNextOpening(almanacAgenda(snap.typical, snap.today, u.Hour()*60+u.Minute()), skip, prefer)
+				// The same rules as the list, from the values read above.
+				facts := newAlmanacFacts(almanacFactsInput{
+					At: in.Now, LagSec: lag, CompleteFrom: liveHistoryCompleteFrom(),
+					History: in.History, Live: in.Live, LiveWorld: in.LiveWorld, Home: in.Home,
+				})
+				return noShowNextOpening(almanacAgenda(snap.typical, snap.today, wallNow, facts), skip, prefer)
 			}
 		}
 	}

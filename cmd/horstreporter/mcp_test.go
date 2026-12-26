@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"horstreporter/internal/maidenhead"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -460,5 +463,246 @@ func TestBandModeFieldsInRows(t *testing.T) {
 	}
 	if classifyMode(55, 0, 100) != "ssb" || classifyMode(54, 55, 100) != "cw" || classifyMode(0, 0, 3) != "digital" {
 		t.Error("classifyMode thresholds changed")
+	}
+}
+
+// today_vs_typical gives the same state and judgment as /api/almanac.
+func TestMCPTodayFacts(t *testing.T) {
+	now := aggTestNow.Unix()
+	// 20m to NA came on each of the last days and opens in 30 minutes; 17m to
+	// NA is usually open now and has no report.
+	setup := func(t *testing.T) *almanacService {
+		src := steadyFactsSource(now, map[propIntelCellKey]int64{cellKey("20m", "NA"): 17, cellKey("17m", "NA"): 17}, 40, true)
+		withFacts(t, src)
+		withHubHistory(t, liveReports(now, 30, "20m"))
+		f := populatedAggWorld()
+		win := almanacWindowFor(now)
+		for d := win.Start; d < win.Today; d++ {
+			for s := 20; s < 36; s++ {
+				f.add("JO32", "17m", "NA", d, s, 3)
+				if s >= 26 && d >= win.Start+24 {
+					f.add("JO32", "20m", "NA", d, s, 3)
+				}
+			}
+		}
+		svc, _, _ := newTestAlmanacService(f)
+		svc.queryTimeout = 5 * time.Second
+		withAlmanacSvc(t, svc)
+		return svc
+	}
+	rows := func(out mcpTodayOut) map[string]mcpTodayRow {
+		m := map[string]mcpTodayRow{}
+		for _, r := range out.Openings {
+			m[r.Band+" "+r.Region] = r
+		}
+		return m
+	}
+
+	t.Run("facts", func(t *testing.T) {
+		svc := setup(t)
+		saved := fromHereWait
+		t.Cleanup(func() { fromHereWait = saved })
+		fromHereWait = 0 // the handler alone would answer pending
+		out, err := mcpTodayVsTypical(context.Background(), mcpTodayIn{QTH: "JO32"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := rows(out)
+		if g := r["17m NA"]; g.State != almanacStateNotOpen || g.OpenNow || g.Judgment != "" {
+			t.Errorf("17m NA: %+v", g)
+		}
+		if g := r["20m NA"]; g.State != almanacStateOpen || !g.OpenNow || g.Judgment != almanacLikely || g.BandVsNormal == nil || *g.BandVsNormal != 1.65 || *g.DaysOnTime != 5 {
+			t.Errorf("20m NA: %+v", g)
+		}
+		for _, want := range []string{"17m NA (usual 30 of 30 days, not open today)", "20m NA at 13:00 UTC (already open, likely today)"} {
+			if !strings.Contains(out.Summary, want) {
+				t.Errorf("summary %q lacks %q", out.Summary, want)
+			}
+		}
+		for _, w := range out.Warnings {
+			if strings.Contains(w, "judgment") {
+				t.Errorf("warning %q", w)
+			}
+		}
+		var web almanacResponse
+		if err := json.Unmarshal(almanacGet(svc, "JO32").Body.Bytes(), &web); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range web.Agenda {
+			if g := r[e.Band+" "+e.Region]; e.Today == nil || g.State != e.Today.State || g.Judgment != e.Today.Judgment || g.Reason != e.Today.Reason {
+				t.Errorf("web %+v, assistant %+v", e.Today, g)
+			}
+		}
+	})
+	t.Run("minimum signal", func(t *testing.T) {
+		setup(t)
+		floor := 0
+		out, err := mcpTodayVsTypical(context.Background(), mcpTodayIn{QTH: "JO32", MinSNR: &floor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Warnings) > 0 && strings.Contains(strings.Join(out.Warnings, " "), "no state") {
+			t.Errorf("warnings %v", out.Warnings)
+		}
+		// The reports of the test have −5 dB: the state counts none of them,
+		// and the judgment counts them all.
+		judged := false
+		for _, r := range out.Openings {
+			if r.State == almanacStateOpen {
+				t.Errorf("open at the floor: %+v", r)
+			}
+			judged = judged || r.Judgment != ""
+		}
+		if w := strings.Join(out.Warnings, " "); !strings.Contains(w, "count all reports") {
+			t.Errorf("warnings %q", w)
+		}
+		if judged != strings.Contains(out.Summary, "(any signal)") {
+			t.Errorf("summary %q", out.Summary)
+		}
+		if got := todayWords(mcpTodayRow{Judgment: almanacLikely}, true); !slices.Equal(got, []string{"likely today (any signal)"}) {
+			t.Errorf("words %v", got)
+		}
+	})
+	t.Run("late feed", func(t *testing.T) {
+		setup(t)
+		feedArrivals(&pskrFeedLag, now-2, 500, 700, 700)
+		out, err := mcpTodayVsTypical(context.Background(), mcpTodayIn{QTH: "JO32"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := strings.Join(out.Warnings, " "); !strings.Contains(w, "feed is 12 minutes late") {
+			t.Errorf("warnings %q", w)
+		}
+		raw, _ := json.Marshal(out.Openings)
+		for _, field := range []string{`"state"`, "band_vs_normal", "days_", "judgment"} {
+			if len(out.Openings) == 0 || strings.Contains(string(raw), field) {
+				t.Errorf("%s in %s", field, raw)
+			}
+		}
+	})
+}
+
+// Each band names what its figure compares, and the figure is the one of that
+// meaning. rank_bands and compare_areas keep all reports for every band.
+func TestMCPBandMeaning(t *testing.T) {
+	now := time.Now().Unix()
+	withStationWord(t, now, false)
+	// 20m gets live reports too, and FN31 a baseline, but no station history.
+	history := seededHotBandsHistory(now)
+	for _, m := range history[:len(history):len(history)] {
+		m.B = "20m"
+		history = append(history, m)
+	}
+	withHubHistory(t, history)
+	resetAreaIndex(t)
+	fn31, _ := maidenhead.ClusterAnchor("FN31")
+	dxBaseline.mu.Lock()
+	for _, anchor := range []string{"JN68", fn31} {
+		for _, band := range []string{"15m", "20m"} {
+			for slot := 0; slot < SlotsOfDay; slot++ {
+				dxBaseline.clusterBuckets[baselineClusterKey(anchor, band, slot, 3, 0)] = &baselineBucket{Band: band, SlotOfDay: slot, DistanceTier: 3, Count: 2000}
+			}
+		}
+	}
+	dxBaseline.mu.Unlock()
+	cs := mcpTestSession(t, "")
+	qth := map[string]any{"qth": "JO62"}
+	places := map[string]any{"qths": []string{"JO62", "FN31"}}
+	call := func(tool string, args map[string]any) map[string]any {
+		t.Helper()
+		res, out := mcpCall(t, cs, tool, args)
+		if res.IsError {
+			t.Fatalf("%s: %s", tool, mcpErrText(res))
+		}
+		return out
+	}
+	rowsOf := func(out map[string]any) map[string]map[string]any {
+		rows := map[string]map[string]any{}
+		for _, r := range out["bands"].([]any) {
+			row := r.(map[string]any)
+			rows[row["band"].(string)] = row
+		}
+		return rows
+	}
+	offRows := rowsOf(call("band_conditions", qth))
+	for band, row := range offRows {
+		if _, ok := row["meaning"]; ok {
+			t.Errorf("switch off: %s has a meaning", band)
+		}
+	}
+	for area, meaning := range map[string]string{"JN68": stationMeaningPerStation, fn31: stationMeaningAllReports} {
+		if e := stationEntryFor(stationBandsFor(true, area, now), "20m"); e.Meaning != meaning {
+			t.Fatalf("20m in %s: %+v, want %s", area, e, meaning)
+		}
+	}
+	offRank, offCompare := call("rank_bands", qth), call("compare_areas", places)
+
+	stationWordOn = true
+	out := call("band_conditions", qth)
+	rows := rowsOf(out)
+	if r := rows["20m"]; r["meaning"] != "per_station" || r["level"] != "below" || r["vs_normal"] != 0.5 || r["stations_note"] != "more" {
+		t.Errorf("20m: %v", r)
+	}
+	if r := rows["15m"]; r["meaning"] != "all_reports" || r["meaning_reason"] != "few_stations" ||
+		r["vs_normal"] != offRows["15m"]["vs_normal"] || r["level"] != offRows["15m"]["level"] {
+		t.Errorf("15m: %v, switch off %v", r, offRows["15m"])
+	}
+	if r := rows["80m"]; offRows["80m"] != nil || r["level"] != "weak" || r["vs_normal"] != 0.0 {
+		t.Errorf("80m needs a row of its own: %v, switch off %v", r, offRows["80m"])
+	}
+	for _, want := range []string{"below 20m 0.5x", "weak 80m", "Reports per station (last 30 min): 80m, 20m.", "15m (few_stations)"} {
+		if sum := out["summary"].(string); !strings.Contains(sum, want) {
+			t.Errorf("summary %q lacks %q", sum, want)
+		}
+	}
+
+	quiet := map[string]map[string]any{}
+	for _, i := range call("whats_unusual", qth)["items"].([]any) {
+		it := i.(map[string]any)
+		if it["kind"] == "band_busy" && it["meaning"] == "per_station" {
+			t.Errorf("no band has more reports per station: %v", it)
+		}
+		if it["kind"] == "band_quiet" {
+			quiet[it["band"].(string)] = it
+		}
+	}
+	if it := quiet["20m"]; it["meaning"] != "per_station" || it["vs_normal"] != 0.5 || !strings.Contains(it["reason"].(string), "reports per station") {
+		t.Errorf("20m item: %v", it)
+	}
+	if it := quiet["80m"]; it["meaning"] != "per_station" || !strings.Contains(it["reason"].(string), "weak") {
+		t.Errorf("80m item: %v", it)
+	}
+
+	for tool, off := range map[string]map[string]any{"rank_bands": offRank, "compare_areas": offCompare} {
+		args := qth
+		if tool == "compare_areas" {
+			args = places
+		}
+		on := call(tool, args)
+		if a, b := mustJSON(t, off), mustJSON(t, on); a != b {
+			t.Errorf("%s changed with the switch:\n%s\n%s", tool, a, b)
+		}
+		if !strings.Contains(on["summary"].(string), "all reports") {
+			t.Errorf("%s summary does not name all reports: %s", tool, on["summary"])
+		}
+	}
+}
+
+// AE9: a missing path is usually open, so no answer calls it closed.
+func TestNoShowItemsNeverSayClosed(t *testing.T) {
+	n := &noShowResponse{State: noShowUncertain, Paths: noShowPaths{Missing: []noShowBand{{Band: "20m", Regions: []noShowPath{
+		{Region: "NA", Usual: 40, Closed: true}, {Region: "JA", Live: 2, Usual: 30}}}}}}
+	items := noShowItems(n)
+	if len(items) != 1 {
+		t.Fatalf("items: %+v", items)
+	}
+	got := items[0].Reason
+	for _, want := range []string{"North America (no reports, usual 40, the beacons fail too)", "Japan (2 reports, usual 30, far below usual)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q lacks %q", got, want)
+		}
+	}
+	if strings.Contains(got, "closed") {
+		t.Errorf("calls a usual path closed: %q", got)
 	}
 }

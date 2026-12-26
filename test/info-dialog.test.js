@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 
 import { initInfoDialog } from '../static/info-dialog.js';
@@ -21,6 +21,30 @@ function setup({ seen = true } = {}) {
 }
 
 const escape = (target = document) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+describe('Help dialog at the first start', () => {
+    beforeEach(() => { document.body.innerHTML = ''; });
+
+    it('stays closed if the storage cannot remember it', () => {
+        const forgets = { getItem: () => null, setItem: () => {} };
+        expect(initInfoDialog({ storage: forgets }).isOpen()).toBe(false);
+        const storage = memoryStorage();
+        expect(initInfoDialog({ storage }).isOpen()).toBe(true);
+        expect(storage.getItem('infoShown')).toBe('true');
+    });
+
+    it('stays closed over a visit, and is not marked as shown', async () => {
+        const saved = memoryStorage();
+        vi.stubGlobal('localStorage', saved);
+        window.history.replaceState(null, '', '/?qth=JO32');
+        vi.resetModules();
+        const visit = await import('../static/info-dialog.js');
+        expect(visit.initInfoDialog().isOpen()).toBe(false);
+        expect(saved.getItem('infoShown')).toBeNull();
+        window.history.replaceState(null, '', '/');
+        vi.unstubAllGlobals();
+    });
+});
 
 describe('Help dialog', () => {
     beforeEach(() => { document.body.innerHTML = ''; });
@@ -119,5 +143,15 @@ describe('Help text', () => {
         expect(en).not.toMatch(/Click anywhere on the map|somrthing|intrested/);
         expect(existsSync('static/info.de.md')).toBe(false);
         expect(readFileSync('static/info.html', 'utf8')).not.toMatch(/info\.de\.md/);
+    });
+});
+
+describe('Help texts', () => {
+    it('describe the reports per station only when the server sends that word', () => {
+        const live = /^const stationWordLive = (true|false)$/m.exec(readFileSync('cmd/horstreporter/station_reading.go', 'utf8'))[1] === 'true';
+        const texts = { 'info.md': 'reports per station', 'info.fr.md': 'rapports par station', 'info.ja.md': '1 局あたりのレポート数' };
+        for (const [file, text] of Object.entries(texts)) {
+            expect(readFileSync(`static/${file}`, 'utf8').includes(text), file).toBe(live);
+        }
     });
 });

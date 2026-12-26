@@ -1,9 +1,12 @@
 import { defineConfig } from 'vitest/config';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 // Coverage floor (unit U8): no-regression floor for `static/` statements at the
 // measured post-work level. Enforced on every `npm run check` / `npm run test:coverage`
 // run via vitest's built-in coverage.thresholds (no new dependencies).
 export default defineConfig({
+  // For the tests of the Svelte controls in src/.
+  plugins: [svelte({ hot: false })],
   test: {
     environment: 'jsdom',
     include: ['test/**/*.test.js', 'static/**/*.test.js'],

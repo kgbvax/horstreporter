@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store';
+import { settings } from './settings.js';
 
 // Central reactive store for non-canvas UI state. Single source of truth for
 // the controls/sidebar/panels, replacing scattered DOM + localStorage reads.
@@ -23,7 +24,7 @@ const defaults = {
 
 function loadInitial() {
     try {
-        const raw = localStorage.getItem(PERSIST_KEY);
+        const raw = settings.getItem(PERSIST_KEY);
         if (raw) {
             const saved = { ...defaults, ...JSON.parse(raw) };
             // The DX cluster toggle was removed; drop its stale persisted field.
@@ -32,7 +33,7 @@ function loadInitial() {
             if (saved.target !== undefined && saved.qth === undefined) {
                 saved.qth = saved.target;
                 delete saved.target;
-                localStorage.setItem(PERSIST_KEY, JSON.stringify(saved));
+                settings.setItem(PERSIST_KEY, JSON.stringify(saved));
             }
             return saved;
         }
@@ -43,5 +44,5 @@ function loadInitial() {
 export const uiStore = writable(loadInitial());
 
 uiStore.subscribe((v) => {
-    try { localStorage.setItem(PERSIST_KEY, JSON.stringify(v)); } catch (_) { /* private mode */ }
+    try { settings.setItem(PERSIST_KEY, JSON.stringify(v)); } catch (_) { /* private mode */ }
 });

@@ -6,6 +6,7 @@ import { radialLine, strokeCircle } from './canvas-draw.js';
 import { aggregateSpots, buildGeoBandField, buildTerritoryShapes, coarsenForExtent, drawDots, drawTerritoryShapes, loneDotPoints } from './active-area.js';
 import { dataNow, GRAYLINE_BUCKET_MS } from './data-now.js';
 import { clearMapTokenCache, COUNTRY_FILL_OPACITY, getMapTokens, mixHexColors } from './map-tokens.js';
+import { settings } from './settings-store.js';
 
 const EARTH_RADIUS_KM = 6371;
 const ANTIPODE_KM = Math.PI * EARTH_RADIUS_KM;
@@ -1479,7 +1480,7 @@ function withHorizonClip(ctx, width, height, drawFn) {
 
 export function renderAzimuthScene({ spots = [], style, dataNowMs } = {}) {
     if (!state.enabled) return;
-    const perfEnabled = typeof window !== 'undefined' && window.localStorage?.getItem('azimuthProfile') === 'true';
+    const perfEnabled = settings.getItem('azimuthProfile') === 'true';
     const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
     const profile = perfEnabled ? { start: nowMs() } : null;
 

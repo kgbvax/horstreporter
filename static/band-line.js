@@ -9,12 +9,16 @@ import { regionPhrases } from './no-show.js';
 
 // Same limit as noShowMaxLagSec on the server.
 const MAX_FEED_LAG_S = 600;
-const COMPARED = ['above', 'normal', 'below'];
+// The station_ levels compare the reports per station. They are not a statement
+// about how busy a band is, so they have their own words.
+const STATION_LEVELS = { above: 'station_above', normal: 'station_normal', below: 'station_below', weak: 'weak' };
+const STATION_BAD = ['weak', 'station_below'];
+const COMPARED = ['above', 'normal', 'below', ...Object.values(STATION_LEVELS)];
 // What hides an opening he follows, the most telling reason first.
 const FOLLOWED = ['cap', 'cooldown', 'min_gap', 'confirming', 'said', 'answered'];
 const MAX_REGIONS = 3;
 // Facts that name a band on which something is going on.
-export const GOOD_NEWS = ['opening', 'open', 'rising', 'dx_surge', 'above'];
+export const GOOD_NEWS = ['opening', 'open', 'rising', 'dx_surge', 'above', 'station_above'];
 
 const TEXT = {
     en: {
@@ -34,6 +38,10 @@ const TEXT = {
             above: (b) => `${b} is busier than usual.`,
             below: (b) => `${b} is quieter than usual.`,
             normal: (b) => `${b} is as usual.`,
+            station_above: (b) => `Stations on ${b} get out better than usual.`,
+            station_below: (b) => `Stations on ${b} get out worse than usual.`,
+            station_normal: (b) => `Stations on ${b} get out as usual.`,
+            weak: (b) => `${b} is weak. Hardly anybody around you is heard there.`,
             closed_hour: 'Usually none of your bands is open at this hour.',
             nothing: 'Nothing worth shouting about on your bands.',
             too_few: 'Too few reports around you to compare.',
@@ -76,6 +84,10 @@ const TEXT = {
             above: (b) => `Auf ${b} ist mehr los als sonst.`,
             below: (b) => `Auf ${b} ist weniger los als sonst.`,
             normal: (b) => `Auf ${b} ist alles wie immer.`,
+            station_above: (b) => `Auf ${b} kommen die Stationen besser raus als sonst.`,
+            station_below: (b) => `Auf ${b} kommen die Stationen schlechter raus als sonst.`,
+            station_normal: (b) => `Auf ${b} kommen die Stationen raus wie immer.`,
+            weak: (b) => `${b} ist schwach. Aus deiner Gegend wird dort kaum jemand gehört.`,
             closed_hour: 'Um diese Zeit ist meist keins deiner Bänder offen.',
             nothing: 'Auf deinen Bändern ist nichts, wofür ich brüllen würde.',
             too_few: 'Aus deiner Gegend kommen zu wenige Meldungen für einen Vergleich.',
@@ -104,12 +116,33 @@ const TEXT = {
 };
 
 /**
+ * The level of each band in a /api/hot_bands answer, in the meaning that the
+ * server gives it. A band with the meaning per_station has the word of its
+ * station_bands entry, any other band its activity_level.
+ *
+ * @param {any} data
+ * @returns {Record<string, string>}
+ */
+export function bandLevels(data) {
+    const name = (b) => String(b || '').trim().toLowerCase();
+    const list = (v) => (Array.isArray(v) ? v : []);
+    const levels = Object.fromEntries(list(data?.holding).map((h) => [name(h?.band), h?.activity_level || '']));
+    for (const s of list(data?.station_bands)) {
+        if (s?.meaning !== 'per_station') continue;
+        const band = name(s.band);
+        // Without a live report there is nothing to say, except that it is weak.
+        if (band in levels || s.level === 'weak') levels[band] = STATION_LEVELS[s.level] || '';
+    }
+    return levels;
+}
+
+/**
  * Which fact wins, and why he keeps it to himself.
  *
  * @param {{
  *   status?: ''|'no_qth'|'looking'|'no_answer',
  *   bands: string[],                      bands he comments on that are switched on
- *   levels?: Record<string, string>,      activity_level by band; absent = no live reports
+ *   levels?: Record<string, string>,      from bandLevels; absent = no live reports
  *   usual?: Record<string, string[]|null>, usual regions now; null = the Almanac does not know
  *   why?: Record<string, {code: string, until?: number, kind?: string}>,
  *   said?: string[],                      bands he called in the last minutes that did not fade since
@@ -154,14 +187,18 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
     const isUsual = (b) => regionsOf(b).length > 0;
     const at = (level) => free.filter((b) => levels[b] === level);
 
-    const news = about(free.filter((b) => why[b]?.code === 'usual'), (b) => (why[b].kind === 'dx_surge' ? 'dx_surge' : 'rising'), () => 'usual')
-        || about(at('above'), () => 'above', (b) => (isUsual(b) ? 'usual' : 'no_opening'))
+    // A band can have more reports while its stations get out worse.
+    const news = about(free.filter((b) => why[b]?.code === 'usual' && !STATION_BAD.includes(levels[b])), (b) => (why[b].kind === 'dx_surge' ? 'dx_surge' : 'rising'), () => 'usual')
+        || about([...at('above'), ...at('station_above')], (b) => levels[b], (b) => (isUsual(b) ? 'usual' : 'no_opening'))
+        // The server gives these only while the feed is complete.
+        || about(at('weak'), () => 'weak', () => 'bad_news')
+        || about(at('station_below'), () => 'station_below', () => 'bad_news')
         // Quiet is a statement only when the server judged the feed as good.
         || (fresh && paths.reason !== 'no_square' ? about(at('below').filter(isUsual), () => 'below', () => 'quieter') : null);
     if (news) return news;
     // Something is missing or can be weak after a storm, so "nothing new" would contradict the section.
     if (listed.size || noShow?.state === 'recovery') return badNews;
-    const normal = about(at('normal').filter(isUsual), () => 'normal', () => 'nothing_new');
+    const normal = about([...at('normal'), ...at('station_normal')].filter(isUsual), (b) => levels[b], () => 'nothing_new');
     if (normal) return normal;
     if (bands.some((b) => COMPARED.includes(levels[b]))) return line('nothing', 'quiet');
     if (bands.every((b) => Array.isArray(usual[b]) && !usual[b].length)) return line('closed_hour', 'quiet');

@@ -149,6 +149,70 @@ fallback (`wspr_climatology.json`) when Postgres is not configured.
 
 ---
 
+### `dx_station_halfhour`
+
+Stations and their PSKReporter FT8/FT4 reports per 6×6 block, band and closed
+half hour. Written by `station_store.go` from the live history
+(`station_counts.go`), 15 minutes after the end of the half hour, or up to 40
+minutes while the PSKReporter feed runs late. Read
+by `station_reading.go`: `station_bands` compares the reports per station with
+the median of these days. That list is still switched off.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `day_index` | `BIGINT` | NOT NULL | UTC day index of the start |
+| `slot_of_day` | `INTEGER` | NOT NULL | UTC slot bucket (30-min) |
+| `stations` | `INTEGER` | NOT NULL | Stations of the block that were heard |
+| `stations_once` | `INTEGER` | NOT NULL | Of these, the stations with exactly one report |
+| `sent_reports` | `INTEGER` | NOT NULL | Reports of the stations that were heard |
+| `reporting_stations` | `INTEGER` | NOT NULL | Stations of the block that reported others |
+| `cluster_anchor` | `TEXT` | NOT NULL | 6×6 grid-cluster anchor locator, as in `dx_baseline_cluster` |
+| `band` | `TEXT` | NOT NULL | Band token |
+
+Primary key:
+
+- `(cluster_anchor, slot_of_day, day_index, band)`
+
+Indexes:
+
+- `idx_dx_station_halfhour_day_index` on `(day_index)`, for the prune
+
+The reports per station are
+`(sent_reports - stations_once) / (stations - stations_once)`. Stations heard
+only once do not count, because a single receiver can add many of them. The
+three numbers can be added across blocks, but not across half hours.
+
+A half hour is written once, together with its coverage row, in one
+transaction. The first write wins. A block and band without any station has no
+row: zero stations if the half hour has a coverage row, unknown if it has none.
+
+Size: about 1,100 rows per half hour on a busy afternoon. 35 days with that
+many rows in each half hour are 1.8 million rows and 260 MB with indexes
+(measured on a scratch database).
+
+---
+
+### `dx_station_halfhour_coverage`
+
+How complete each half hour of `dx_station_halfhour` is.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `day_index` | `BIGINT` | NOT NULL | UTC day index of the start |
+| `slot_of_day` | `INTEGER` | NOT NULL | UTC slot bucket (30-min) |
+| `covered_minutes` | `INTEGER` | NOT NULL | Minutes (1 to 30) with reports, outside of the restart gap |
+| `world_reports` | `BIGINT` | NOT NULL | Reports of all blocks when the half hour was closed |
+| `world_reports_at_end` | `BIGINT` | NULL | The same total just after the end. The difference is the late reports. NULL when the server started later than that |
+
+Primary key:
+
+- `(day_index, slot_of_day)`
+
+A missing row means that nothing is known about the half hour. Both tables are
+pruned after `-dx-region-baseline-retention-days` and hold no callsigns.
+
+---
+
 ### `dx_meta`
 
 Generic metadata key/value table.
