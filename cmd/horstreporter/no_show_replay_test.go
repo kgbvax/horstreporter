@@ -103,6 +103,7 @@ func TestNoShowReplay(t *testing.T) {
 		h := newNoShowHistory(rows, world)
 		quietDays, noShowDays, normalSlots, slots := map[int64]bool{}, map[int64]bool{}, 0, 0
 		afterStorm, recoveryFrom := map[int64]bool{}, int64(0)
+		covered := noShowRecovery(square, &geomagRecovery{}) // nil: this square has no recovery
 		signBefore17, messageAt, shown := false, int64(0), ""
 		for abs := (firstDay + noShowHistoryDays) * 48; abs < (lastDay+1)*48; abs++ {
 			now, day := (abs+1)*1800, abs/48
@@ -143,8 +144,8 @@ func TestNoShowReplay(t *testing.T) {
 			}
 			if day < replayStormDay || day > replayStormEnd {
 				quietDays[day] = true
-				in.Storm, in.Recovery = geomagStorm{}, noShowRecovery(square, &geomagRecovery{})
-				if in.Recovery != nil && evaluateNoShow(in).State == noShowActive {
+				in.Storm, in.Recovery = geomagStorm{}, covered
+				if covered != nil && evaluateNoShow(in).State == noShowActive {
 					afterStorm[day] = true
 				}
 				if got.State == noShowActive {
@@ -154,7 +155,7 @@ func TestNoShowReplay(t *testing.T) {
 		}
 		t.Logf("%s: no-show on %d %v of %d other days, looks normal in %d of %d half hours; 24 Dec evening message at %s",
 			square, len(noShowDays), noShowDays, len(quietDays), normalSlots, slots, time.Unix(messageAt, 0).UTC().Format("15:04"))
-		if noShowRecovery(square, &geomagRecovery{}) != nil {
+		if covered != nil {
 			t.Logf("%s: the rule after a storm on %d %v of %d other days, recovery from %s", square, len(afterStorm), afterStorm, len(quietDays), time.Unix(recoveryFrom, 0).UTC().Format("2 Jan 15:04"))
 			recoveryHits, recoveryDays = recoveryHits+len(afterStorm), recoveryDays+len(quietDays)
 			if want := unixAt(replayStormDay+1, 21, 0); lastDay > replayStormDay && recoveryFrom != want {
