@@ -248,7 +248,7 @@ func main() {
 	dxRawSpotRetentionDaysFlag := flag.Int("dx-raw-spot-retention-days", 4, "Delete dx_raw_spots rows older than this many days (0 disables retention).")
 	// 35d covers the 30-day regionCalendarStats / WsprRegionCalendarStats lookback
 	// (propIntelRegionBaselineDaysBack = 30) with headroom.
-	dxRegionBaselineRetentionDaysFlag := flag.Int("dx-region-baseline-retention-days", 35, "Delete dx_region_baseline_daily rows older than this many day_index days (0 disables retention).")
+	dxRegionBaselineRetentionDaysFlag := flag.Int("dx-region-baseline-retention-days", 35, "Delete rows of dx_region_baseline_daily, dx_station_halfhour and dx_station_halfhour_coverage older than this many day_index days (0 disables retention).")
 	// Almanac seasonal record (U3): folds final days of dx_region_baseline_daily
 	// into the permanent packed record and gates that table's prune by the fold
 	// watermark. Runs on its own ticker, independent of the retention flag.
@@ -415,6 +415,15 @@ func main() {
 				}
 			}
 		}
+		// Station counts per half hour (station_store.go). A failure here is not
+		// fatal: the queue creates the tables again before its first write.
+		if st := dxBaseline.Store(); st != nil {
+			stationHalfHours = newStationHalfHourQueue(st.ensureStationHalfHours, st.writeStationHalfHour)
+			if err := st.ensureStationHalfHours(context.Background()); err != nil {
+				logError("station count tables: creation failed (will retry): %v", err)
+			}
+			go stationHalfHours.run()
+		}
 		backfillMinutes := liveHistoryRetentionMinutes
 		if backfillMinutes <= 0 {
 			backfillMinutes = defaultLiveHistoryRetentionMinutes
@@ -495,6 +504,10 @@ func main() {
 		liveHistoryCompleteSince.Store(ingestStart)
 	}
 	go startMQTT()
+
+	// Station counts per block and band. They start after the backfill and the
+	// gap record above, which decide which minutes count as complete.
+	go runStationCounts(hub, stationCounts, stationHalfHours)
 
 	if *geomagEnable {
 		go runGeomagPoller()

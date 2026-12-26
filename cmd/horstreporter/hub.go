@@ -48,6 +48,10 @@ type Hub struct {
 	// client's "last seen" of 0 means nothing seen). It lets resuming clients
 	// ask for "everything after seq N" without a per-message field.
 	baseSeq uint64
+	// swaps counts replaceHistoryLocked calls. A reader that keeps state from
+	// the messages it has seen compares it to notice that the history is
+	// another one: baseSeq alone looks the same as after a front drop.
+	swaps uint64
 }
 
 // hubEpoch identifies this process's sequence space. Sequence numbers restart
@@ -100,6 +104,7 @@ func (h *Hub) windowFromLocked(idx int) []MQTTMessage {
 func (h *Hub) replaceHistoryLocked(merged []MQTTMessage) {
 	h.baseSeq += uint64(len(h.history))
 	h.history = merged
+	h.swaps++
 }
 
 var hub = &Hub{

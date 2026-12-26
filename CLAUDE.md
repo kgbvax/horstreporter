@@ -85,6 +85,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `dx_postgres.go` — Postgres persistence for raw spots and baseline
 - `almanac_season_store.go` / `almanac_record_repair.go` — the permanent seasonal record: the nightly fold, the proof that a day is complete (`almanac_complete_days`), and the background repair of days without that proof. The prune of the daily table waits for the repair
 - `record_copy.go` + `scripts/record-export.sh` / `scripts/record-fetch.sh` — copies of the permanent tables for a second machine, see `docs/runbooks/permanent-record-copies.md`
+- `station_counts.go` / `station_store.go` — stations and their reports per 6×6 block, band and minute (last 75 minutes), counted from `hub.history` by a background goroutine every 30 s, never on the ingest path. Each half hour is stored once, 15 minutes after its end, or up to 40 minutes while the feed runs late (`dx_station_halfhour`, `dx_station_halfhour_coverage`); `/api/stats` `postgres.station_halfhours` shows if that stops. The filter must stay the one of the regional count (`areaIndexKey.classify`)
 - `rbn.go` — optional RBN (Reverse Beacon Network) CW/RTTY raw telnet ingest; `source_type='rbn'`, activity + live + prop_intel v2 (kept out of the FT8-SNR baseline). Spots carry calls only; locators come from:
   - `rbn_skimmers.go` — RBN's published skimmer list (grid per skimmer, refetched every 6 h)
   - `call_locators.go` — callsign → locator cache, filled from PSKReporter / WSPR history by a background walker (never on the ingest hot path)

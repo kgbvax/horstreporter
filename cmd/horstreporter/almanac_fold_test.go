@@ -1118,8 +1118,9 @@ func foldActive(f *almanacDayFold) map[almanacGridBand]struct{} {
 	return out
 }
 
-// TestPruneRegionBaselinesGateFailure: a gate error skips the table
-// (never pruned ungated) and bumps the streak; a gate success resets it. ERROR escalation fires at 3, then every
+// TestPruneRegionBaselinesGateFailure: a gate error skips only the dx
+// table (never pruned ungated), still prunes the station counts, and bumps the
+// streak; a gate success resets it. ERROR escalation fires at 3, then every
 // 24 further failures.
 func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 	var streak atomic.Int64
@@ -1131,12 +1132,15 @@ func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 	gateErr := func() (int64, error) { return 0, errors.New("injected gate failure") }
 	for i := 1; i <= 3; i++ {
 		pruned = map[string]int64{}
-		n, err := pruneRegionBaselinesGated(gateErr, prune, &streak)
-		if err != nil || n != 0 {
-			t.Fatalf("run %d: n=%d err=%v, want 0 nil", i, n, err)
+		n, err := pruneRegionBaselinesGated(100, gateErr, prune, &streak)
+		if err != nil || n != 2 {
+			t.Fatalf("run %d: n=%d err=%v, want 2 nil", i, n, err)
 		}
-		if len(pruned) != 0 {
-			t.Fatalf("run %d: pruned despite gate failure: %v", i, pruned)
+		if _, ok := pruned["dx_region_baseline_daily"]; ok {
+			t.Fatalf("run %d: dx table pruned despite gate failure", i)
+		}
+		if pruned["dx_station_halfhour"] != 100 || pruned["dx_station_halfhour_coverage"] != 100 {
+			t.Fatalf("run %d: station count tables = %v", i, pruned)
 		}
 		if got := streak.Load(); got != int64(i) {
 			t.Fatalf("run %d: streak = %d", i, got)
@@ -1144,8 +1148,8 @@ func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 	}
 
 	pruned = map[string]int64{}
-	n, err := pruneRegionBaselinesGated(func() (int64, error) { return 93, nil }, prune, &streak)
-	if err != nil || n != 1 || len(pruned) != 1 { // the wspr_ and prop_ tables are kept for good
+	n, err := pruneRegionBaselinesGated(100, func() (int64, error) { return 93, nil }, prune, &streak)
+	if err != nil || n != 3 || len(pruned) != 3 { // the wspr_ and prop_ tables are kept for good
 		t.Fatalf("gate ok: n=%d err=%v", n, err)
 	}
 	if pruned["dx_region_baseline_daily"] != 93 {
