@@ -218,8 +218,8 @@ func (s *wsprFakeStore) commitMonth(ctx context.Context, m *almanacWSPRMonth) er
 			delete(s.activity, k)
 		}
 	}
-	for k, v := range m.Counts {
-		s.counts[wsprFakeSeasonKey{k.Grid4, k.Band, k.Region, m.YearMonth, almanacSeasonLayerWSPR}] = almanacSparseEncode(v, m.hist(k))
+	for k := range m.Cells {
+		s.counts[wsprFakeSeasonKey{k.Grid4, k.Band, k.Region, m.YearMonth, almanacSeasonLayerWSPR}] = m.encode(k)
 	}
 	for k, v := range m.Activity {
 		s.activity[wsprFakeActivityKey{k.Grid, k.Band, m.YearMonth, almanacSeasonLayerWSPR}] = v

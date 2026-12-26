@@ -248,7 +248,7 @@ func main() {
 	dxRawSpotRetentionDaysFlag := flag.Int("dx-raw-spot-retention-days", 4, "Delete dx_raw_spots rows older than this many days (0 disables retention).")
 	// 35d covers the 30-day regionCalendarStats / WsprRegionCalendarStats lookback
 	// (propIntelRegionBaselineDaysBack = 30) with headroom.
-	dxRegionBaselineRetentionDaysFlag := flag.Int("dx-region-baseline-retention-days", 35, "Delete dx_region_baseline_daily / wspr_region_baseline_daily rows older than this many day_index days (0 disables retention).")
+	dxRegionBaselineRetentionDaysFlag := flag.Int("dx-region-baseline-retention-days", 35, "Delete dx_region_baseline_daily rows older than this many day_index days (0 disables retention).")
 	// Almanac seasonal record (U3): folds final days of dx_region_baseline_daily
 	// into the permanent packed record and gates that table's prune by the fold
 	// watermark. Runs on its own ticker, independent of the retention flag.
@@ -270,6 +270,10 @@ func main() {
 	almanacSNRBackfillCutoffFlag := flag.Int64("almanac-snr-backfill-cutoff-unix", 0,
 		"Unix time the SNR columns were added (live SNR counting start) for the SNR backfill's partial deploy day; 0 = dx_meta almanac_snr_columns_added_unix. Prod: 1790609737.")
 	pushTrustedProxyCIDRFlag := flag.String("push-trusted-proxy-cidr", "", "Comma-separated CIDR ranges of trusted TLS-terminating proxies whose X-Forwarded-For header is honored for per-IP rate limiting of /api/history (e.g. \"10.0.0.0/8,172.16.0.0/12\"). When unset, X-Forwarded-For is NOT trusted and the client IP is taken from RemoteAddr — this prevents spoofed-XFF rate-limit bypass. (The name predates the removal of Web Push.)")
+	almanacRecordRepairFlag := flag.Bool("almanac-record-repair", true,
+		"Store the days that dx_region_baseline_daily still holds again with complete counts (needs -almanac-fold-enable and -almanac-disk-path; false: skip).")
+	flag.StringVar(&recordCopyStatusPath, "record-copy-status", "",
+		"File that scripts/record-export.sh writes after a good copy of the permanent tables; its age is shown in /api/stats. Empty = not shown.")
 	flag.Parse()
 	// hub.history starts empty; the startup backfill (if any) moves this back.
 	liveHistoryCompleteSince.Store(time.Now().Unix())
@@ -370,6 +374,9 @@ func main() {
 				almanacAreas, *almanacWSPRBackfillYearsFlag)
 			if *almanacFoldEnableFlag {
 				startAlmanacFold(st, *almanacDiskPathFlag, almanacAreas)
+				if *almanacRecordRepairFlag {
+					startAlmanacRecordRepair(st, *almanacDiskPathFlag)
+				}
 			}
 			// One-off SNR backfill (background, after a start delay).
 			if *almanacSNRBackfillFlag {
@@ -624,11 +631,10 @@ func main() {
 		logInfo("dx_raw_spots retention enabled: %d days", retentionDays)
 	}
 
-	// dx_region_baseline_daily / wspr_region_baseline_daily retention loop:
-	// both tables are keyed by day_index and only read over a ~30-day window
-	// (regionCalendarStats / WsprRegionCalendarStats), so rows older than the
-	// configured window are dead weight that would otherwise grow the tables
-	// unbounded. Prune once an hour; disabled when retention is 0 days. The
+	// dx_region_baseline_daily retention loop: the table is keyed by day_index
+	// and only read over a ~30-day window (regionCalendarStats), so rows older
+	// than the configured window are dead weight that would otherwise grow the
+	// table unbounded. Prune once an hour; disabled when retention is 0 days. The
 	// prune is sargable on the day_index index (built by initSchema / the
 	// migrate_add_region_day_index.sql migration).
 	if dxBaseline != nil && *dxRegionBaselineRetentionDaysFlag > 0 {

@@ -226,8 +226,8 @@ func TestAlmanacFoldWritesHistogramsFromSNRStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	enc := st.state.counts[fakeSeasonKey{"JO32", "20m", "NA", ym}]
-	if len(enc) == 0 || enc[0] != almanacSparseVersion2 {
-		t.Fatalf("fold must write v2: %x", enc)
+	if len(enc) == 0 || enc[0] != almanacSparseVersion3 {
+		t.Fatalf("fold must write v3: %x", enc)
 	}
 	var dense [almanacSeasonCountsLen]byte
 	var hist [almanacSeasonCountsLen]almanacSNRHist
@@ -545,10 +545,7 @@ func TestAlmanacWSPRSNRBins(t *testing.T) {
 	first, _ := almanacWSPRMonthDays(ym)
 	m.addRing(first+2, r)
 	k := almanacSegKey{Grid4: "JO32", Band: "20m", Region: almanacWSPRRegion("FN20")}
-	if m.Hist[k] == nil {
-		t.Fatalf("no histogram stored for %+v", k)
-	}
-	enc := almanacSparseEncode(m.Counts[k], m.hist(k))
+	enc := m.encode(k)
 	var dense [almanacSeasonCountsLen]byte
 	var hist [almanacSeasonCountsLen]almanacSNRHist
 	if err := almanacSparseDecodeHist(enc, &dense, &hist); err != nil {
@@ -605,15 +602,14 @@ func TestAlmanacWSPRBusyCellScaledOnce(t *testing.T) {
 		m.addRing(first, almanacWSPRAggRow{Slot: 20, Band: 14, Rx4: "JO32", Tx4: "FN20", C: 18, H: []almanacWSPRInt{9, 3, 0, 0, 0, 6}})
 	}
 	k := almanacSegKey{Grid4: "JO32", Band: "20m", Region: almanacWSPRRegion("FN20")}
-	hist := m.hist(k)
-	if hist == nil {
-		t.Fatal("no histogram")
-	}
+	var dense [almanacSeasonCountsLen]byte
+	var hist [almanacSeasonCountsLen]almanacSNRHist
+	_ = almanacSparseDecodeHist(m.encode(k), &dense, &hist) // the count, 1800, is above the fixture's byte
 	if got := hist[almanacSegmentOffset(1)+20]; got != (almanacSNRHist{255, 85, 0, 0, 0, 170}) {
 		t.Fatalf("WSPR busy cell = %v, want the 900/300/0/0/0/600 ratios", got)
 	}
-	if m.hist(almanacSegKey{Grid4: "JO32", Band: "40m", Region: "NA"}) != nil {
-		t.Fatal("a key without SNR data must have no histogram")
+	if c := m.Cells[k][almanacSegmentOffset(1)+20]; c.Count != 1800 || c.Bins != [almanacSNRBins]uint32{900, 300, 0, 0, 0, 600} {
+		t.Fatalf("WSPR busy cell stored as %+v", *c)
 	}
 }
 

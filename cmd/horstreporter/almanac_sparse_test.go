@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"math"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 )
@@ -12,15 +14,12 @@ func sparseRoundTrip(t *testing.T, dense *[almanacSeasonCountsLen]byte) []byte {
 	t.Helper()
 	// v1 fixtures: the format prod already holds, which must keep decoding.
 	enc := almanacSparseEncodeV1(dense)
-	// The v2 encoding without SNR data carries exactly one mask byte more
-	// per cell and decodes to the same counts.
-	enc2 := almanacSparseEncode(dense, nil)
-	if len(enc2) != almanacSparseEncodedLen(dense, nil) || cap(enc2) != len(enc2) {
-		t.Fatalf("v2 encoded len %d / cap %d, want exactly %d", len(enc2), cap(enc2), almanacSparseEncodedLen(dense, nil))
-	}
-	var got2 [almanacSeasonCountsLen]byte
-	if err := almanacSparseDecode(enc2, &got2); err != nil || got2 != *dense {
-		t.Fatalf("v2 round trip mismatch: %v", err)
+	// The later versions decode to the same counts.
+	for _, enc2 := range [][]byte{almanacSparseEncodeV2(dense, nil), almanacSparseEncode(dense, nil)} {
+		var got2 [almanacSeasonCountsLen]byte
+		if err := almanacSparseDecode(enc2, &got2); err != nil || got2 != *dense {
+			t.Fatalf("v%d round trip mismatch: %v", enc2[0], err)
+		}
 	}
 	var got [almanacSeasonCountsLen]byte
 	if err := almanacSparseDecode(enc, &got); err != nil {
@@ -83,16 +82,6 @@ func TestAlmanacSparseRoundTrip(t *testing.T) {
 			t.Fatalf("full row = %d B, want %d", len(enc), 1+2*almanacSeasonCountsLen)
 		}
 	})
-	t.Run("saturation", func(t *testing.T) {
-		var d [almanacSeasonCountsLen]byte
-		satAdd8(&d[100], 200)
-		satAdd8(&d[100], 200)
-		satAdd8(&d[101], 1<<40)
-		if d[100] != 255 || d[101] != 255 {
-			t.Fatalf("satAdd8 did not saturate: %d %d", d[100], d[101])
-		}
-		sparseRoundTrip(t, &d)
-	})
 	t.Run("random", func(t *testing.T) {
 		r := rand.New(rand.NewSource(1))
 		for i := 0; i < 200; i++ {
@@ -110,11 +99,17 @@ func TestAlmanacSparseMalformed(t *testing.T) {
 	cases := map[string][]byte{
 		"nil":               nil,
 		"empty":             {},
-		"bad version":       {0x03},
+		"bad version":       {0x04},
 		"v2 missing mask":   {0x02, 0x05, 0x01},
 		"v2 missing bin":    {0x02, 0x05, 0x01, 0x03, 0x01},
 		"v2 zero bin":       {0x02, 0x05, 0x01, 0x01, 0x00},
 		"v2 reserved bits":  {0x02, 0x05, 0x01, 0x40},
+		"v3 zero count":     {0x03, 0x05, 0x00, 0x00},
+		"v3 cut count":      {0x03, 0x05, 0x80},
+		"v3 missing mask":   {0x03, 0x05, 0x80, 0x01},
+		"v3 cut bin":        {0x03, 0x05, 0x01, 0x01, 0x80},
+		"v3 zero long bin":  {0x03, 0x05, 0x01, 0x01, 0x80, 0x00},
+		"v3 count > uint32": {0x03, 0x05, 0x80, 0x80, 0x80, 0x80, 0x10, 0x00},
 		"bad version data":  {0x00, 0x00, 0x01},
 		"zero count":        {0x01, 0x05, 0x00},
 		"missing count":     {0x01, 0x05},
@@ -148,9 +143,13 @@ func TestAlmanacSparseMalformed(t *testing.T) {
 }
 
 func TestAlmanacSparseReplaceDay(t *testing.T) {
-	var seg [almanacSeasonSlotsPerDay]byte
-	seg[0], seg[47] = 5, 6
-	enc, err := almanacSparseReplaceDay(nil, 31, &seg, nil)
+	day := func(dom int, slotCounts ...int) (cells []almanacCell) {
+		for i := 0; i < len(slotCounts); i += 2 {
+			cells = append(cells, almanacCell{Pos: almanacSegmentOffset(dom) + slotCounts[i], Count: uint32(slotCounts[i+1])})
+		}
+		return cells
+	}
+	enc, err := almanacSparseReplaceDay(nil, 31, day(31, 0, 5, 47, 6))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,14 +159,12 @@ func TestAlmanacSparseReplaceDay(t *testing.T) {
 		t.Fatalf("fresh row = %x", enc)
 	}
 	// Replace day 31 with a different segment; add day 1; idempotent.
-	var seg2 [almanacSeasonSlotsPerDay]byte
-	seg2[3] = 1
-	enc2, _ := almanacSparseReplaceDay(enc, 31, &seg2, nil)
-	enc3, _ := almanacSparseReplaceDay(enc2, 31, &seg2, nil)
+	enc2, _ := almanacSparseReplaceDay(enc, 31, day(31, 3, 1))
+	enc3, _ := almanacSparseReplaceDay(enc2, 31, day(31, 3, 1))
 	if !bytes.Equal(enc2, enc3) {
 		t.Fatalf("replace not idempotent")
 	}
-	enc4, _ := almanacSparseReplaceDay(enc3, 1, &seg, nil)
+	enc4, _ := almanacSparseReplaceDay(enc3, 1, day(1, 0, 5, 47, 6))
 	var d [almanacSeasonCountsLen]byte
 	if err := almanacSparseDecode(enc4, &d); err != nil {
 		t.Fatal(err)
@@ -178,7 +175,7 @@ func TestAlmanacSparseReplaceDay(t *testing.T) {
 		t.Fatalf("replace lost or kept wrong cells")
 	}
 	// Malformed existing row: treated as absent, error reported.
-	enc5, err := almanacSparseReplaceDay([]byte{0x09}, 31, &seg, nil)
+	enc5, err := almanacSparseReplaceDay([]byte{0x09}, 31, day(31, 0, 5, 47, 6))
 	if err == nil || !bytes.Equal(enc5, enc) {
 		t.Fatalf("malformed existing: err=%v enc=%x", err, enc5)
 	}
@@ -220,12 +217,11 @@ func TestAlmanacSparseP90Cost(t *testing.T) {
 	d := spreadRow(315)
 	h := spreadHist(&d)
 	enc := almanacSparseEncode(&d, h)
-	var seg [almanacSeasonSlotsPerDay]byte
-	seg[10] = 3
+	day14 := []almanacCell{{Pos: almanacSegmentOffset(14) + 10, Count: 3}}
 	const n = 2000
 	start := time.Now()
 	for i := 0; i < n; i++ {
-		if _, err := almanacSparseReplaceDay(enc, 14, &seg, nil); err != nil {
+		if _, err := almanacSparseReplaceDay(enc, 14, day14); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,11 +255,10 @@ func BenchmarkAlmanacSparseEachP90(b *testing.B) {
 func BenchmarkAlmanacSparseReplaceDayP90(b *testing.B) {
 	d := spreadRow(315)
 	enc := almanacSparseEncode(&d, spreadHist(&d))
-	var seg [almanacSeasonSlotsPerDay]byte
-	seg[10] = 3
+	day14 := []almanacCell{{Pos: almanacSegmentOffset(14) + 10, Count: 3}}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_, _ = almanacSparseReplaceDay(enc, 14, &seg, nil)
+		_, _ = almanacSparseReplaceDay(enc, 14, day14)
 	}
 }
 
@@ -292,10 +287,7 @@ func TestAlmanacSparseV2RoundTrip(t *testing.T) {
 	d[700] = 9 // no SNR data (e.g. historic DX-cluster-only cell)
 	d[almanacSeasonCountsLen-1], h[almanacSeasonCountsLen-1] = 255, almanacSNRHist{255, 255, 255, 255, 255, 255}
 	h[5] = almanacSNRHist{7} // zero-count cell: histogram dropped
-	enc := almanacSparseEncode(&d, &h)
-	if len(enc) != almanacSparseEncodedLen(&d, &h) {
-		t.Fatalf("len %d != EncodedLen %d", len(enc), almanacSparseEncodedLen(&d, &h))
-	}
+	enc := almanacSparseEncodeV2(&d, &h)
 	// pos 0: gap 0, count 3, mask 0b100001, bins 1, 2.
 	if !bytes.Equal(enc[:6], []byte{0x02, 0x00, 3, 0x21, 1, 2}) {
 		t.Fatalf("head = %x", enc[:6])
@@ -323,7 +315,7 @@ func TestAlmanacSparseV2RoundTrip(t *testing.T) {
 				}
 			}
 		}
-		enc := almanacSparseEncode(&d, &h)
+		enc := almanacSparseEncodeV2(&d, &h)
 		if err := almanacSparseDecodeHist(enc, &gd, &gh); err != nil || gd != d || gh != h {
 			t.Fatalf("random v2 round trip %d: %v", i, err)
 		}
@@ -346,12 +338,10 @@ func TestAlmanacSparseV1ReadsAsNoSNR(t *testing.T) {
 	}); err != nil || n != 2 {
 		t.Fatalf("v1 each: n=%d err=%v", n, err)
 	}
-	// Replacing a day of a v1 row writes v2 and keeps the other days' counts.
-	var seg [almanacSeasonSlotsPerDay]byte
-	var hseg [almanacSeasonSlotsPerDay]almanacSNRHist
-	seg[1], hseg[1] = 5, almanacSNRHist{0, 0, 0, 2, 0, 3}
-	enc, err := almanacSparseReplaceDay(v1, 31, &seg, &hseg)
-	if err != nil || enc[0] != 0x02 {
+	// Replacing a day of a v1 row writes v3 and keeps the other days' counts.
+	p := almanacSegmentOffset(31) + 1
+	enc, err := almanacSparseReplaceDay(v1, 31, []almanacCell{{Pos: p, Count: 5, Bins: [almanacSNRBins]uint32{0, 0, 0, 2, 0, 3}}})
+	if err != nil || enc[0] != almanacSparseVersion3 {
 		t.Fatalf("replace on v1: %v %x", err, enc)
 	}
 	var gd [almanacSeasonCountsLen]byte
@@ -359,9 +349,8 @@ func TestAlmanacSparseV1ReadsAsNoSNR(t *testing.T) {
 	if err := almanacSparseDecodeHist(enc, &gd, &gh); err != nil {
 		t.Fatal(err)
 	}
-	p := almanacSegmentOffset(31) + 1
-	if gd[10] != 4 || gd[1000] != 200 || gd[p] != 5 || gh[p] != hseg[1] || gh[10] != (almanacSNRHist{}) {
-		t.Fatalf("v1→v2 replace lost data")
+	if gd[10] != 4 || gd[1000] != 200 || gd[p] != 5 || gh[p] != (almanacSNRHist{0, 0, 0, 2, 0, 3}) || gh[10] != (almanacSNRHist{}) {
+		t.Fatalf("v1→v3 replace lost data")
 	}
 }
 
@@ -371,10 +360,9 @@ func TestAlmanacSparseReplaceDayKeepsOtherDaysHistograms(t *testing.T) {
 	d[3], h[3] = 6, almanacSNRHist{1, 1, 1, 1, 1, 1}
 	p := almanacSegmentOffset(2) + 4
 	d[p], h[p] = 2, almanacSNRHist{0, 2}
-	enc := almanacSparseEncode(&d, &h)
-	var seg [almanacSeasonSlotsPerDay]byte
-	seg[4] = 9 // day 2 re-folded without SNR data
-	out, err := almanacSparseReplaceDay(enc, 2, &seg, nil)
+	enc := almanacSparseEncodeV2(&d, &h)
+	// Day 2 re-folded without SNR data.
+	out, err := almanacSparseReplaceDay(enc, 2, []almanacCell{{Pos: p, Count: 9}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,19 +398,70 @@ func TestAlmanacSNRHistFromCounts(t *testing.T) {
 	}
 }
 
-// TestAlmanacSparseV2SizingEstimate extrapolates the prod storage of the v2
-// format: the v1 baseline measured ~1.6 GB/year (249.6k key-months per
-// month, avg 94.8 non-zero cells); v2 adds a mask byte plus one byte per
-// non-empty SNR bin per cell (fixture: 2.5 bins avg), stored at fillfactor
-// 70. Target ≤ 3.5 GB/year.
-func TestAlmanacSparseV2SizingEstimate(t *testing.T) {
-	d := spreadRow(95)
-	v1 := len(almanacSparseEncodeV1(&d))
-	v2 := len(almanacSparseEncode(&d, spreadHist(&d)))
-	const rowsPerYear = 249_600 * 12
-	est := 1.6e9 + float64(rowsPerYear)*float64(v2-v1)/0.70
-	t.Logf("95-cell row: v1 %d B, v2 %d B (+%d B/row, %.2f B/cell); est %.2f GB/year", v1, v2, v2-v1, float64(v2-v1)/95, est/1e9)
-	if est > 3.5e9 {
-		t.Fatalf("v2 estimate %.2f GB/year exceeds 3.5 GB", est/1e9)
+func TestAlmanacSparseCompleteCounts(t *testing.T) {
+	cells := []almanacCell{
+		{Pos: 0, Count: 100_000, Bins: [almanacSNRBins]uint32{40_000, 30_000, 20_000, 9_000, 744, 256}},
+		{Pos: 1, Count: 256, Bins: [almanacSNRBins]uint32{0, 256}},
+		{Pos: 700, Count: 127},
+		{Pos: almanacSeasonCountsLen - 1, Count: math.MaxUint32, Bins: [almanacSNRBins]uint32{5: math.MaxUint32}},
+	}
+	enc := almanacSparseEncodeCells(cells)
+	var got []almanacCell
+	if err := almanacSparseEachFull(enc, func(c *almanacCell) { got = append(got, *c) }); err != nil || !slices.Equal(got, cells) {
+		t.Fatalf("round trip: %v, %v", got, err)
+	}
+	// The readers see the complete count and the scaled bins of version 2.
+	i := 0
+	if err := almanacSparseEachCell(enc, func(pos, count int, h *almanacSNRHist) {
+		c := cells[i]
+		var bins [almanacSNRBins]int64
+		for b, n := range c.Bins {
+			bins[b] = int64(n)
+		}
+		if pos != c.Pos || count != int(c.Count) || *h != almanacSNRHistScale(&bins) {
+			t.Errorf("cell %d: pos %d count %d hist %v", i, pos, count, *h)
+		}
+		i++
+	}); err != nil || i != len(cells) {
+		t.Fatalf("%d cells, %v", i, err)
+	}
+}
+
+// Replacing one day must not change any other day, for every stored version
+// and for days at the start, in the middle and at the end of the month.
+func TestAlmanacSparseReplaceDayKeepsEveryOtherCell(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	for i := 0; i < 300; i++ {
+		var d [almanacSeasonCountsLen]byte
+		for j := r.Intn(300); j > 0; j-- {
+			d[r.Intn(almanacSeasonCountsLen)] = byte(r.Intn(255) + 1)
+		}
+		h := spreadHist(&d)
+		enc := [][]byte{almanacSparseEncodeV1(&d), almanacSparseEncodeV2(&d, h), almanacSparseEncode(&d, h)}[i%3]
+		dom := []int{1, 2, 15, 30, 31}[r.Intn(5)]
+		var want, day []almanacCell
+		from := almanacSegmentOffset(dom)
+		for s := 0; s < almanacSeasonSlotsPerDay; s++ {
+			if r.Intn(3) == 0 {
+				day = append(day, almanacCell{Pos: from + s, Count: r.Uint32()/2 + 1})
+			}
+		}
+		if err := almanacSparseEachFull(enc, func(c *almanacCell) {
+			if c.Pos < from || c.Pos >= from+almanacSeasonSlotsPerDay {
+				want = append(want, *c)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, day...)
+		slices.SortFunc(want, func(a, b almanacCell) int { return a.Pos - b.Pos })
+		out, err := almanacSparseReplaceDay(enc, dom, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []almanacCell
+		if err := almanacSparseEachFull(out, func(c *almanacCell) { got = append(got, *c) }); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("round %d (v%d, day %d): other cells changed: %v", i, enc[0], dom, err)
+		}
 	}
 }

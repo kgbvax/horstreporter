@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -18,8 +19,9 @@ const (
 	// -dx-region-baseline-retention-days (the fold runs even with retention 0).
 	almanacFoldInterval   = 15 * time.Minute
 	almanacFoldFirstDelay = 90 * time.Second
-	// almanacFoldDayTimeout bounds one day's fold transaction.
-	almanacFoldDayTimeout = 60 * time.Second
+	// almanacFoldDayTimeout bounds one day's fold transaction (with the
+	// read-back that proves it).
+	almanacFoldDayTimeout = 2 * time.Minute
 	// almanacFoldMaxDaysPerRun bounds one tick (the initial backlog is ~35
 	// days; a longer stall catches up over several ticks).
 	almanacFoldMaxDaysPerRun = 64
@@ -27,6 +29,11 @@ const (
 	// this many days before a forced prune drops them (skipped when the disk
 	// is over almanacDiskFullThreshold).
 	almanacFoldGraceDays = 7
+	// almanacRepairHoldDays: a day that the repair (almanac_record_repair.go)
+	// did not store completely yet outlives the retention cutoff by at most
+	// this many days, and not while the disk is over almanacRepairHoldMaxDisk.
+	almanacRepairHoldDays    = 14
+	almanacRepairHoldMaxDisk = 0.95
 	// almanacFoldFlushLag: day d is final only once a baseline flush has
 	// succeeded after end(d) + 1 h.
 	almanacFoldFlushLag = 3600
@@ -80,19 +87,47 @@ type almanacSegKey struct {
 	Grid4, Band, Region string
 }
 
-// almanacDayFold accumulates one day: per-(grid, band, region) 48-byte
-// segments (uint8 per slot, saturating at 255), the SNR histograms of the
-// keys that had SNR-carrying spots (KTD13; absent = no SNR data) and the
-// uncapped per-slot spot totals (ingest-slot seed). The (grid, band) pairs
-// active that day are the Segments keys' (Grid4, Band)
+// almanacDayFold accumulates one day: the non-empty cells of each (grid,
+// band, region) key with their complete counts and SNR bins (KTD13; all zero
+// = no SNR data), and the per-slot spot totals (ingest-slot seed). A day has
+// ~100k keys with ~8 cells each, so the cells are kept sparse. The (grid,
+// band) pairs active that day are the Segments keys' (Grid4, Band)
 // (almanacFoldActivitySQL's SELECT DISTINCT).
 type almanacDayFold struct {
 	Day        int64
 	YearMonth  int
 	DayOfMonth int
-	Segments   map[almanacSegKey]*[almanacSeasonSlotsPerDay]byte
-	Hist       map[almanacSegKey]*[almanacSeasonSlotsPerDay]almanacSNRHist
+	Segments   map[almanacSegKey][]almanacCell // cells ascending by Pos
 	SlotTotals [almanacSeasonSlotsPerDay]int64
+	Sums       almanacDaySums // what the stored cells must add up to
+}
+
+// almanacDaySums adds up the cells of one day.
+type almanacDaySums struct {
+	Count int64
+	Bins  [almanacSNRBins]int64
+}
+
+func (s *almanacDaySums) add(c *almanacCell) {
+	s.Count += int64(c.Count)
+	for b, n := range c.Bins {
+		s.Bins[b] += int64(n)
+	}
+}
+
+// matches: the daily rows add up to the totals that the live flush counted,
+// slot by slot. False for a day without spots.
+func (f *almanacDayFold) matches(counted map[int]int64) bool {
+	slots, totals := f.nonZeroSlotTotals()
+	if len(slots) == 0 || len(slots) != len(counted) {
+		return false
+	}
+	for i, s := range slots {
+		if counted[int(s)] != totals[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func newAlmanacDayFold(day int64) *almanacDayFold {
@@ -101,8 +136,7 @@ func newAlmanacDayFold(day int64) *almanacDayFold {
 		Day:        day,
 		YearMonth:  ym,
 		DayOfMonth: dom,
-		Segments:   make(map[almanacSegKey]*[almanacSeasonSlotsPerDay]byte, 1024),
-		Hist:       make(map[almanacSegKey]*[almanacSeasonSlotsPerDay]almanacSNRHist, 1024),
+		Segments:   make(map[almanacSegKey][]almanacCell, 1024),
 	}
 }
 
@@ -111,21 +145,21 @@ func (f *almanacDayFold) add(r almanacDailyRow) {
 		return
 	}
 	k := almanacSegKey{r.Grid4, r.Band, r.Region}
-	seg := f.Segments[k]
-	if seg == nil {
-		seg = new([almanacSeasonSlotsPerDay]byte)
-		f.Segments[k] = seg
+	cells := f.Segments[k]
+	pos := almanacSegmentOffset(f.DayOfMonth) + r.Slot
+	i, found := slices.BinarySearchFunc(cells, pos, func(c almanacCell, p int) int { return c.Pos - p })
+	if !found {
+		cells = slices.Insert(cells, i, almanacCell{Pos: pos})
+		f.Segments[k] = cells
 	}
-	satAdd8(&seg[r.Slot], r.Count) // saturate; never wrap
+	satAdd32(&cells[i].Count, r.Count)
 	f.SlotTotals[r.Slot] += r.Count
+	f.Sums.Count += r.Count
 	if r.SNR > 0 {
-		hs := f.Hist[k]
-		if hs == nil {
-			hs = new([almanacSeasonSlotsPerDay]almanacSNRHist)
-			f.Hist[k] = hs
+		for b, n := range almanacSNRBinsFromCounts(r.SNR, r.GE) {
+			satAdd32(&cells[i].Bins[b], n)
+			f.Sums.Bins[b] += n
 		}
-		h := almanacSNRHistFromCounts(r.SNR, r.GE)
-		hs[r.Slot].add(&h)
 	}
 }
 
@@ -227,6 +261,7 @@ type almanacFoldStore interface {
 	foldDay(ctx context.Context, day int64) (int64, error)
 	forceAdvance(ctx context.Context, newWatermark int64, reason string) (int64, error)
 	lostDayCount(ctx context.Context) (int64, error)
+	oldestRepairable(ctx context.Context, from, below int64) (int64, bool, error)
 }
 
 // almanacFlushState is what the finality rule needs from the ingest side
@@ -343,7 +378,7 @@ func (f *almanacFolder) pruneCutoff(ctx context.Context, cutoff int64) (int64, e
 	diskOver := almanacDiskOverThreshold(frac, perr)
 	dec := almanacPruneDecide(cutoff, w, almanacFoldGraceDays, diskOver)
 	if !dec.Force {
-		return dec.DeleteBelow, nil
+		return f.holdForRepair(ctx, dec.DeleteBelow, frac, perr)
 	}
 	n, err := f.store.forceAdvance(ctx, dec.NewWatermark, almanacLostReasonForcedPrune)
 	if err != nil {
@@ -357,7 +392,23 @@ func (f *almanacFolder) pruneCutoff(ctx context.Context, cutoff int64) (int64, e
 			dec.DeleteBelow, diskOver, perr, frac, n)
 	}
 	f.refreshLostDays(ctx)
-	return dec.DeleteBelow, nil
+	return f.holdForRepair(ctx, dec.DeleteBelow, frac, perr)
+}
+
+// holdForRepair lowers the prune cutoff to the oldest day whose complete
+// counts exist only in the daily table: the watermark does not protect it,
+// because it was folded long ago with counts cut off at 255.
+func (f *almanacFolder) holdForRepair(ctx context.Context, cutoff int64, diskUsed float64, probeErr error) (int64, error) {
+	if probeErr == nil && diskUsed > almanacRepairHoldMaxDisk {
+		return cutoff, nil
+	}
+	d, ok, err := f.store.oldestRepairable(ctx, cutoff-almanacRepairHoldDays, cutoff)
+	if err != nil || !ok {
+		return cutoff, err
+	}
+	logError("almanac: prune of dx_region_baseline_daily held at day %s: its complete counts are not in the seasonal record yet (see almanac_record in /api/stats); held for at most %d days",
+		almanacDayString(d), almanacRepairHoldDays)
+	return d, nil
 }
 
 // startAlmanacFold wires the Postgres fold driver into the store (which gates
