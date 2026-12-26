@@ -85,6 +85,10 @@ A coarse bucket of signal strength used to key Baseline buckets — the SNR anal
 ### Confidence
 How trustworthy a Score is given the available evidence, expressed as a percentage. Driven by present-sample support and Baseline depth: thin live data or a shallow baseline lowers confidence and also discounts the band's effective Score weight.
 
+### Chase figure
+The chance in percent that a station in the operator's area reports a given DX station on a band in the next 30 minutes. It assumes that the DX station is active and that at least 5 reports show it in that time. It says nothing certain about the operator's own station. It is *confirmed* only where a replay of saved days has tested it. The API field is named `confidence_pct`, but the figure is not the Confidence of a Score: that one says how much evidence a Score rests on, and this one predicts an event.
+*Avoid:* confidence (for this figure).
+
 ### Condition status
 The compact green / yellow / red / grey classification of a band or the overall result. Green, yellow and red rank a band against its own Baseline quantiles; grey means insufficient data rather than poor conditions. A human-readable label (Excellent / Good / Fair / Poor) is derived from the same status.
 

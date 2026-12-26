@@ -96,6 +96,16 @@ func TestMCPListsToolsResourcesPrompts(t *testing.T) {
 			t.Errorf("tool %s has no output schema", n)
 		}
 	}
+	if tl := got["chase_check"]; tl != nil {
+		if strings.Contains(tl.Description, "provisional") {
+			t.Error("chase_check still calls its figures provisional")
+		}
+		for _, s := range []string{"next 30 minutes", "at least 5 reports", "1 to 4 reports", "no promise", "estimates without a test", "not_confirmed"} {
+			if !strings.Contains(tl.Description, s) {
+				t.Errorf("the description of chase_check lacks %q", s)
+			}
+		}
+	}
 	if len(tools.Tools) != len(want) {
 		t.Errorf("got %d tools, want %d", len(tools.Tools), len(want))
 	}
@@ -423,7 +433,7 @@ func TestMCPModeVerdictsAreTransparent(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := rr.Contents[0].Text
-	for _, want := range []string{"SSB-viable at >= 0 dB", "CW-viable at >= -12 dB", ">= 55%", "rbn: best report SNR >= SSB n/a / CW 8 dB", "scaled to 100 W"} {
+	for _, want := range []string{"SSB-viable at >= 0 dB", "CW-viable at >= -12 dB", ">= 55%", "rbn: best report SNR >= SSB n/a / CW 8 dB", "scaled to 100 W", "- chase_check: ", "at least 5 reports", "figure.basis"} {
 		if !strings.Contains(g, want) {
 			t.Errorf("glossary lacks %q", want)
 		}

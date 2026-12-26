@@ -2,9 +2,11 @@ package main
 
 // chase_check.go — GET /api/chase_check: for each DX station of a cluster spot
 // (one call on one band), is there evidence that the general area of the DX is
-// reachable from the operator's general area now, and with what SNR?
+// reachable from the operator's general area now, with what SNR, and how big is
+// the chance that somebody near the operator hears the DX station
+// (chase_figure.go)?
 //
-// The answer rests on live PSKReporter FT8/FT4 reports only: every report on
+// The evidence rests on live PSKReporter FT8/FT4 reports only: every report on
 // the band with one end in the operator's live area and the other end in the
 // DX area. The DX area grows by rings of grid squares around the DX square
 // (ring 0 is the DX square) until the summed path weights E reach
@@ -12,7 +14,8 @@ package main
 // area to the DX and never past chaseReachKm. When that limit stops the growth
 // first, the answer marks the evidence as thin. The reports are weighted by
 // the distance of their far end from the DX and by age. Reports of the DX
-// station itself play no role. The MCP tool chase_check (mcp_tools_chase.go)
+// station itself are not part of the evidence: they only tell whether the
+// operator's area heard it (heard_near). The MCP tool chase_check (mcp_tools_chase.go)
 // wraps this handler.
 
 import (
@@ -44,7 +47,7 @@ const (
 	// distance from the home area to the DX.
 	chaseLimitShare = 1.0 / 3.0
 	// chaseEvidenceTarget is the E (summed path weights) at which the DX area
-	// stops growing: a strength of 78 %.
+	// stops growing.
 	chaseEvidenceTarget = 3.0
 	// chaseFullWeightKm is the distance up to which a far end weighs 1; the
 	// weight halves for each further chaseHalfKm.
@@ -53,9 +56,6 @@ const (
 	// chaseOldestAgeWeight is the weight of a report at the start of the
 	// window (a report from now weighs 1, the weight falls in a line).
 	chaseOldestAgeWeight = 0.5
-	// chaseStrengthScale: evidence strength is 1-exp(-E/scale), with E the
-	// summed path weights (one near path 39 %, three 78 %, six 95 %).
-	chaseStrengthScale = 2.0
 	// chaseDefaultCWFloorDb is the pskr CW floor of prop_intel/v2.
 	chaseDefaultCWFloorDb = -18
 )
@@ -100,13 +100,25 @@ type chaseEvidence struct {
 	Thin     bool `json:"thin"`
 }
 
+// chaseHeard is the sign "heard near now": the reports of the DX station by
+// receivers in the home area on this band in the figure's window.
+type chaseHeard struct {
+	Reports      int `json:"reports"`
+	NewestAgeSec int `json:"newest_age_s"`
+}
+
 type chaseStation struct {
-	Call          string           `json:"call"`
-	Band          string           `json:"band"`
-	DX            *chaseDX         `json:"dx"`
-	ConfidencePct *chaseConfidence `json:"confidence_pct"`
-	SNRDb         *chaseSNR        `json:"snr_db"`
-	Evidence      *chaseEvidence   `json:"evidence"`
+	Call string   `json:"call"`
+	Band string   `json:"band"`
+	DX   *chaseDX `json:"dx"`
+	// ConfidencePct is null for an unknown station and while the feed is late;
+	// NoFigureReason then says which.
+	ConfidencePct  *chaseConfidence `json:"confidence_pct"`
+	SNRDb          *chaseSNR        `json:"snr_db"`
+	Evidence       *chaseEvidence   `json:"evidence"`
+	HeardNear      *chaseHeard      `json:"heard_near"`
+	Figure         *chaseFigureInfo `json:"figure"`
+	NoFigureReason string           `json:"no_figure_reason,omitempty"`
 }
 
 type chaseFloors struct {
@@ -121,19 +133,15 @@ type chaseCheckResponse struct {
 	WindowMinutes  int            `json:"window_minutes"`
 	FeedLagSeconds int64          `json:"feed_lag_seconds"`
 	FloorsDb       chaseFloors    `json:"floors_db"`
+	FigureVersion  int            `json:"figure_version"`
+	FigureMeaning  string         `json:"figure_meaning"`
+	EstimatedModes []string       `json:"estimated_modes"`
 	Stations       []chaseStation `json:"stations"`
 }
 
 // ---------------------------------------------------------------------------
-// Confidence (pure)
+// Path weights (pure)
 // ---------------------------------------------------------------------------
-
-// chaseSample is one path as the confidence sees it: its weight (distance of
-// the far end from the DX times age) and the best SNR of its reports.
-type chaseSample struct {
-	weight float64
-	snr    int
-}
 
 // chaseDistWeight is the weight of a far end at km from the DX: 1 up to
 // chaseFullWeightKm, then halving for each chaseHalfKm, 0 beyond chaseReachKm.
@@ -156,29 +164,6 @@ func chaseAgeWeight(ageSec, windowSec int64) float64 {
 	f := float64(ageSec) / float64(windowSec)
 	f = math.Max(0, math.Min(1, f))
 	return 1 - (1-chaseOldestAgeWeight)*f
-}
-
-// chaseConfidenceOf turns the paths into a percent per mode: the evidence
-// strength 1-exp(-E/scale) times the weighted share of paths whose best SNR
-// reaches the mode floor. An FT8/FT4 decode is the proof for FT8, so its
-// share is 1. No paths give 0 everywhere.
-func chaseConfidenceOf(paths []chaseSample, cwFloor, ssbFloor int) chaseConfidence {
-	var e, cw, ssb float64
-	for _, p := range paths {
-		e += p.weight
-		if p.snr >= cwFloor {
-			cw += p.weight
-		}
-		if p.snr >= ssbFloor {
-			ssb += p.weight
-		}
-	}
-	if e <= 0 {
-		return chaseConfidence{}
-	}
-	strength := 1 - math.Exp(-e/chaseStrengthScale)
-	pct := func(share float64) int { return int(math.Round(100 * strength * share)) }
-	return chaseConfidence{FT8: pct(1), CW: pct(cw / e), SSB: pct(ssb / e)}
 }
 
 func medianInt(v []int) int {
@@ -278,20 +263,39 @@ type chasePathAcc struct {
 	usToDX  int
 }
 
-// chaseAcc collects the evidence of one entry.
-type chaseAcc struct {
+// chaseWindow is a span of report times, both ends included.
+type chaseWindow struct{ from, end int64 }
+
+func (w chaseWindow) holds(t int64) bool { return t >= w.from && t <= w.end }
+
+// chaseGeo is the DX area of one entry.
+type chaseGeo struct {
 	dxLat, dxLon float64
 	dxX, dxY     int
 	// maxRing is the last ring the limit allows; radii[r] is the radius of
 	// ring r in km.
 	maxRing int
 	radii   []float64
-	// dist caches the distance from the DX to a square centre by square
-	// index (x*180+y).
-	dist  map[int]float64
+	// dist caches the distance from the DX to the centre of each square of the
+	// largest block, plus 1 km (0 = not measured yet).
+	dist []float64
+}
+
+// chaseAcc collects the evidence of one entry in one window.
+type chaseAcc struct {
+	chaseGeo
+	// call is the DX station: its own reports never count as evidence.
+	call  string
 	paths map[chaseCellKey]*chasePathAcc
 	// near maps a station to the smallest ring in which it was active.
 	near map[string]int
+	// fig collects what the figure needs in the figure's own window. It is the
+	// accumulator itself while both windows are the same.
+	fig *chaseAcc
+	// heard and heardT are the reports of the DX station by receivers in the
+	// home area and the time of the newest one. Only fig counts them.
+	heard  int
+	heardT int64
 }
 
 // chaseLimitKm is the largest radius of the DX area for a DX at distKm from
@@ -316,11 +320,11 @@ func chaseRingRadiusKm(x, y, r int) float64 {
 }
 
 // newChaseAcc starts the entry of a DX place. limitKm caps the radius of the
-// DX area (see chaseLimitKm).
+// DX area (see chaseLimitKm). The caller sets call.
 func newChaseAcc(p chasePlace, limitKm float64) *chaseAcc {
-	a := &chaseAcc{dxLat: p.lat, dxLon: p.lon,
-		dxX: min(179, max(0, int((p.lon+180)/2))), dxY: min(179, max(0, int(p.lat+90))),
-		dist: map[int]float64{}, paths: map[chaseCellKey]*chasePathAcc{}, near: map[string]int{}}
+	a := &chaseAcc{chaseGeo: chaseGeo{dxLat: p.lat, dxLon: p.lon,
+		dxX: min(179, max(0, int((p.lon+180)/2))), dxY: min(179, max(0, int(p.lat+90)))}, paths: map[chaseCellKey]*chasePathAcc{}, near: map[string]int{}}
+	a.fig = a
 	for r := 0; r < 90; r++ {
 		km := chaseRingRadiusKm(a.dxX, a.dxY, r)
 		if r > 0 && km > limitKm {
@@ -329,27 +333,37 @@ func newChaseAcc(p chasePlace, limitKm float64) *chaseAcc {
 		a.radii = append(a.radii, km)
 	}
 	a.maxRing = len(a.radii) - 1
+	a.dist = make([]float64, (2*a.maxRing+1)*(2*a.maxRing+1))
 	return a
 }
 
+// splitFigure gives the figure an accumulator of its own, for a request whose
+// window is not the figure's.
+func (a *chaseAcc) splitFigure() {
+	a.fig = &chaseAcc{chaseGeo: a.chaseGeo, call: a.call, paths: map[chaseCellKey]*chasePathAcc{}}
+}
+
 // reach is the distance from the DX to the centre of square (x, y), its ring
-// around the DX square, and whether the ring is within the limit.
-func (a *chaseAcc) reach(x, y int) (km float64, ring int, ok bool) {
-	dx := absInt(x - a.dxX)
+// around the DX square. ok is false beyond the limit.
+func (a *chaseGeo) reach(x, y int) (km float64, ring int, ok bool) {
+	dx, dy := x-a.dxX, y-a.dxY
+	if dy > a.maxRing || dy < -a.maxRing {
+		return 0, 0, false // most squares of the world end here
+	}
 	if dx > 90 {
-		dx = 180 - dx
+		dx -= 180
+	} else if dx < -90 {
+		dx += 180
 	}
-	ring = max(dx, absInt(y-a.dxY))
+	ring = max(absInt(dx), absInt(dy))
 	if ring > a.maxRing {
-		return 0, ring, false
+		return 0, 0, false
 	}
-	key := x*180 + y
-	km, found := a.dist[key]
-	if !found {
-		km = haversineKm(a.dxLat, a.dxLon, float64(y)-90+0.5, float64(x)*2-180+1)
-		a.dist[key] = km
+	at := &a.dist[(dx+a.maxRing)*(2*a.maxRing+1)+dy+a.maxRing]
+	if *at == 0 {
+		*at = 1 + haversineKm(a.dxLat, a.dxLon, float64(y)-90+0.5, float64(x)*2-180+1)
 	}
-	return km, ring, true
+	return *at - 1, ring, true
 }
 
 // noteNear records that station call was active in the given ring.
@@ -359,11 +373,38 @@ func (a *chaseAcc) noteNear(call string, ring int) {
 	}
 }
 
-// chaseScan walks hist once and adds every PSKReporter report on a wanted
-// band to the entries of that band. home is the operator's area. Reports
-// older than cutoff or newer than end are skipped. The per-message work
-// allocates only when a path (square pair) or a station is new.
-func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveArea, cutoff, end int64) {
+// addPath counts one report between the home area and the DX area.
+func (a *chaseAcc) addPath(k chaseCellKey, km float64, ring int, usToDX bool, m *MQTTMessage) {
+	p := a.paths[k]
+	if p == nil {
+		p = &chasePathAcc{km: km, ring: ring, bestSNR: m.RP}
+		a.paths[k] = p
+	}
+	if usToDX {
+		p.usToDX++
+	} else {
+		p.dxToUs++
+	}
+	p.reports++
+	p.bestSNR = max(p.bestSNR, m.RP)
+	p.newestT = max(p.newestT, m.T)
+}
+
+// chaseScope is where and when a scan looks: the operator's area, the wall
+// clock, the window of the shown evidence and the window of the figure.
+type chaseScope struct {
+	home       *liveArea
+	now        int64
+	shown, fig chaseWindow
+}
+
+// chaseScan walks hist once and adds every PSKReporter report on a wanted band
+// inside a window to the entries of that band. A report of the entry's own DX
+// station goes to the sign "heard near" and nowhere else. The result says when
+// the feed reported anything, on any band. The per-message work allocates only
+// when a path (square pair) or a station is new.
+func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, sc chaseScope) (seen chaseFeedSeen) {
+	home := sc.home
 	byBand := map[string][]int{}
 	for i, a := range accs {
 		if a != nil {
@@ -372,10 +413,21 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 	}
 	for i := range hist {
 		m := &hist[i]
-		if m.T < cutoff || m.T > end {
+		inShown, inFig := sc.shown.holds(m.T), sc.fig.holds(m.T)
+		newer := m.T > seen.newest && m.T <= sc.now
+		if !inShown && !inFig && !newer {
 			continue
 		}
 		if sourceTypeForMessage(*m) != "mqtt" {
+			continue
+		}
+		if newer {
+			seen.newest = m.T
+		}
+		if inFig {
+			seen.note(m.T - sc.fig.from)
+		}
+		if !inShown && !inFig {
 			continue
 		}
 		idxs, ok := byBand[normalizeBand(m.B)]
@@ -386,6 +438,8 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 		rx, ry, rok := maidenhead.SquareXYFold(m.RL)
 		homeS := sok && absInt(sx-home.x) <= home.Radius && absInt(sy-home.y) <= home.Radius
 		homeR := rok && absInt(rx-home.x) <= home.Radius && absInt(ry-home.y) <= home.Radius
+		// matchCall finds more than an equal call only in a call with a slash.
+		slashS, slashR := strings.IndexByte(m.SC, '/') >= 0, strings.IndexByte(m.RC, '/') >= 0
 		for _, ai := range idxs {
 			a := accs[ai]
 			var kmS, kmR float64
@@ -397,11 +451,30 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 			if rok {
 				kmR, ringR, nearR = a.reach(rx, ry)
 			}
-			if nearS && m.SC != "" {
-				a.noteNear(m.SC, ringS)
+			if !homeR && !nearS && !nearR {
+				continue
 			}
-			if nearR && m.RC != "" {
-				a.noteNear(m.RC, ringR)
+			if a.call != "" {
+				// Before any use of the reach: the sign also counts when the
+				// locator in the report is far from the assumed place.
+				if m.SC == a.call || slashS && matchCall(m.SC, a.call) {
+					if homeR && inFig {
+						a.fig.heard++
+						a.fig.heardT = max(a.fig.heardT, m.T)
+					}
+					continue
+				}
+				if m.RC == a.call || slashR && matchCall(m.RC, a.call) {
+					continue
+				}
+			}
+			if inShown {
+				if nearS && m.SC != "" {
+					a.noteNear(m.SC, ringS)
+				}
+				if nearR && m.RC != "" {
+					a.noteNear(m.RC, ringR)
+				}
 			}
 			var km float64
 			var ring int
@@ -415,21 +488,24 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 			default:
 				continue
 			}
-			p := a.paths[k]
-			if p == nil {
-				p = &chasePathAcc{km: km, ring: ring, bestSNR: m.RP}
-				a.paths[k] = p
+			if inShown {
+				a.addPath(k, km, ring, usToDX, m)
 			}
-			if usToDX {
-				p.usToDX++
-			} else {
-				p.dxToUs++
+			if inFig && a.fig != a {
+				a.fig.addPath(k, km, ring, usToDX, m)
 			}
-			p.reports++
-			p.bestSNR = max(p.bestSNR, m.RP)
-			p.newestT = max(p.newestT, m.T)
 		}
 	}
+	return seen
+}
+
+// chaseStrength is what the figure takes from the paths: the sum of the path
+// weights over every ring inside the limit (it only rises with more reports,
+// unlike the E of the ring that was used), and the weighted share of the paths
+// in the used ring whose best SNR reaches the floor of a mode.
+type chaseStrength struct {
+	pathSum           float64
+	cwShare, ssbShare float64
 }
 
 // chaseResult turns one accumulator into the station's answer blocks. It
@@ -437,17 +513,19 @@ func chaseScan(hist []MQTTMessage, accs []*chaseAcc, bands []string, home *liveA
 // of the path weights, reaches chaseEvidenceTarget. When the limit comes first
 // the evidence is thin. Everything in the answer counts the paths and stations
 // inside the ring that was used.
-func chaseResult(a *chaseAcc, end int64, windowSec int64, cwFloor, ssbFloor int) (*chaseConfidence, *chaseSNR, *chaseEvidence) {
+func chaseResult(a *chaseAcc, end int64, windowSec int64, cwFloor, ssbFloor int) (chaseStrength, *chaseSNR, *chaseEvidence) {
 	type weighted struct {
 		p *chasePathAcc
 		w float64
 	}
 	all := make([]weighted, 0, len(a.paths))
 	perRing := make([]float64, a.maxRing+1)
+	var st chaseStrength
 	for _, p := range a.paths {
 		w := chaseDistWeight(p.km) * chaseAgeWeight(max(0, end-p.newestT), windowSec)
 		all = append(all, weighted{p, w})
 		perRing[p.ring] += w
+		st.pathSum += w
 	}
 	used, thin, e := a.maxRing, true, 0.0
 	for r, w := range perRing {
@@ -462,7 +540,7 @@ func chaseResult(a *chaseAcc, end int64, windowSec int64, cwFloor, ssbFloor int)
 			ev.StationsNearDX++
 		}
 	}
-	samples := make([]chaseSample, 0, len(all))
+	var usedSum float64
 	snrs := make([]int, 0, len(all))
 	kms := make([]int, 0, len(all))
 	var newest int64
@@ -471,7 +549,13 @@ func chaseResult(a *chaseAcc, end int64, windowSec int64, cwFloor, ssbFloor int)
 		if c.p.ring > used {
 			continue
 		}
-		samples = append(samples, chaseSample{weight: c.w, snr: c.p.bestSNR})
+		usedSum += c.w
+		if c.p.bestSNR >= cwFloor {
+			st.cwShare += c.w
+		}
+		if c.p.bestSNR >= ssbFloor {
+			st.ssbShare += c.w
+		}
 		snrs = append(snrs, c.p.bestSNR)
 		kms = append(kms, int(math.Round(c.p.km)))
 		ev.Reports += c.p.reports
@@ -480,16 +564,90 @@ func chaseResult(a *chaseAcc, end int64, windowSec int64, cwFloor, ssbFloor int)
 		newest = max(newest, c.p.newestT)
 		best = max(best, c.p.bestSNR)
 	}
-	ev.Paths = len(samples)
+	if usedSum > 0 {
+		st.cwShare /= usedSum
+		st.ssbShare /= usedSum
+	}
+	ev.Paths = len(snrs)
 	if ev.Paths == 0 {
-		return &chaseConfidence{}, nil, ev
+		return st, nil, ev
 	}
 	sort.Ints(kms)
 	ev.NearestKm = ptrInt(kms[0])
 	ev.MedianKm = ptrInt(medianInt(kms))
 	ev.NewestAgeSec = ptrInt(int(max(0, end-newest)))
-	conf := chaseConfidenceOf(samples, cwFloor, ssbFloor)
-	return &conf, &chaseSNR{Median: medianInt(snrs), Best: best}, ev
+	return st, &chaseSNR{Median: medianInt(snrs), Best: best}, ev
+}
+
+// ---------------------------------------------------------------------------
+// The whole calculation, without clock, hub and caches
+// ---------------------------------------------------------------------------
+
+// chaseSpot is one placed DX station on one band.
+type chaseSpot struct {
+	call, band string
+	place      chasePlace
+	distKm     float64 // from the centre of the home area
+}
+
+// chaseInput is what one evaluation reads. The handler fills it from the live
+// server, TestChaseReplay from saved reports.
+type chaseInput struct {
+	chaseScope
+	hist              []MQTTMessage
+	usual             *chaseUsual // nil: no usual values
+	feedLate          bool        // see chaseFeedLate
+	cwFloor, ssbFloor int
+}
+
+// chaseReading is the result for one spot. conf and info are nil without a
+// figure; in holds the inputs of the formula in both cases.
+type chaseReading struct {
+	in    chaseFigureInput
+	conf  *chaseConfidence
+	info  *chaseFigureInfo
+	heard *chaseHeard
+	snr   *chaseSNR
+	ev    *chaseEvidence
+}
+
+// chaseEvaluate reads the evidence of every spot in one scan and makes the
+// figures. late says that the reports are too old for a figure.
+func chaseEvaluate(in chaseInput, spots []chaseSpot) (out []chaseReading, late bool) {
+	accs := make([]*chaseAcc, len(spots))
+	bands := make([]string, len(spots))
+	for i, s := range spots {
+		accs[i], bands[i] = newChaseAcc(s.place, chaseLimitKm(s.distKm)), s.band
+		accs[i].call = s.call
+		if in.shown != in.fig {
+			accs[i].splitFigure()
+		}
+	}
+	seen := chaseScan(in.hist, accs, bands, in.chaseScope)
+	late = in.feedLate || seen.broken(in.now)
+
+	out = make([]chaseReading, len(spots))
+	for i, a := range accs {
+		r := &out[i]
+		var st chaseStrength
+		st, r.snr, r.ev = chaseResult(a, in.shown.end, in.shown.end-in.shown.from, in.cwFloor, in.ssbFloor)
+		if a.fig != a {
+			st, _, _ = chaseResult(a.fig, in.fig.end, in.fig.end-in.fig.from, in.cwFloor, in.ssbFloor)
+		}
+		if a.fig.heard > 0 {
+			r.heard = &chaseHeard{Reports: a.fig.heard, NewestAgeSec: int(max(0, in.fig.end-a.fig.heardT))}
+		}
+		// The usual counts are stored by the region of the 4-character square.
+		reg := string(regionFromLocatorCached(spots[i].place.locator))
+		r.in = chaseFigureInput{pathSum: st.pathSum, heard: r.heard != nil, region: reg, band: spots[i].band}
+		r.in.usual, r.in.hasUsual = in.usual.count(spots[i].band, reg)
+		if late {
+			continue
+		}
+		conf := chaseConfidenceOf(chaseChance(r.in), st)
+		r.conf, r.info = &conf, chaseFigureInfoOf(r.in, in.home.Centre, spots[i].place.from, spots[i].distKm)
+	}
+	return out, late
 }
 
 func ptrInt(x int) *int { return &x }
@@ -660,38 +818,48 @@ func computeChaseCheck(_ context.Context, p chaseCheckParams) (*chaseCheckRespon
 
 	out := chaseCheckResponse{QTH: p.qth, HomeArea: home, GeneratedAt: wall, WindowMinutes: minutes,
 		FeedLagSeconds: lag, FloorsDb: chaseFloors{CW: cwFloor, SSB: ssbFloor},
+		FigureVersion: chaseFigureVersion, FigureMeaning: chaseFigureMeaning, EstimatedModes: chaseEstimatedModes,
 		Stations: make([]chaseStation, len(p.calls))}
 
-	places := make([]chasePlace, len(p.calls))
-	accs := make([]*chaseAcc, len(p.calls))
-	bands := make([]string, len(p.calls))
+	spots := make([]chaseSpot, 0, len(p.calls))
+	at := make([]int, 0, len(p.calls)) // station index of each spot
 	for i, r := range p.calls {
 		out.Stations[i] = chaseStation{Call: r.call, Band: r.band}
-		bands[i] = r.band
 		pl, placed := chaseResolveDX(r, ctyRes, wall)
 		if !placed {
+			out.Stations[i].NoFigureReason = chaseNoFigureUnknown
 			continue
 		}
-		places[i] = pl
 		distKm := haversineKm(homeLat, homeLon, pl.lat, pl.lon)
-		accs[i] = newChaseAcc(pl, chaseLimitKm(distKm))
+		spots, at = append(spots, chaseSpot{call: r.call, band: r.band, place: pl, distKm: distKm}), append(at, i)
 		out.Stations[i].DX = &chaseDX{Locator: pl.locator, From: pl.from, Entity: pl.entity,
 			DistanceKm: int(math.Round(distKm)),
 			BearingDeg: int(math.Round(bearingDegrees(homeLat, homeLon, pl.lat, pl.lon))) % 360}
 	}
+	if len(spots) == 0 {
+		return &out, nil
+	}
 
-	// One zero-copy view of the live history, scanned once for every entry.
-	windowSec := int64(minutes) * 60
-	hist, release := snapshotHubHistoryWindow(end, minutes)
-	chaseScan(hist, accs, bands, home, end-windowSec, end)
+	in := chaseInput{
+		chaseScope: chaseScope{home: home, now: wall,
+			shown: chaseWindow{from: end - int64(minutes)*60, end: end}, fig: chaseFigureWindow(wall)},
+		usual: chaseUsualFor(home, wall), cwFloor: cwFloor, ssbFloor: ssbFloor,
+	}
+	in.feedLate = chaseFeedLate(wall, in.fig)
+	// One zero-copy view of the live history over both windows, scanned once
+	// for every entry.
+	from := min(in.shown.from, in.fig.from)
+	hist, release := snapshotHubHistoryWindow(from+int64(chaseMaxMinutes)*60, chaseMaxMinutes)
+	in.hist = hist
+	readings, late := chaseEvaluate(in, spots)
 	release()
 
-	for i, a := range accs {
-		if a == nil {
-			continue
+	for i, r := range readings {
+		st := &out.Stations[at[i]]
+		st.ConfidencePct, st.SNRDb, st.Evidence, st.HeardNear, st.Figure = r.conf, r.snr, r.ev, r.heard, r.info
+		if late {
+			st.NoFigureReason = chaseNoFigureFeedLate
 		}
-		st := &out.Stations[i]
-		st.ConfidencePct, st.SNRDb, st.Evidence = chaseResult(a, end, windowSec, cwFloor, ssbFloor)
 	}
 	return &out, nil
 }
@@ -700,20 +868,31 @@ func computeChaseCheck(_ context.Context, p chaseCheckParams) (*chaseCheckRespon
 func chaseSummary(r *chaseCheckResponse) string {
 	var parts []string
 	for _, s := range r.Stations {
-		label := s.Call + " " + s.Band
-		switch {
-		case s.DX == nil:
-			parts = append(parts, label+": unknown station, no position")
-		case s.Evidence.Paths == 0:
-			parts = append(parts, fmt.Sprintf("%s: no path evidence within %d km (%d stations near it were active)", label, s.Evidence.RadiusKm, s.Evidence.StationsNearDX))
-		default:
+		if s.DX == nil {
+			parts = append(parts, s.Call+" "+s.Band+": unknown station, no position")
+			continue
+		}
+		figure := "no figure because the report feed is late or incomplete"
+		if c := s.ConfidencePct; c != nil {
+			figure = fmt.Sprintf("FT8 %d%%, CW %d%%, SSB %d%%", c.FT8, c.CW, c.SSB)
+		}
+		var words []string
+		if ev := s.Evidence; ev.Paths == 0 {
+			words = append(words, fmt.Sprintf("no path evidence within %d km (%d stations near it were active)", ev.RadiusKm, ev.StationsNearDX), figure)
+		} else {
 			thin := ""
-			if s.Evidence.Thin {
+			if ev.Thin {
 				thin = ", thin evidence"
 			}
-			parts = append(parts, fmt.Sprintf("%s: FT8 %d%%, CW %d%%, SSB %d%% (median %d dB, %d paths, nearest %d km, radius %d km%s)",
-				label, s.ConfidencePct.FT8, s.ConfidencePct.CW, s.ConfidencePct.SSB, s.SNRDb.Median, s.Evidence.Paths, *s.Evidence.NearestKm, s.Evidence.RadiusKm, thin))
+			words = append(words, fmt.Sprintf("%s (median %d dB, %d paths, nearest %d km, radius %d km%s)", figure, s.SNRDb.Median, ev.Paths, *ev.NearestKm, ev.RadiusKm, thin))
 		}
+		if h := s.HeardNear; h != nil {
+			words = append(words, fmt.Sprintf("heard near you %d min ago", h.NewestAgeSec/60))
+		}
+		if f := s.Figure; f != nil && !f.Confirmed {
+			words = append(words, "not confirmed ("+strings.Join(f.NotConfirmed, ", ")+")")
+		}
+		parts = append(parts, s.Call+" "+s.Band+": "+strings.Join(words, ", "))
 	}
 	return fmt.Sprintf("%d stations from %s, last %d min; %s.", len(r.Stations), r.QTH, r.WindowMinutes, strings.Join(parts, "; ")) + feedNote(r.FeedLagSeconds)
 }

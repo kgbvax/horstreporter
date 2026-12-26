@@ -81,6 +81,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `feed_lag.go` — measures how late the PSKReporter MQTT feed runs; dx_conditions / hot_bands / prop_intel v2 end their "now" window at the feed head instead of the wall clock while it is late (capped to the hub retention and the restart gap; v2 moves PSKReporter spots only)
 - `no_show.go` / `no_show_handler.go` / `geomag.go` — `/api/no_show`: missing usual lower-band paths of one 3×3 area plus the magnetic storm state and the 2 or 5 days after a storm (GFZ Kp / Hp30 poller, `-geomag-enable`); Horst-Kevin's sign and MCP `whats_unusual` read it. Stateless per request; `TestNoShowReplay` replays saved days from a directory outside the repo (`HORST_NO_SHOW_REPLAY`)
 - `geomag_store.go` / `geomag_handler.go` — Kp history in Postgres (`geomag_kp`, synced from the oldest value that GFZ can still correct) and `/api/geomag` (Kp now, last 24 h, `days=N`); read by the dock's Kp line and MCP `geomagnetic_index`
+- `chase_check.go` / `chase_figure.go` / `chase_figure_coef.go` — `/api/chase_check`: for each DX spot the live evidence between the two areas and the chance that somebody near the operator hears the station. `chaseEvaluate` is the pure calculation; the handler and `TestChaseReplay` (`chase_replay_test.go`) both call it. The replay reads saved days from a directory outside the repo (`HORST_CHASE_REPLAY`): it grades the days that are not in `chaseFigureFitDays`, or fits new values on the days in `HORST_CHASE_REPLAY_FIT`. A day with a missing hourly file stops it unless `HORST_CHASE_REPLAY_PARTIAL` is set. A square enters `chaseConfirmedSquares` only after its own test passed on unused days
 - `live_area.go` — adaptive live area (`rings=auto`): widens a sparse home square ring by ring, cached per grid4, shared by stream / dx_conditions / hot_bands / prop_intel v2
 - `dx_postgres.go` — Postgres persistence for raw spots and baseline
 - `almanac_season_store.go` / `almanac_record_repair.go` — the permanent seasonal record: the nightly fold, the proof that a day is complete (`almanac_complete_days`), and the background repair of days without that proof. The prune of the daily table waits for the repair
@@ -146,7 +147,7 @@ Canonical reference: `docs/api.md` (includes response shapes, caches, and explic
 
 - Don't modify anything under `static/vendor/`
 - Don't split the *core* backend into microservices; it is intentionally single-service/single-binary.
-- horstreporter owns the shared, multi-station band/region **conditions** analytics (`dx_conditions.go`, `hot_bands.go`) backed by the Postgres baseline. Don't add per-spot/path link scoring to it (the former `cmd/horstprop` service was removed).
+- horstreporter owns the shared, multi-station band/region **conditions** analytics (`dx_conditions.go`, `hot_bands.go`) backed by the Postgres baseline. Don't add per-spot/path link scoring to it (the former `cmd/horstprop` service was removed). The one exception is `chase_check`: it states a figure per DX station, stays in its own `chase_*.go` files and adds nothing to `dx_conditions.go` or `hot_bands.go`.
 - Don't assume Gin/Echo/React/Vite conventions
 
 <!-- rtk-instructions v2 -->

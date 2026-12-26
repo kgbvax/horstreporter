@@ -982,13 +982,13 @@ Response:
 
 ### `GET /api/chase_check`: is the DX area reachable from here now?
 
-Read-only, public (CORS `*`). For DX cluster spots (a call on one band), the endpoint answers: is there evidence that the general area of the DX is reachable from the operator's general area now, and with what SNR? The evidence is live PSKReporter FT8/FT4 reports only. Reports of the DX station itself play no role. The MCP tool `chase_check` wraps this endpoint and adds a `summary` sentence.
+Read-only, public (CORS `*`). For DX cluster spots (a call on one band), the endpoint answers: how big is the chance that somebody near the operator hears the DX station, is there evidence that its general area is reachable now, and with what SNR? The evidence is live PSKReporter FT8/FT4 reports only. Reports of the DX station itself are never part of the evidence. They only set `heard_near`. The MCP tool `chase_check` wraps this endpoint and adds a `summary` sentence.
 
 Params:
 
 - `qth` (required): the operator's Maidenhead locator or callsign. The home area is the live area of `rings=auto` (`live_area.go`), at least the 3x3 block around the square.
 - `calls` (required): comma-separated entries `CALL:band` or `CALL:band:LOCATOR`, for example `3Y0K:20m,ZD7BG:15m:IH74`. The band is required. The locator is optional and wins over the lookup. The parameter can repeat. Empty entries are skipped and duplicates dropped. More than 50 entries, an entry without a call or band, an unknown band or a bad locator gives `400`.
-- `minutes`: window, default 30, max 60. A late PSKReporter feed moves the window back (`feed_lag_seconds`).
+- `minutes`: window of the shown evidence and SNR, default 30, max 60. A late PSKReporter feed moves the window back (`feed_lag_seconds`). The figures always use the last 30 minutes, whatever the value is.
 - `ssb_min_db` / `cw_min_db`: own SSB and CW floors, as in `/api/prop_intel/v2`. Defaults are 0 dB and -18 dB. A value that is not a whole number gives `400`.
 
 Response (shortened):
@@ -996,30 +996,63 @@ Response (shortened):
 ```json
 {"qth":"JO32","home_area":{"centre":"JO32","base_radius":1,"radius":1,"widened":false},
  "generated_at":1797159716,"window_minutes":30,"feed_lag_seconds":0,"floors_db":{"cw":-18,"ssb":0},
- "stations":[{"call":"3Y0K","band":"20m",
-   "dx":{"locator":"JD15","from":"dxcc","entity":"Bouvet","distance_km":12640,"bearing_deg":197},
+ "figure_version":2,"figure_meaning":"ft8 is the chance in percent that ...","estimated_modes":["cw","ssb"],
+ "stations":[{"call":"ZD7BG","band":"15m",
+   "dx":{"locator":"IH74","from":"request","entity":"St. Helena","distance_km":7680,"bearing_deg":196},
    "confidence_pct":{"ft8":62,"cw":48,"ssb":9},
    "snr_db":{"median":-11,"best":-3},
-   "evidence":{"paths":5,"reports":14,"dx_to_us":3,"us_to_dx":11,"nearest_km":1730,"median_km":2100,"newest_age_s":240,"stations_near_dx":7,"radius_km":2100,"thin":false}}]}
+   "evidence":{"paths":5,"reports":14,"dx_to_us":3,"us_to_dx":11,"nearest_km":1730,"median_km":2100,"newest_age_s":240,"stations_near_dx":7,"radius_km":2100,"thin":false},
+   "heard_near":{"reports":3,"newest_age_s":240},
+   "figure":{"basis":"usual","confirmed":true,"not_confirmed":[]}}]}
 ```
 
 - `stations` has one entry per request entry, in request order.
-- `dx.from` says how the DX was placed: `request`, `feed` or `qrz` (the callsign cache, `call_locators.go`) or `dxcc` (the cty.dat entity centre). When no source knows the call, `dx`, `confidence_pct`, `snr_db` and `evidence` are `null`.
-- A path is a pair of grid squares: a home square with one end in the home area, and a far-end square in the DX area, on the band, in the window. Many stations in the same two squares are one path, because they sample the same propagation. `evidence.paths` counts these square pairs and `reports` counts all their reports. `dx_to_us` / `us_to_dx` split the reports by direction (the sender is near the DX, or in the home area). Both directions count for confidence and SNR.
+- `dx.from` says how the DX was placed: `request`, `feed` or `qrz` (the callsign cache, `call_locators.go`) or `dxcc` (the cty.dat entity centre). When no source knows the call, `dx`, `confidence_pct`, `snr_db`, `evidence`, `heard_near` and `figure` are `null`, and `no_figure_reason` is `unknown_station`.
+- A path is a pair of grid squares: a home square with one end in the home area, and a far-end square in the DX area, on the band, in the window. Many stations in the same two squares are one path, because they sample the same propagation. `evidence.paths` counts these square pairs and `reports` counts all their reports. `dx_to_us` / `us_to_dx` split the reports by direction (the sender is near the DX, or in the home area). Both directions count for the figure and the SNR.
 - `nearest_km` and `median_km` are the distances of the far ends from the DX. `newest_age_s` is the age of the newest report. They are `null` without paths.
 - `snr_db` is the median and the best of the best SNR of each path. It is `null` without paths.
-- The DX area grows by rings of grid squares around the DX square, like `rings=auto` does for the home area. Ring 0 is the DX square. The endpoint adds one ring at a time and stops at the first ring where `E` (the sum of the path weights, see the confidence rule) reaches 3, a strength of 78 %. The radius never goes past one third of the distance from the home area to the DX and never past 2500 km. If that limit stops the growth before `E` reaches 3, the answer does not widen further and sets `evidence.thin` to `true`. `evidence.radius_km` is the radius that was used: the distance from the DX square centre to the farthest square centre of the last ring (`0` is the DX square alone). Paths, reports, distances and `stations_near_dx` count only what lies inside that radius.
+- The DX area grows by rings of grid squares around the DX square, like `rings=auto` does for the home area. Ring 0 is the DX square. The endpoint adds one ring at a time and stops at the first ring where `E` (the sum of the path weights, see below) reaches 3. The radius never goes past one third of the distance from the home area to the DX and never past 2500 km. If that limit stops the growth before `E` reaches 3, the answer does not widen further and sets `evidence.thin` to `true`. `evidence.radius_km` is the radius that was used: the distance from the DX square centre to the farthest square centre of the last ring (`0` is the DX square alone). Paths, reports, distances and `stations_near_dx` count only what lies inside that radius.
 - `evidence.stations_near_dx` counts the stations inside the radius that was used that appear in any report on the band in the window, to any place. `0` means no data from that region. A high number with `paths` 0 means the region is active, but not with the home area.
-- `confidence_pct` gives 0 to 100 per mode. Without paths it is 0 everywhere: that means no evidence, not a closed path.
+- `confidence_pct` gives the figure per mode, see below. It is `null` without a figure.
+- `heard_near`: receivers in the home area reported this very DX station on this band in the last 30 minutes. It gives the number of reports and the age of the newest one. It is `null` when nobody near the operator reported it. A call with a prefix or suffix (`W1AW/P`) counts as the requested call `W1AW`.
+- `figure.basis` is `usual` when the figure uses usual counts, else `no_usual`. `figure.confirmed` is `true` only when a test covers the figure. `figure.not_confirmed` lists what no test covers: `area` (the home square is not on the list of tested squares), `place` (`dx.from` is `dxcc`, so only the country is known), `distance` (3000 km or closer), `band` (160m, 60m, 6m and above), `region` (the server has no region for the place, for example Bouvet) and `no_usual`.
+- `no_figure_reason` is `feed_late` or `unknown_station`. It is absent when there is a figure.
+- `figure_version` 2 marks this meaning of `confidence_pct`. An answer without the field comes from an older server and holds uncorrected figures. `figure_meaning` states the meaning in words. `estimated_modes` lists the modes without a test.
 
-Confidence rule:
+What the figure means:
 
-1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km (the DX area never grows that far). `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report (for the age) and its best SNR.
-2. With `E` the sum of the path weights, the evidence strength is `1 - exp(-E / 2)`: one near path gives 39 %, three give 78 %, six give 95 %.
-3. The mode share is the weighted share of paths whose best SNR is at or above the floor of the mode. For `ft8` the share is 1, because a decode is the proof.
-4. `confidence = round(100 * strength * share)`.
+The `ft8` figure is the chance in percent that a station in the operator's area reports the DX station in the next 30 minutes. It assumes that the DX station is active and that at least 5 reports show it in that time. It is no promise for the operator's own station. The `cw` and `ssb` figures are estimates without a test.
 
-No feed carries phone signals, so the `ssb` figure is derived from FT8/FT4 SNR against the SSB floor. The endpoint scans one zero-copy view of the live history once for all entries. It reads no Postgres data.
+How the figure is made:
+
+1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km. `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report (for the age) and its best SNR.
+2. `T` is the sum of the path weights over all rings inside the limit, from the last 30 minutes. `U` is the usual number of reports between the home area and the world region of the DX on this band: the mean of the last 28 complete days for the half hour from now on, out of the stored daily counts. `H` is 1 with `heard_near`, else 0.
+3. `logit(p) = c0 + a*ln(1+T) + b*ln(1+U) + H*(c - d*ln(1+T)) + region + band`.
+4. Without usual counts a second set of values applies and the term with `U` is absent. This happens without Postgres, when the counts cover fewer than 3 days, while the first query of a day still runs (a request waits at most 300 ms for it), and for a place without a region. Such a place takes the average of the region values.
+5. `ft8` is `p` in percent, from 1 to 99. `cw` and `ssb` are `p` times the share of the path weights (in the ring that is used) whose best SNR is at or above the floor of the mode. Without paths they are 0.
+
+| Value | With usual counts | Without usual counts |
+|---|---|---|
+| c0 | -1.855 | -2.123 |
+| a | 0.610 | 0.940 |
+| b | 0.344 | none |
+| c | 2.765 | 2.906 |
+| d | 0.289 | 0.315 |
+
+The values per region and band are in `chase_figure_coef.go`.
+
+There is no figure when the live reports are too old or too few. This is the case when the PSKReporter feed is more than 10 minutes late, when the newest report is older than 10 minutes, or when more than 10 minutes of the 30-minute window are missing. Such a hole comes from a restart of the server or from an outage of the feed, and it counts until it leaves the window. The answer still shows the evidence.
+
+The test and its limits:
+
+- The present values come from a separate replay of 12 areas on 22 to 25 December 2026, four winter days. One of them had a magnetic storm. The test of these values on days outside the fit is still open. `TestChaseReplay` does it and fits new values (`HORST_CHASE_REPLAY`, see the file).
+- In that replay, with the tested day left out, the figures for JO32 (22,018 cases) were 3 / 19 / 39 / 60 / 83 % on average in five groups, and 1 / 14 / 35 / 57 / 78 % came true. The Brier score was 0.108.
+- Only the area around JO32 counts as confirmed. In 9 of the 12 areas a group missed by more than 7 points, at worst by 26 points around CM87.
+- When only 1 to 4 reports show the DX station, the figure is far too high: around JO32 it stated 18 % on average and 2.5 % came true.
+- For stations 3000 km away or closer the figure is too low: around JO32 a stated 20 % came true in 47 % of the cases.
+- All cases were FT8/FT4 stations placed by their own locator. Real DX spots, CW, SSB and a DX placed at the centre of its country (`dx.from` = `dxcc`) were not tested.
+
+No feed carries phone signals, so the `ssb` figure rests on FT8/FT4 SNR against the SSB floor. The endpoint scans one zero-copy view of the live history once for all entries. It reads the usual counts of the home area from Postgres with one query per area and UTC day, the same cached query that `/api/home_compare` and the from-here day curves use.
 
 ### `POST /mcp`: Model Context Protocol endpoint (opt-in)
 
@@ -1044,7 +1077,7 @@ Flags: `-mcp-enable` (default off), `-mcp-default-qth` (the locator or callsign 
 | `square_details` | one grid square's reports | `square_details` |
 | `feed_status` | feed lag, history size, Postgres flush health | `stats` |
 | `geomagnetic_index` | Kp now with its level, the last 24 hours, the storm state; with `days` the highest and mean Kp per UTC day | `geomag` |
-| `chase_check` | up to 50 DX spots (call + band): confidence per mode (FT8, CW, SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it, the radius used and whether the evidence is thin) from live PSKReporter reports between the operator's area and the DX area; no reports of the DX station itself | `chase_check` |
+| `chase_check` | up to 50 DX spots (call + band): the chance that somebody near the operator hears the station (FT8, with estimates for CW and SSB), SNR and the evidence (paths, reports, direction, distance from the DX, stations near it, the radius used and whether the evidence is thin) from live PSKReporter reports between the operator's area and the DX area; reports of the DX station itself only as `heard_near` | `chase_check` |
 
 SSB/CW verdicts carry their derivation. `band_conditions` rows have `mode`, `ssb_share` and `cw_share`, and the rule is in the `horstreporter://reference/glossary` resource, not in each answer. `path_conditions` rows have `evidence` per source (`best_snr_db`, `ssb_floor_db`, `cw_floor_db`, `basis`, `unknown_power`), and the source floors are in the glossary. `path_conditions`, `rank_bands` and `chase_check` accept `ssb_min_db` / `cw_min_db` to replace the floors, like the web app's Min SNR control. `rank_bands` rows show `best_snr_db` against `floor_db`. No feed reports SSB or other phone signals, so these `ssb` flags are the only phone estimate. `who_heard` never lists a station on phone. Its description and its empty answer point to `path_conditions` for one path and to `chase_check` for DX spots.
 
