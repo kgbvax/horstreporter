@@ -268,6 +268,8 @@ describe('wspr-matrix (Propagation) panel', () => {
         expect(calls[0]).toContain('silent=1');
         expect(calls[0]).toContain('normal_day=1');
         expect(calls[0]).toContain('trend=1');
+        // Why an empty cell is empty.
+        expect(calls[0]).toContain('reasons=1');
     });
 
     it('switching looks repaints from cache without a refetch', async () => {
@@ -1269,5 +1271,316 @@ describe('wspr-matrix dot strip keyboard grid', () => {
         expect(document.activeElement.getAttribute('aria-selected')).toBe('true');
         dot('20m', 'EU').click();
         expect(state.drillDownRegion).toBe('EU');
+    });
+});
+
+describe('wspr-matrix reasons of empty cells and the detail region', () => {
+    const { DETAIL_ID, setStyle } = __test;
+    const NAMES = { EU: 'Europe', NA: 'North America', JA: 'Japan', OC: 'Oceania', CAR: 'Caribbean', AN: 'Antarctica', KH6: 'Hawaii' };
+    let originalFetch;
+    let details;
+    const why = (band, region, reason) => ({ band, region, reason });
+    const reasons = [why('10m', 'JA', 'closed'), why('10m', 'CAR', 'nobody'), why('10m', 'AN', 'nobody'), why('10m', 'KH6', 'closed')];
+    const payload = (over = {}) => ({
+        now: 1, region_names: NAMES,
+        cells: [
+            makeCell({ band: '20m', region: 'EU' }), makeCell({ band: '20m', region: 'NA' }),
+            { band: '20m', region: 'OC', spot_count: 0, silent: true, expected: 40, expected_spots: 0 },
+        ],
+        cell_reasons: reasons, ...over,
+    });
+    const extras = () => ({
+        columns: [], cells: () => '', key: () => '', after: () => {}, hiddenRegions: ['AN', 'KH6'],
+        detail: (band) => ({ title: `${band}: ${details.word}`, lines: details.lines || ['<b>one</b>', 'two'] }),
+    });
+    const body = () => document.getElementById(BODY_ID);
+    const cell = (band, region) => document.querySelector(`.wspr-reason-cell[data-band="${band}"][data-region="${region}"]`);
+    const button = (band) => document.querySelector(`.wspr-band-btn[data-band="${band}"]`);
+    const detail = () => document.getElementById(DETAIL_ID);
+    const active = () => document.activeElement;
+    const press = (key, opts = {}) => active().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...opts }));
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    async function open(data = payload(), style = 'day') {
+        mockFetch(data);
+        initWsprMatrix();
+        setRowExtras(extras());
+        runtime.style = style;
+        setWsprMatrixVisible(true);
+        await settle();
+    }
+    async function repoll(data) {
+        mockFetch(data);
+        runtime.lastFetchedAt = 0;
+        const { updateWsprMatrix } = await import('../static/wspr-matrix.js');
+        await updateWsprMatrix();
+        await settle();
+    }
+
+    beforeEach(() => {
+        originalFetch = global.fetch;
+        installLocalStorageMock();
+        setupDom();
+        document.getElementById(PANEL_ID).insertAdjacentHTML('beforeend', `<div id="${DETAIL_ID}" hidden><span class="cond-detail-title"></span>
+            <button type="button" class="cond-detail-close"></button><div class="cond-detail-text"></div></div>`);
+        document.body.insertAdjacentHTML('beforeend', ['20m', '10m'].map((b) => `<input type="checkbox" class="band-enable" value="${b}" checked>`).join(''));
+        reset();
+        details = { word: 'lively' };
+        state.drillDownBand = '';
+        state.drillDownRegion = '';
+        window.__horstScheduleRender = vi.fn();
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    });
+
+    afterEach(() => {
+        reset();
+        state.drillDownBand = '';
+        state.drillDownRegion = '';
+        delete window.__horstScheduleRender;
+        global.fetch = originalFetch;
+        vi.restoreAllMocks();
+    });
+
+    it('AE4: the Day look marks a closed path and names the sources', async () => {
+        await open();
+        const ja = cell('10m', 'JA');
+        expect(ja.querySelector('svg')).not.toBeNull();
+        expect(ja.getAttribute('aria-label')).toMatch(/^10m to Japan: closed/);
+        expect(ja.getAttribute('aria-label')).toContain('digital and CW');
+        expect(cell('10m', 'CAR').innerHTML).not.toBe(ja.innerHTML);
+    });
+
+    it('AE6: the vs Normal look names the region in a text line, the detail says no stations heard now', async () => {
+        await open(payload(), 'dots');
+        const groups = Array.from(document.querySelectorAll('.wspr-reason-group')).map((g) => g.textContent);
+        expect(groups).toEqual(['closed: JA', 'nobody there: CAR']);
+        cell('10m', 'CAR').click();
+        expect(detail().hidden).toBe(false);
+        expect(detail().querySelector('.cond-detail-title').textContent).toBe('10m to Caribbean: nobody there');
+        expect(detail().textContent.toLowerCase()).toContain('no stations heard now');
+    });
+
+    it('AE7: without cell_reasons there is no mark and no text line', async () => {
+        for (const style of ['dots', 'day', 'trend']) {
+            await open(payload({ cell_reasons: undefined }), style);
+            expect(document.querySelectorAll('.wspr-reason-cell, .wspr-reason-line')).toHaveLength(0);
+            reset();
+        }
+    });
+
+    it('all looks show the same reasons, without the hidden regions', async () => {
+        await open();
+        const shown = () => Array.from(document.querySelectorAll('.wspr-reason-cell')).map((c) => `${c.dataset.band}/${c.dataset.region}/${c.dataset.reason}`).sort();
+        const day = shown();
+        expect(day).toEqual(['10m/CAR/nobody', '10m/JA/closed']);
+        for (const style of ['trend', 'dots']) {
+            setStyle(style);
+            expect(shown()).toEqual(day);
+        }
+    });
+
+    it('a band with only a text line still has its row, also without a band rail', async () => {
+        document.querySelectorAll('.band-enable').forEach((el) => el.remove());
+        await open(payload({ cells: [] }), 'dots');
+        expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
+        expect(document.querySelectorAll('.wspr-strip-dot')).toHaveLength(0);
+        expect(document.querySelector('.wspr-reason-line').textContent).toContain('closed: JA');
+        // Nothing else can take the focus, so the first code is the tab stop.
+        expect(cell('10m', 'JA').getAttribute('tabindex')).toBe('0');
+    });
+
+    it('AE9: a silent cell keeps its mark, is never closed, and can have nobody there', async () => {
+        await open(payload({ cell_reasons: [why('20m', 'OC', 'closed')] }));
+        const oc = () => document.querySelector('.wspr-matrix-cell[data-region="OC"]');
+        expect(oc().classList.contains('is-silent')).toBe(true);
+        expect(oc().getAttribute('aria-label')).not.toMatch(/closed|nobody/);
+
+        await repoll(payload({ cell_reasons: [why('20m', 'OC', 'nobody')] }));
+        expect(oc().classList.contains('is-silent')).toBe(true);
+        expect(oc().getAttribute('aria-label')).toMatch(/usually about 40 at this hour; nobody there, no stations heard now/);
+        // Its mark does not show the reason, so a tap opens the sentence too.
+        oc().click();
+        expect(state.drillDownRegion).toBe('OC');
+        expect(detail().hidden).toBe(false);
+        oc().click();
+        expect(state.drillDownRegion).toBe('');
+        expect(detail().hidden).toBe(true);
+    });
+
+    it('a cell with reports never shows a reason', async () => {
+        await open(payload({ cell_reasons: [why('20m', 'EU', 'closed')] }));
+        expect(cell('20m', 'EU')).toBeNull();
+        expect(document.querySelector('.wspr-matrix-cell[data-region="EU"]').getAttribute('aria-label')).not.toContain('closed');
+    });
+
+    it('arrow keys reach a reason and come back; Enter and Space open its sentence and keep the map filter', async () => {
+        await open();
+        document.querySelector('.wspr-matrix-cell[data-region="EU"]').focus();
+        press('ArrowDown'); // the nearest cell of the 10m row is Japan
+        expect(active()).toBe(cell('10m', 'JA'));
+        press('ArrowRight');
+        expect(active()).toBe(cell('10m', 'CAR'));
+        press('ArrowLeft');
+        for (const key of ['Enter', ' ']) {
+            press(key);
+            expect(detail().hidden).toBe(false);
+            expect(active().getAttribute('aria-expanded')).toBe('true');
+            press(key);
+            expect(detail().hidden).toBe(true);
+        }
+        expect(state.drillDownBand).toBe('');
+        expect(window.__horstScheduleRender).not.toHaveBeenCalled();
+        press('ArrowUp');
+        expect(active().classList.contains('wspr-matrix-cell')).toBe(true);
+        // An empty cell without a reason stays outside the grid.
+        expect(document.querySelector('td[data-band="10m"][data-region="EU"]').hasAttribute('tabindex')).toBe(false);
+    });
+
+    it('a new reason with the same time repaints, and the open detail follows or closes', async () => {
+        await open(payload(), 'dots');
+        cell('10m', 'JA').focus();
+        press('Enter');
+        await repoll(payload({ cell_reasons: [why('10m', 'JA', 'nobody')] }));
+        expect(document.querySelector('.wspr-reason-line').textContent).toContain('nobody there: JA');
+        expect(detail().querySelector('.cond-detail-title').textContent).toBe('10m to Japan: nobody there');
+        expect(active()).toBe(cell('10m', 'JA'));
+        await repoll(payload({ cell_reasons: [] }));
+        expect(detail().hidden).toBe(true);
+    });
+
+    it('the focus stays on the code of a silent region that also has a dot', async () => {
+        await open(payload({ cell_reasons: [why('20m', 'OC', 'nobody')] }), 'dots');
+        cell('20m', 'OC').focus();
+        await repoll(payload({ now: 2, cell_reasons: [why('20m', 'OC', 'nobody')] }));
+        expect(active()).toBe(cell('20m', 'OC'));
+    });
+
+    it('the band name is a button that opens the details, and a tap on the row header too', async () => {
+        await open();
+        expect(button('20m').tagName).toBe('BUTTON');
+        expect(button('20m').getAttribute('aria-expanded')).toBe('false');
+        button('20m').click();
+        expect(button('20m').getAttribute('aria-expanded')).toBe('true');
+        expect(detail().querySelector('.cond-detail-title').textContent).toBe('20m: lively');
+        expect(Array.from(detail().querySelectorAll('p')).map((p) => p.textContent)).toEqual(['<b>one</b>', 'two']);
+        button('10m').closest('th').click();
+        expect(button('20m').getAttribute('aria-expanded')).toBe('false');
+        expect(button('10m').getAttribute('aria-expanded')).toBe('true');
+        button('10m').click();
+        expect(detail().hidden).toBe(true);
+        expect(state.drillDownBand).toBe('');
+    });
+
+    it('leaves Enter and Space on the band button to the browser', async () => {
+        await open();
+        button('20m').focus();
+        for (const key of ['Enter', ' ']) {
+            const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+            button('20m').dispatchEvent(ev);
+            expect(ev.defaultPrevented).toBe(false);
+        }
+    });
+
+    it('band buttons have one tab stop; the arrow keys move between them and into the row', async () => {
+        await open();
+        const stops = () => Array.from(body().querySelectorAll('.wspr-band-btn[tabindex="0"]')).map((b) => b.dataset.band);
+        expect(stops()).toEqual(['20m']);
+        button('20m').focus();
+        press('ArrowDown');
+        expect(active()).toBe(button('10m'));
+        expect(stops()).toEqual(['10m']);
+        press('ArrowRight');
+        expect(active()).toBe(cell('10m', 'JA'));
+        press('ArrowLeft');
+        expect(active()).toBe(button('10m'));
+    });
+
+    it('a repaint keeps the focus on the band button and updates the open details', async () => {
+        await open();
+        button('20m').focus();
+        button('20m').click();
+        details.word = 'quiet';
+        await repoll(payload({ now: 2 }));
+        expect(active()).toBe(button('20m'));
+        expect(button('20m').getAttribute('aria-expanded')).toBe('true');
+        expect(detail().querySelector('.cond-detail-title').textContent).toBe('20m: quiet');
+        // New numbers without a change in the table.
+        details.word = 'weak';
+        const table = body().querySelector('table');
+        refreshMatrix();
+        expect(body().querySelector('table')).toBe(table);
+        expect(detail().querySelector('.cond-detail-title').textContent).toBe('20m: weak');
+    });
+
+    it('the close button returns the focus to what opened the details', async () => {
+        await open();
+        button('20m').click();
+        const close = detail().querySelector('.cond-detail-close');
+        close.focus();
+        close.click();
+        expect(detail().hidden).toBe(true);
+        expect(active()).toBe(button('20m'));
+    });
+
+    it('an open reason survives while the cells load, and closes when the answer has none', async () => {
+        await open();
+        cell('10m', 'JA').click();
+        const { toggleSource } = __test;
+        toggleSource('wspr');
+        refreshMatrix(); // a live update before the answer
+        expect(cell('10m', 'JA')).toBeNull();
+        expect(detail().hidden).toBe(true);
+        await settle();
+        expect(detail().hidden).toBe(false);
+        expect(cell('10m', 'JA').getAttribute('aria-expanded')).toBe('true');
+        await repoll(payload({ cell_reasons: [] }));
+        expect(detail().hidden).toBe(true);
+        await repoll(payload());
+        expect(detail().hidden).toBe(true);
+    });
+
+    it('does not write unchanged lines again, also with quotes in them', async () => {
+        await open();
+        details.lines = ['"Usually" is <the> middle & value'];
+        button('20m').click();
+        const p = detail().querySelector('p');
+        refreshMatrix();
+        expect(detail().querySelector('p')).toBe(p);
+        details.lines = ['new'];
+        refreshMatrix();
+        expect(detail().querySelector('p').textContent).toBe('new');
+    });
+
+    it('scrolls the row above the box when the user opens it, not on an update', async () => {
+        const scrolled = [];
+        const original = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function scroll(options) { scrolled.push([this.tagName, this.textContent.slice(0, 3), options.block]); };
+        try {
+            await open();
+            const view = document.createElement('div');
+            view.className = 'cond-view';
+            detail().before(view);
+            view.append(detail());
+            Object.defineProperty(detail(), 'offsetHeight', { configurable: true, value: 222 });
+            button('10m').click();
+            expect(scrolled).toEqual([['TR', '10m', 'nearest']]);
+            expect(view.style.scrollPaddingBottom).toBe('222px');
+            refreshMatrix();
+            await repoll(payload({ now: 2 }));
+            expect(scrolled.length).toBe(1);
+            button('10m').click();
+            expect(scrolled.length).toBe(1);
+            expect(view.style.scrollPaddingBottom).toBe('');
+        } finally {
+            Element.prototype.scrollIntoView = original;
+        }
+    });
+
+    it('closes the details when the band is switched off', async () => {
+        await open();
+        button('10m').click();
+        document.querySelector('.band-enable[value="10m"]').checked = false;
+        refreshMatrix();
+        expect(detail().hidden).toBe(true);
     });
 });

@@ -434,9 +434,10 @@ function snapshotRows(grouped, qth, minutes, dxReady, thresholds) {
     // every band's plot.
     const distanceCache = qthCenter ? computeDistanceCache(grouped, qthCenter) : null;
     const capKm = qthCenter ? getGlobalDistanceCapKm(grouped, qthCenter, distanceCache) : null;
+    const stations = toBandMetricMap(dxReady ? { bands: runtime.dxCache?.station_bands } : null);
     const area = dxReady ? parseAreaPayload(runtime.dxCache?.area) : null;
     const feedLag = dxReady ? parseFeedLag(runtime.dxCache) : null;
-    runtime.rowsSnap = { grouped, qthCenter, distanceCache, capKm, dxBands, dxReady, area, feedLag, minutes, thresholds, snrAxis: miniSnrAxis(grouped) };
+    runtime.rowsSnap = { grouped, qthCenter, distanceCache, capKm, dxBands, stations, dxReady, area, feedLag, minutes, thresholds, snrAxis: miniSnrAxis(grouped) };
     notifyRows();
 }
 
@@ -464,8 +465,13 @@ export function getFeedLag() {
     return lag ? { ...lag, minutes: runtime.rowsSnap.minutes } : null;
 }
 
+// Whether the server sends the word from the reports per station (station_bands).
+export function hasStationBands() {
+    return (runtime.rowsSnap?.stations.size ?? 0) > 0;
+}
+
 // The row model for one band: dx metrics (null until they arrive or when the
-// band is unscored), whether dx for this qth/window has landed, the live
+// band is unscored), its station_bands entry (null without that list), whether dx for this qth/window has landed, the live
 // report count and the window in minutes. null before the first snapshot.
 export function getBandRow(band) {
     const snap = runtime.rowsSnap;
@@ -474,6 +480,7 @@ export function getBandRow(band) {
     return {
         band,
         metrics: snap.dxBands.get(band) || null,
+        station: snap.stations.get(band) || null,
         dxReady: snap.dxReady,
         reports: points.length,
         minutes: snap.minutes,

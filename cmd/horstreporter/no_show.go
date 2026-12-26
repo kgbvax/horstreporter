@@ -167,25 +167,32 @@ type noShowBaseline struct {
 	usual  map[propIntelCellKey]bool // lower-band usual paths
 }
 
-// baseline reads the previous 14 days for a window ending on day. A day on
-// which the feed was down says nothing about the paths and is left out.
-func (h *noShowHistory) baseline(segs []windowSegment, day int64) noShowBaseline {
-	b := noShowBaseline{median: map[propIntelCellKey]float64{}, usual: map[propIntelCellKey]bool{}}
+// worldBaseline reads the previous 14 days of the world's totals for a window
+// ending on day: the median, and the days with a working feed. A day on which
+// the feed was down says nothing about the paths and is left out.
+func worldBaseline(world map[fromHereDaySlot]int64, segs []windowSegment, day int64) (days []int64, median float64) {
 	worlds := make([]float64, 0, noShowHistoryDays)
 	for d := day - noShowHistoryDays; d < day; d++ {
-		if w := weighted(h.World, segs, d); w > 0 {
+		if w := weighted(world, segs, d); w > 0 {
 			worlds = append(worlds, w)
 		}
 	}
-	b.world = medianOf(worlds)
-	if b.world <= 0 {
-		return b
+	median = medianOf(worlds)
+	if median <= 0 {
+		return nil, median
 	}
 	for d := day - noShowHistoryDays; d < day; d++ {
-		if weighted(h.World, segs, d) >= noShowFeedMinShare*b.world {
-			b.days = append(b.days, d)
+		if weighted(world, segs, d) >= noShowFeedMinShare*median {
+			days = append(days, d)
 		}
 	}
+	return days, median
+}
+
+// baseline reads the previous 14 days for a window ending on day.
+func (h *noShowHistory) baseline(segs []windowSegment, day int64) noShowBaseline {
+	b := noShowBaseline{median: map[propIntelCellKey]float64{}, usual: map[propIntelCellKey]bool{}}
+	b.days, b.world = worldBaseline(h.World, segs, day)
 	if len(b.days) < noShowMinHistoryDays {
 		return b
 	}
@@ -450,23 +457,31 @@ func noShowWorldTotal(history []MQTTMessage, from, to int64) float64 {
 	n := 0
 	for i := range history {
 		m := &history[i]
-		if m.T < from || m.T > to || (m.Source != "" && m.Source != "mqtt") || feedBandIndex(m.B) < 0 {
+		if m.T < from || m.T > to || !isPSKRSource(m.Source) || feedBandIndex(m.B) < 0 {
 			continue
 		}
 		sl, rl := strings.TrimSpace(m.SL), strings.TrimSpace(m.RL)
-		// A key needs a square at one end and a region at the other.
-		_, _, okS := maidenhead.SquareXYFold(sl)
-		_, _, okR := maidenhead.SquareXYFold(rl)
-		fromS := okS && regions.get(rl) >= 0
-		fromR := okR && regions.get(sl) >= 0
-		if fromS {
-			n++
-		}
-		if fromR && !(fromS && strings.EqualFold(sl[:4], rl[:4])) {
-			n++
-		}
+		n += regionBaselineKeyCount(sl, rl, regions.get(sl), regions.get(rl))
 	}
 	return float64(n)
+}
+
+func isPSKRSource(source string) bool { return source == "" || source == "mqtt" }
+
+// regionBaselineKeyCount is how many region-baseline keys one report has. A key
+// needs a square at one end and a region (index, -1 for none) at the other.
+func regionBaselineKeyCount(sl, rl string, sRegion, rRegion int) (n int) {
+	_, _, okS := maidenhead.SquareXYFold(sl)
+	_, _, okR := maidenhead.SquareXYFold(rl)
+	fromS := okS && rRegion >= 0
+	fromR := okR && sRegion >= 0
+	if fromS {
+		n++
+	}
+	if fromR && !(fromS && strings.EqualFold(sl[:4], rl[:4])) {
+		n++
+	}
+	return n
 }
 
 // noShowClosed tells for each missing path whether it can be called closed:

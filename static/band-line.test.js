@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandLineText, pickBandLine } from './band-line.js';
+import { bandLevels, bandLineText, pickBandLine } from './band-line.js';
 
 const BANDS = ['80m', '40m', '30m', '20m', '17m', '15m', '12m', '10m'];
 const clear = { state: 'clear', paths: { status: 'ok', missing: [] } };
@@ -93,6 +93,58 @@ describe('pickBandLine', () => {
     });
 });
 
+describe('the word from the reports per station', () => {
+    const holding = [{ band: '30m', activity_level: 'below' }, { band: '20m', activity_level: 'above' }, { band: '40m', activity_level: 'normal' }];
+    const station = (band, level) => ({ band, meaning: 'per_station', level });
+    const allReports = (band, reason) => ({ band, meaning: 'all_reports', reason });
+
+    it('takes the level from the meaning of each band', () => {
+        const old = { '30m': 'below', '20m': 'above', '40m': 'normal' };
+        expect(bandLevels({ holding })).toEqual(old);
+        expect(bandLevels({ holding, station_bands: [allReports('20m', 'learning'), allReports('80m', 'incomplete')] })).toEqual(old);
+        expect(bandLevels({ holding, station_bands: [station('20m', 'below'), station('40m', 'too_few'), allReports('30m', 'few_stations')] }))
+            .toEqual({ '30m': 'below', '20m': 'station_below', '40m': '' });
+        // A weak band often has no live report near the operator, so no holding[].
+        expect(bandLevels({ holding: [], station_bands: [station('80m', 'weak'), station('17m', 'above')] })).toEqual({ '80m': 'weak' });
+        expect(bandLevels(null)).toEqual({});
+    });
+
+    it('says that stations get out worse, and not that fewer operators are there', () => {
+        const line = pick({ levels: bandLevels({ holding, station_bands: [station('20m', 'below')] }) });
+        expect([line.fact, line.band, line.reason]).toEqual(['station_below', '20m', 'bad_news']);
+        for (const lang of ['en', 'de']) {
+            const t = bandLineText(line, lang);
+            expect(t.fact).toMatch(lang === 'en' ? /20m get out worse than usual/ : /20m kommen die Stationen schlechter raus/);
+            expect(t.fact + t.reason).not.toMatch(/operator|Funker|quiet|weniger los/);
+        }
+    });
+
+    it('keeps the texts of all reports', () => {
+        const line = pick({ levels: bandLevels({ holding: [holding[0]], station_bands: [allReports('30m', 'learning')] }) });
+        expect(bandLineText(line, 'en')).toEqual({ fact: '30m is quieter than usual.', reason: 'At this hour it usually reaches Europe. Fewer reports can also mean fewer operators. I do not shout a guess.' });
+        expect(bandLineText(line, 'de')).toEqual({ fact: 'Auf 30m ist weniger los als sonst.', reason: 'Um diese Zeit geht es da meist nach Europa. Weniger Meldungen können auch weniger Funker heißen. Ich brülle keine Vermutung heraus.' });
+    });
+
+    it('ranks good news, then a weak band, then a worse one', () => {
+        const levels = { '80m': 'station_above', '40m': 'weak', '20m': 'station_below', '30m': 'below' };
+        expect(facts({ levels })).toEqual(['station_above', '80m', 'usual']);
+        expect(facts({ levels, said: ['80m'] })[2]).toBe('said');
+        expect(facts({ levels: { ...levels, '80m': '' } })).toEqual(['weak', '40m', 'bad_news']);
+        expect(facts({ levels: { '20m': 'station_below', '30m': 'below' } })).toEqual(['station_below', '20m', 'bad_news']);
+        expect(facts({ levels: { '40m': 'station_normal' } })).toEqual(['station_normal', '40m', 'nothing_new']);
+        expect(facts({ levels: { '20m': 'station_normal' } })).toEqual(['nothing', '', 'quiet']);
+        // Too few stations: no level at all.
+        expect(pick({ levels: { '40m': '' } }).fact).toBe('too_few');
+    });
+
+    it('does not call a band livelier whose stations get out worse', () => {
+        const why = { '40m': { code: 'usual', kind: 'rising' } };
+        expect(pick({ why, levels: { '40m': 'station_above' } }).fact).toBe('rising');
+        expect(pick({ why, levels: { '40m': 'station_below' } }).fact).toBe('station_below');
+        expect(pick({ why, levels: { '40m': 'weak' } }).fact).toBe('weak');
+    });
+});
+
 describe('bandLineText', () => {
     it('has every text in both languages', () => {
         const lines = [
@@ -100,6 +152,7 @@ describe('bandLineText', () => {
             ...['cap', 'cooldown', 'min_gap', 'confirming'].map((x) => ['opening', x]),
             ['open', 'said'], ['open', 'answered'], ['rising', 'usual'], ['dx_surge', 'usual'], ['above', 'no_opening'],
             ['below', 'quieter'], ['normal', 'nothing_new'], ['closed_hour', 'quiet'], ['nothing', 'quiet'], ['too_few', 'no_guess'],
+            ['station_above', 'usual'], ['station_below', 'bad_news'], ['station_normal', 'nothing_new'], ['weak', 'bad_news'],
         ];
         const seen = { en: new Set(), de: new Set() };
         for (const [fact, reason] of lines) {

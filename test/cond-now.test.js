@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-// cond-now.js wires wspr-matrix.js and band-lab.js; only its pure formatting
-// and the extras contract are exercised here.
+// cond-now.js wires wspr-matrix.js and band-lab.js; only the extras
+// contract is exercised here. The texts have their tests in band-word.test.js.
 vi.mock('../static/wspr-matrix.js', () => ({ setRowExtras: vi.fn(), refreshMatrix: vi.fn() }));
 vi.mock('../static/band-lab.js', () => ({
     getBandRow: vi.fn(() => null),
@@ -9,111 +9,15 @@ vi.mock('../static/band-lab.js', () => ({
     subscribeBandRows: vi.fn(() => () => {}),
     drawBandMiniPlot: vi.fn(),
     getLiveArea: vi.fn(() => null),
+    hasStationBands: vi.fn(() => false),
 }));
 
-import { verdictText, reportsPair, reportsTitle, formatCount, formatFactor, initCondNow, __test } from '../static/cond-now.js';
+import { initCondNow, __test } from '../static/cond-now.js';
 import { setRowExtras, refreshMatrix } from '../static/wspr-matrix.js';
-import { getBandRow, getBandNormalRate, subscribeBandRows, drawBandMiniPlot, getLiveArea } from '../static/band-lab.js';
+import { getBandRow, getBandNormalRate, subscribeBandRows, drawBandMiniPlot, getLiveArea, hasStationBands } from '../static/band-lab.js';
 import { parseAreaPayload } from '../static/live-area.js';
 
 const row = (metrics, dxReady = true) => ({ band: '20m', metrics, dxReady, reports: 5, minutes: 60 });
-
-describe('verdictText', () => {
-    it('relabels above / below normal as lively / quiet', () => {
-        expect(verdictText(row({ activity_level: 'above' }))).toBe('lively');
-        expect(verdictText(row({ activity_level: 'below' }))).toBe('quiet');
-    });
-
-    it('is blank for normal and before dx metrics arrive', () => {
-        expect(verdictText(row({ activity_level: 'normal' }))).toBe('');
-        expect(verdictText(row(null, false))).toBe('');
-        expect(verdictText(null)).toBe('');
-    });
-
-    it('says no reports for a silent band, not scored for one with live reports but no dx entry', () => {
-        expect(verdictText({ ...row(null, true), reports: 0 })).toBe('no reports');
-        expect(verdictText(row(null, true))).toBe('not scored');
-    });
-
-    it('adds the reach qualifier, also to an otherwise blank verdict', () => {
-        expect(verdictText(row({ activity_level: 'above', reach_level: 'longer' }))).toBe('lively, longer reach');
-        expect(verdictText(row({ activity_level: 'normal', reach_level: 'shorter' }))).toBe('shorter reach');
-        expect(verdictText(row({ activity_level: 'normal', reach_level: 'typical' }))).toBe('');
-    });
-
-    it('marks a band that only has a sample through the widened area', () => {
-        expect(verdictText(row({ activity_level: 'normal', area_widened: true }))).toBe('wide area');
-        expect(verdictText(row({ activity_level: 'above', reach_level: 'longer', area_widened: true }))).toBe('lively, longer reach, wide area');
-        expect(verdictText(row({ activity_level: 'normal', area_widened: false }))).toBe('');
-    });
-
-    it('keeps the low sample and no baseline qualifiers', () => {
-        expect(verdictText(row({ activity_level: 'low_sample' }))).toBe('low sample');
-        expect(verdictText(row({ activity_level: 'no_baseline' }))).toBe('no baseline');
-    });
-});
-
-describe('formatCount', () => {
-    it.each([
-        [0, 'none'], [7, '7'], [412, '412'], [999, '999'],
-        [1000, '1.0k'], [1034, '1.0k'], [1234, '1.2k'], [9949, '9.9k'], [9960, '10k'],
-        [40213, '40k'], [99500, '100k'], [999499, '999k'], [999500, '1.0M'],
-        [1200000, '1.2M'], [9960000, '10M'], [25000000, '25M'],
-    ])('%s → %s', (n, text) => {
-        expect(formatCount(n)).toBe(text);
-    });
-
-    it('is blank for missing or negative input', () => {
-        expect(formatCount(NaN)).toBe('');
-        expect(formatCount(undefined)).toBe('');
-        expect(formatCount(-3)).toBe('');
-    });
-});
-
-describe('formatFactor', () => {
-    it.each([
-        [0, '×0'], [0.04, '×0'], [0.05, '×0.1'], [0.12, '×0.1'], [0.41, '×0.4'], [0.89, '×0.9'],
-        [0.9, '×1'], [0.95, '×1'], [1.1, '×1'], [1.11, '×1.1'], [2.37, '×2.4'],
-        [9.96, '×10'], [12.6, '×13'], [99, '×99'], [150, '>×99'],
-        [1.47, '×1.47'], [1.5, '×1.50'], [0.66, '×0.66'], [0.7, '×0.70'], [1.6, '×1.6'], [0.6, '×0.6'],
-    ])('%s → %s', (ratio, text) => {
-        expect(formatFactor(ratio)).toBe(text);
-    });
-
-    it('is blank for missing or negative input', () => {
-        expect(formatFactor(NaN)).toBe('');
-        expect(formatFactor(-1)).toBe('');
-    });
-});
-
-describe('reportsPair', () => {
-    it('shows the bucketed region reports and their factor against normal', () => {
-        expect(reportsPair(row({ activity_level: 'above', regional_spots: 1234, regional_expected: 812.4, activity_ratio: 2.37 }))).toBe('1.2k · ×2.4');
-        expect(reportsPair(row({ activity_level: 'below', regional_spots: 0, regional_expected: 9, activity_ratio: 0 }))).toBe('none · ×0');
-    });
-
-    it('falls back to reports / normal without an activity ratio', () => {
-        expect(reportsPair(row({ activity_level: 'above', regional_spots: 30, regional_expected: 12 }))).toBe('30 · ×2.5');
-    });
-
-    it('shows the count alone when no factor can be computed', () => {
-        expect(reportsPair(row({ activity_level: 'low_sample', regional_spots: 5, regional_expected: 0 }))).toBe('5');
-    });
-
-    it('is blank without a baseline comparison', () => {
-        expect(reportsPair(row({ activity_level: 'no_baseline', regional_spots: 10, regional_expected: 0 }))).toBe('');
-        expect(reportsPair(row(null))).toBe('');
-        expect(reportsPair(row({ activity_level: 'normal' }))).toBe('');
-    });
-});
-
-describe('reportsTitle', () => {
-    it('keeps the exact numbers for the tooltip', () => {
-        expect(reportsTitle(row({ activity_level: 'above', regional_spots: 1234, regional_expected: 812.4, activity_ratio: 1.5191 })))
-            .toBe('1,234 station reports in your region · normal 812 · ×1.52');
-        expect(reportsTitle(row(null))).toBe('');
-    });
-});
 
 describe('row extras', () => {
     it('stacks verdict and pair under the band name, and adds the plot cell', () => {
@@ -136,6 +40,32 @@ describe('row extras', () => {
         getBandRow.mockReturnValue(row({ activity_level: 'below' }));
         expect(__test.extras.key(['20m', '40m'])).not.toBe(a);
         getBandRow.mockReturnValue(null);
+    });
+
+    it('shows the crowd note between the word and the number, and rebuilds when it changes', () => {
+        const station = { meaning: 'per_station', level: 'below', ratio: 0.68, note: 'more', reports_per_station: 68, usual_reports_per_station: 100 };
+        getBandRow.mockReturnValue({ ...row({ activity_level: 'normal' }), station });
+        document.body.innerHTML = `<table><tr><th>${__test.extras.rowHeader('20m')}</th></tr></table>`;
+        expect(Array.from(document.querySelectorAll('th span')).map((el) => [el.className, el.textContent])).toEqual([
+            ['cond-band-verdict', 'quiet'], ['cond-band-note', 'more stations heard'], ['cond-band-pair', '×0.68']]);
+        const before = __test.extras.key(['20m']);
+        getBandRow.mockReturnValue({ ...row({ activity_level: 'normal' }), station: { ...station, note: '' } });
+        expect(__test.extras.key(['20m'])).not.toBe(before);
+        getBandRow.mockReturnValue(null);
+    });
+
+    it('explains the reports per station in the legend and the time range only while the server sends them', () => {
+        document.body.innerHTML = '<div id="cond-station-legend" hidden></div><select id="band-lab-time-range"></select>';
+        const range = document.getElementById('band-lab-time-range');
+        const legend = document.getElementById('cond-station-legend');
+        initCondNow();
+        expect(legend.hidden).toBe(true);
+        expect(range.title).toBe('Time range for activity, verdict and plot');
+        hasStationBands.mockReturnValue(true);
+        subscribeBandRows.mock.calls.at(-1)[0]();
+        expect(legend.hidden).toBe(false);
+        expect(range.title).toBe('Time range for the plot and for labels that compare all reports');
+        hasStationBands.mockReturnValue(false);
     });
 
     it('registers with the matrix and repaints on every row update', () => {
