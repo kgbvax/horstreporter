@@ -107,6 +107,12 @@ The planned from-your-QTH view of *typical* propagation. For each region and ban
 ### Opened N of M days
 The Almanac statistic. A slot is *open* on a day when it reaches a fixed spot floor between the QTH's area and the region. M counts the days on which the QTH's area was active on that band. A cell with too few active days reads as "not enough data", never as "closed". With an SNR floor (the Min SNR slider, snapped to a 5 dB tier from −20 to 0 dB) only spots at or above the floor count toward the spot floor, and days before SNR data was collected drop out of both N and M, so they read as unknown rather than closed.
 
+### On time
+A usual opening came on time on a day when its path was open in the first usual hour. An earlier opening on that day changes nothing. The agenda of the Almanac counts this over the last 5 days before it calls an opening "likely today" or "doubtful today".
+
+### Early end
+A usual opening ended early on a day when its path was not open in the last usual hour. The agenda of the Almanac counts this over the last 5 days before it says that an open path "may end early".
+
 ### SNR share
 For an Almanac slot with an SNR floor: of all spots with a real SNR report over the slot's observed days, the share that reached the floor, pooled across days rather than averaged per day. Spots without an SNR report are left out. It says how reliably the path carried a signal strong enough for the chosen mode, beyond whether it opened at all.
 

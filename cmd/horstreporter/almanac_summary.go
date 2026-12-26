@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"horstreporter/internal/maidenhead"
@@ -9,9 +10,9 @@ import (
 
 // almanac_summary.go: the optional "almanac" field of
 // /api/prop_intel/summary (plan U6, R17, KTD10). It is filled only from the
-// Almanac cache (almanacService.warm): no Postgres read and no QRZ lookup run
-// on the widget request path. On a cold cache the field is omitted and the
-// summary body is unchanged.
+// Almanac cache (almanacService.warm) and the live history: no Postgres read
+// and no QRZ lookup run on the widget request path. On a cold cache the field
+// is omitted and the summary body is unchanged.
 
 // propIntelSummaryAlmanacMaxEntries caps the structured agenda entries (the
 // widget shows a glance, the full agenda is /api/almanac).
@@ -107,7 +108,7 @@ func propIntelSummaryAlmanacFor(qth string) *propIntelSummaryAlmanac {
 	out := &propIntelSummaryAlmanac{
 		Grid4:       resp.Area.Grid4,
 		Approximate: resp.Area.Approximate,
-		Text:        propIntelSummaryAlmanacText(resp.Agenda),
+		Text:        propIntelSummaryAlmanacTextNow(resp.Agenda, resp.Area.Grid4, almanacSvc.now().Unix()),
 		Entries:     make([]propIntelSummaryAlmanacEntry, 0, propIntelSummaryAlmanacMaxEntries),
 	}
 	for _, e := range resp.Agenda {
@@ -134,6 +135,34 @@ func almanacResponseHasKnownSlot(resp *almanacResponse) bool {
 		}
 	}
 	return false
+}
+
+// propIntelSummaryAlmanacTextNow is propIntelSummaryAlmanacText without the
+// ongoing entries whose path is not open now. It reads memory only. When the
+// live reports cannot tell, no entry is left out.
+func propIntelSummaryAlmanacTextNow(agenda []almanacAgendaEntry, grid4 string, now int64) string {
+	usualNow := func(e almanacAgendaEntry) bool { return e.Status == almanacStatusOngoing }
+	if !slices.ContainsFunc(agenda, usualNow) {
+		return propIntelSummaryAlmanacText(agenda)
+	}
+	live, ok := almanacLiveNow(grid4, now)
+	if !ok {
+		return propIntelSummaryAlmanacText(agenda)
+	}
+	kept := make([]almanacAgendaEntry, 0, len(agenda))
+	for _, e := range agenda {
+		if !usualNow(e) || live[propIntelCellKey{band: e.Band, region: e.Region}] >= almanacOpenMinSpotsPSKR {
+			kept = append(kept, e)
+		}
+	}
+	const nothing = "Nothing usual open now"
+	switch {
+	case len(kept) == 0:
+		return nothing
+	case !slices.ContainsFunc(kept, usualNow):
+		return nothing + ". " + propIntelSummaryAlmanacText(kept)
+	}
+	return propIntelSummaryAlmanacText(kept)
 }
 
 // propIntelSummaryAlmanacText renders the agenda (ongoing first, then by

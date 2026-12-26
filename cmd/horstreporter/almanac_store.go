@@ -55,9 +55,9 @@ type almanacReadStore interface {
 }
 
 // readAlmanacAccum runs the reads for centre over win in one transaction.
-// todayOnly reads just the tail of yesterday and today (the 120 s today
-// overlay refresh, KTD11); the typical read covers the whole window. tier is
-// the SNR floor index (-1 = any SNR, KTD13).
+// todayOnly reads just the tail and the feed totals of yesterday and today
+// (the 120 s today overlay refresh, KTD11); the typical read covers the whole
+// window. tier is the SNR floor index (-1 = any SNR, KTD13).
 func readAlmanacAccum(ctx context.Context, st almanacReadStore, centre string, win almanacWindow, todayOnly bool, tier int) (*almanacAccum, error) {
 	acc := newAlmanacAccum(centre, win, tier)
 	err := st.withReadTx(ctx, func(tx almanacReadTx) error {
@@ -73,7 +73,10 @@ func readAlmanacAccum(ctx context.Context, st almanacReadStore, centre string, w
 		acc.setSNRSince(since, sok)
 		bands := almanacInScopeBands
 		if todayOnly {
-			return tx.tailCounts(ctx, acc.squares, acc.rings, bands, acc.tailAfter(), win.Today-1, win.Today, acc.tier, acc.addTailRow)
+			if err := tx.tailCounts(ctx, acc.squares, acc.rings, bands, acc.tailAfter(), win.Today-1, win.Today, acc.tier, acc.addTailRow); err != nil {
+				return err
+			}
+			return tx.ingestSlots(ctx, almanacSeasonLayerPSKR, win.Today-1, win.Today, acc.addIngest)
 		}
 		if months := acc.seasonMonths(); len(months) > 0 {
 			if err := tx.seasonCounts(ctx, acc.squares, bands, months, almanacSeasonLayerPSKR, acc.addSeasonRow); err != nil {

@@ -121,3 +121,48 @@ const (
 	// radius changes.
 	almanacSeasonCacheTTL = almanacTypicalCacheTTL
 )
+
+// Facts and judgments of today (docs/plans/2026-12-26-1013-feat-agenda-knows-
+// today-plan.md). The limits and the switches were tested on saved days with
+// TestAgendaTodayReplay: 16 areas, 5 to 23 December 2026. A change here needs
+// a new run of that test.
+const (
+	// almanacMaskDays: complete days kept as "open at 3×3" masks. The end of
+	// an ongoing opening can lie on today, so the fifth day before it can be
+	// the sixth day before today.
+	almanacMaskDays = 6
+	// almanacJudgeDays: the days a judgment looks back.
+	almanacJudgeDays = 5
+	// almanacWeakMax: a band or path is weak at up to this factor of normal.
+	almanacWeakMax = 0.67
+	// almanacBandMinMedian: no factor for a band below this median.
+	almanacBandMinMedian = 10.0
+	// almanacBandSmooth / almanacPathSmooth are added to the live value and to
+	// the median, so that a few reports do not swing the factor.
+	almanacBandSmooth = 3.0
+	almanacPathSmooth = 1.0
+	// almanacDoubtfulMaxDays: on time on at most this many of the days.
+	almanacDoubtfulMaxDays = 2
+	// almanacEarlyEndMinDays: ended early on at least this many of the days.
+	almanacEarlyEndMinDays = 3
+	// almanacJudgeAheadMin: a judgment appears at most this long before the
+	// usual start or end.
+	almanacJudgeAheadMin = 120
+	// almanacEndStopMin: "may end early" stops this long before the end: the
+	// last usual hour is the one that it speaks about.
+	almanacEndStopMin = 60
+)
+
+// almanacJudgeSwitch turns on the judgments that passed their test on a band.
+type almanacJudgeSwitch struct {
+	Doubtful, Likely, EndsEarly bool
+}
+
+// almanacJudgeSwitches: a band without an entry gets no judgment.
+var almanacJudgeSwitches = map[string]almanacJudgeSwitch{
+	"20m": {Likely: true},
+	"17m": {Likely: true, EndsEarly: true},
+	"15m": {Likely: true},
+	"12m": {Doubtful: true, Likely: true, EndsEarly: true},
+	"10m": {Doubtful: true, Likely: true, EndsEarly: true},
+}

@@ -418,7 +418,7 @@ func (s *almanacService) warm(area almanacArea) (*almanacResponse, bool) {
 	}
 	snap := e.snapshot()
 	s.mu.Unlock()
-	return buildAlmanacResponse(area.Grid4, area, snap, now, nil), true
+	return buildAlmanacResponse(area.Grid4, area, snap, now, nil, nil), true
 }
 
 // ---------------------------------------------------------------------------
@@ -510,6 +510,9 @@ type almanacResponse struct {
 	almanacSNRInfo
 	Lanes  []almanacLaneJSON    `json:"lanes"`
 	Agenda []almanacAgendaEntry `json:"agenda"`
+	// Facts tells whether the agenda entries carry facts of today, and if not
+	// why; absent when they were not asked for.
+	Facts *almanacFactsInfo `json:"facts,omitempty"`
 }
 
 func almanacDayString(day int64) string {
@@ -517,8 +520,8 @@ func almanacDayString(day int64) string {
 }
 
 // buildAlmanacResponse renders snap; minSNR is the requested SNR floor (nil
-// = any SNR; the applied tier is the snapshot's).
-func buildAlmanacResponse(qth string, area almanacArea, snap almanacSnapshot, now time.Time, minSNR *int) *almanacResponse {
+// = any SNR; the applied tier is the snapshot's). facts can be nil.
+func buildAlmanacResponse(qth string, area almanacArea, snap almanacSnapshot, now time.Time, minSNR *int, facts *almanacFacts) *almanacResponse {
 	typ := snap.typical
 	u := now.UTC()
 	nowMin := u.Hour()*60 + u.Minute()
@@ -549,7 +552,8 @@ func buildAlmanacResponse(qth string, area almanacArea, snap almanacSnapshot, no
 		GeneratedAt:    snap.typicalAt.Unix(),
 		almanacSNRInfo: newAlmanacSNRInfo(minSNR, typ.Tier, typ.SNRSince, typ.HasSNRSince),
 		Lanes:          make([]almanacLaneJSON, 0, len(typ.Lanes)),
-		Agenda:         almanacAgenda(typ, snap.today, nowMin),
+		Agenda:         almanacAgenda(typ, snap.today, now.Unix(), facts),
+		Facts:          facts.info(),
 	}
 	if !snap.todayAt.IsZero() {
 		resp.TodayAsOf = snap.todayAt.Unix()
@@ -589,7 +593,32 @@ func (s *almanacService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAlmanacUnavailable(w, err)
 		return
 	}
-	writeAlmanacJSON(w, buildAlmanacResponse(qth, area, snap, s.now(), minSNR))
+	facts := almanacFactsFor(area.Grid4, tier, s.now().Unix(), fromHereWait).forPlace(area.Approximate())
+	resp := buildAlmanacResponse(qth, area, snap, s.now(), minSNR, facts)
+	if facts.Status == almanacFactsPending {
+		// The browser asks again in a moment and must reach the server then.
+		writeAlmanacJSONCached(w, resp, "no-store")
+		return
+	}
+	writeAlmanacJSON(w, resp)
+}
+
+// awaitFacts waits up to wait for the facts that a request for qth and minSNR
+// needs, so that the handler finds them ready. A qth without a place is left
+// to the handler, which answers with the error.
+func (s *almanacService) awaitFacts(qth string, minSNR *int, wait time.Duration) {
+	if s == nil || s.store == nil {
+		return
+	}
+	area, err := s.resolve(qth)
+	if err != nil {
+		return
+	}
+	tier := -1
+	if minSNR != nil {
+		tier = almanacSNRTierFor(*minSNR)
+	}
+	almanacFactsFor(area.Grid4, tier, s.now().Unix(), wait)
 }
 
 // SNR floor parameter (KTD13).
@@ -678,16 +707,19 @@ func writeAlmanacUnavailable(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusServiceUnavailable)
 }
 
-// writeAlmanacJSON writes v as a 60 s cacheable JSON body (500 when it can't
-// be encoded).
-func writeAlmanacJSON(w http.ResponseWriter, v any) {
+// writeAlmanacJSON writes v as a 60 s cacheable JSON body.
+func writeAlmanacJSON(w http.ResponseWriter, v any) { writeAlmanacJSONCached(w, v, "max-age=60") }
+
+// writeAlmanacJSONCached writes v as a JSON body with the given Cache-Control
+// (500 when it can't be encoded).
+func writeAlmanacJSONCached(w http.ResponseWriter, v any, cacheControl string) {
 	body, err := json.Marshal(v)
 	if err != nil {
 		http.Error(w, "encode error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "max-age=60")
+	w.Header().Set("Cache-Control", cacheControl)
 	_, _ = w.Write(body)
 }
 

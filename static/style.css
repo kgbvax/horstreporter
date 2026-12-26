@@ -907,6 +907,65 @@ body[data-theme="dark"] .wspr-matrix-table .wspr-look-cell.has-heat {
     min-height: 22px;
     border-bottom: 1px solid var(--border-color);
 }
+/* With facts of today a row is a button: the same line as above, a quiet
+   second line, and the details below it when open. */
+.cond-sched-row.has-today { display: block; }
+.cond-sched-btn {
+    display: grid;
+    grid-template-columns: 11.5em minmax(0, 1fr) 4.4em;
+    align-content: center;
+    align-items: center;
+    column-gap: 8px;
+    /* Reaches into the panel padding, so the focus ring does not touch the text. */
+    width: calc(100% + 12px);
+    min-height: 22px;
+    margin: 0 -6px;
+    padding: 2px 6px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.cond-sched-btn:hover { background: color-mix(in srgb, var(--text-color) 6%, transparent); }
+.cond-sched-btn:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+}
+.cond-sched-today {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-left: 12px;
+    color: color-mix(in srgb, var(--text-color) 75%, transparent);
+    overflow-wrap: anywhere;
+}
+.cond-sched-today:empty { display: none; }
+/* A small arrow at the right end: the row opens. */
+.cond-sched-today::after {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin: -3px 2px 0 8px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+}
+.cond-sched-btn[aria-expanded="true"] .cond-sched-today::after {
+    margin-top: 3px;
+    transform: rotate(-135deg);
+}
+.cond-sched-details {
+    padding: 2px 0 6px 12px;
+    overflow-wrap: anywhere;
+}
+.cond-sched-details p { margin: 0 0 3px; }
+@media (pointer: coarse), (max-width: 575px) {
+    .cond-sched-btn { min-height: 40px; }
+}
 .cond-sched-what {
     min-width: 0;
     overflow: hidden;

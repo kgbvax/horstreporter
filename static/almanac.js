@@ -39,6 +39,12 @@ import { escapeHtml } from './ui-helpers.js';
 // tier, the SNR collection start and, per slot, the share of spots at or
 // above the floor. A mode switch or slider move refetches (debounced).
 //
+// Facts of today: with facts.status "ok" each agenda entry has a `today` object
+// (docs/api.md). The row then gets a second line (band factor, state, judgment)
+// and becomes a button that opens its details below it. The server makes every
+// judgment; the browser only drops what the clock has made wrong
+// (retimeAgenda). Without `today` the schedule looks as it did before.
+//
 // Clicking a lane (or Enter/Space on the focused lane) calls openDrilldown
 // (U8): the seasonal month × hour view for that band and region replaces the
 // agenda and lanes inside the panel (GET /api/almanac/season). One row per
@@ -51,6 +57,12 @@ const BODY_ID = 'almanac-body';
 const TICK_MS = 60_000;         // now-line refresh
 const REFETCH_TICKS = 5;        // re-fetch every 5 ticks (server caches 60 s / 120 s)
 const SCHEDULE_MIN = 180;       // schedule axis: now .. now + 3 h
+const PENDING_RETRY_MS = 3000;  // the server is still reading the facts of today
+const FACTS_MAX_AGE_MS = 600_000; // older facts say nothing about now
+// "May end early" speaks about the last usual hour: it shows from 2 hours
+// until more than 1 hour before the usual end (almanac_consts.go).
+const ENDS_EARLY_MAX_MIN = 120;
+const ENDS_EARLY_MIN_MIN = 60;
 const SNR_DEBOUNCE_MS = 400;    // slider input → refetch
 const SLOTS = 48;
 const DEFAULT_SLOT_MINUTES = 30;
@@ -72,9 +84,12 @@ const runtime = {
     refreshFailed: false, // last quiet refresh failed; cache shown as-is
     lastQth: '',
     lastMinSnr: null,   // min_snr of the last fetch (null = any SNR)
+    retryTimer: null,   // one new request while the facts are pending
+    openEntry: null,    // entryKey of the schedule row whose details are open
     snrTimer: null,     // debounce timer of a Min SNR change
     snrListener: null,  // delegated document listener (replaced on re-init)
     qthListener: null,  // STREAM_QTH_EVENT listener (replaced on re-init)
+    visibilityListener: null, // the page is back from the background (replaced on re-init)
     fetchedAtMs: 0,     // client time the cached payload arrived
     // Open seasonal drill-down: { band, region, qth, loading, data, error }.
     drilldown: null,
@@ -111,6 +126,20 @@ export function initAlmanac() {
     };
     document.addEventListener('change', runtime.snrListener);
     document.addEventListener('input', runtime.snrListener);
+
+    // The tick rests while the page is hidden, so the first look after a return
+    // must not show old facts as present ones. Replace, don't stack, on re-init.
+    if (runtime.visibilityListener) document.removeEventListener('visibilitychange', runtime.visibilityListener);
+    runtime.visibilityListener = onPageVisible;
+    document.addEventListener('visibilitychange', runtime.visibilityListener);
+}
+
+function onPageVisible() {
+    if (!runtime.enabled || document.visibilityState !== 'visible') return;
+    updateNowLines();
+    if (Date.now() - runtime.fetchedAtMs < REFETCH_TICKS * TICK_MS) return;
+    runtime.ticks = 0;
+    fetchAlmanac({ quiet: true });
 }
 
 // Dock entry point: the Conditions dock owns visibility (cond-dock.js).
@@ -148,6 +177,7 @@ function stopTimer() {
         clearTimeout(runtime.snrTimer);
         runtime.snrTimer = null;
     }
+    clearRetry();
     // Any response still in flight is now stale.
     runtime.token += 1;
     runtime.loading = false;
@@ -159,6 +189,11 @@ function stopTimer() {
     } else {
         closeDrilldownState();
     }
+}
+
+function clearRetry() {
+    if (runtime.retryTimer) clearTimeout(runtime.retryTimer);
+    runtime.retryTimer = null;
 }
 
 // The page's current SNR floor in dB (null = any SNR): the slider value of
@@ -197,6 +232,7 @@ function currentQth() {
 
 async function fetchAlmanac({ quiet = false } = {}) {
     if (!runtime.enabled) return;
+    clearRetry();
     const qth = currentQth();
     const token = ++runtime.token;
     if (runtime.abortController) runtime.abortController.abort();
@@ -224,6 +260,7 @@ async function fetchAlmanac({ quiet = false } = {}) {
     runtime.loading = true;
     if (qthChanged) {
         runtime.refreshFailed = false;
+        runtime.openEntry = null;
         // The seasonal view belongs to the old area: close it and put the
         // (about to be dimmed) lanes back.
         if (runtime.drilldown) {
@@ -261,8 +298,15 @@ async function fetchAlmanac({ quiet = false } = {}) {
 
     runtime.loading = false;
     if (outcome.payload) {
-        runtime.cache = outcome.payload;
-        runtime.fetchedAtMs = Date.now();
+        const pending = outcome.payload.facts?.status === 'pending';
+        // The server reads a new history every half hour. Facts on screen that
+        // are still good stay until it is there, so the rows do not jump.
+        const keepFacts = pending && keepStale && runtime.cache.facts?.status === 'ok' && !factsStale();
+        if (!keepFacts) {
+            runtime.cache = outcome.payload;
+            runtime.fetchedAtMs = Date.now();
+        }
+        if (pending) runtime.retryTimer = setTimeout(() => fetchAlmanac({ quiet: true }), PENDING_RETRY_MS);
         runtime.error = null;
         runtime.refreshFailed = false;
     } else if (keepStale) {
@@ -275,6 +319,10 @@ async function fetchAlmanac({ quiet = false } = {}) {
         runtime.error = { kind: outcome.error, qth };
     }
     render();
+}
+
+function factsStale() {
+    return Date.now() - (runtime.fetchedAtMs || 0) >= FACTS_MAX_AGE_MS;
 }
 
 function bodyEl() {
@@ -529,7 +577,9 @@ function render() {
     }
     // A schedule over a minute old (server cache, refetch every 5 min) is
     // re-timed for the clock; a fresh one is drawn as the server sent it.
-    html += scheduleHtml(data, new Date(), { retime: Date.now() - (runtime.fetchedAtMs || 0) > 60_000 });
+    html += scheduleHtml(data, new Date(), {
+        retime: Date.now() - (runtime.fetchedAtMs || 0) > 60_000, stale: factsStale(), openEntry: runtime.openEntry,
+    });
     html += lanesHtml(data, lanes);
     html += legendHtml();
     body.innerHTML = html;
@@ -582,32 +632,58 @@ function headerHtml(data) {
 
 // Schedule: the usual openings now and within the next 3 h as bars on a 3 h
 // axis starting at `now`. Opacity follows n/m like the lanes; an outlined bar
-// is open now; a window that runs past the axis fades out at the right edge.
+// is open now (without facts of today: usually open now); a window that runs
+// past the axis fades out at the right edge.
 // The agenda's status / starts_in_min are as of the server's response, which
 // is refetched every few minutes (and cached server-side): re-derive them for
 // `now` with the backend's rule (almanacAgendaEntryFor: ongoing while now's
 // slot is inside the window, else minutes until its start) so "open now" and
-// "in N min" stay current between refetches.
-export function retimeAgenda(agenda, now, slotMinutes = DEFAULT_SLOT_MINUTES) {
+// "in N min" stay current between refetches. Facts of today only lose here:
+// `stale` drops them all, and retimeToday drops what the clock made wrong.
+export function retimeAgenda(agenda, now, slotMinutes = DEFAULT_SLOT_MINUTES, stale = false) {
     const nowUtcMin = now.getUTCHours() * 60 + now.getUTCMinutes();
     const nowSlot = Math.floor(nowUtcMin / slotMinutes);
+    const facts = (e, status, endsInMin) => (e.today
+        ? { today: stale ? undefined : retimeToday(e.today, e.status, status, endsInMin) } : {});
     return agenda.map((e) => {
         const start = Number(e.start_slot);
         const len = Number(e.len_slots);
         if (!Number.isFinite(start) || !Number.isFinite(len)) return e;
-        if (e.all_day || len >= SLOTS) return { ...e, status: 'ongoing', starts_in_min: 0 };
-        if (mod(nowSlot - start, SLOTS) < len) return { ...e, status: 'ongoing', starts_in_min: 0 };
-        return { ...e, status: 'upcoming', starts_in_min: mod(start * slotMinutes - nowUtcMin, 1440) };
+        if (e.all_day || len >= SLOTS) return { ...e, status: 'ongoing', starts_in_min: 0, ...facts(e, 'ongoing', Infinity) };
+        if (mod(nowSlot - start, SLOTS) < len) {
+            const endsInMin = mod((start + len) * slotMinutes - nowUtcMin, 1440);
+            return { ...e, status: 'ongoing', starts_in_min: 0, ...facts(e, 'ongoing', endsInMin) };
+        }
+        return { ...e, status: 'upcoming', starts_in_min: mod(start * slotMinutes - nowUtcMin, 1440), ...facts(e, 'upcoming') };
     });
 }
 
+// Reasons that hold for an entry before and after its usual start.
+const LASTING_REASONS = new Set(['approximate_place', 'own_region', 'region_not_tested', 'all_day']);
+
+// The facts of an entry whose status was `was` in the answer and is `status`
+// now. The state stays. A judgment, and the days behind it, speak about the
+// start or the end that the entry had then.
+function retimeToday(today, was, status, endsInMin) {
+    if (was !== status) {
+        const { state, band_factor, reason } = today;
+        return { state, band_factor, reason: LASTING_REASONS.has(reason) ? reason : (status === 'ongoing' ? 'started' : 'ended') };
+    }
+    if (today.judgment === 'may_end_early' && !(endsInMin > ENDS_EARLY_MIN_MIN && endsInMin <= ENDS_EARLY_MAX_MIN)) {
+        const { judgment: _dropped, ...rest } = today;
+        return { ...rest, reason: 'not_near' };
+    }
+    return today;
+}
+
 // retime re-derives the agenda timing for `now` (retimeAgenda); without it the
-// server's status / starts_in_min are drawn as sent.
-export function scheduleHtml(data, now = new Date(), { retime = false } = {}) {
+// server's status / starts_in_min are drawn as sent. `stale` drops the facts of
+// today; `openEntry` is the entryKey of the row whose details are open.
+export function scheduleHtml(data, now = new Date(), { retime = false, stale = false, openEntry = null } = {}) {
     const slotMinutes = data.slot_minutes || DEFAULT_SLOT_MINUTES;
     const offsetMin = tzOffsetMinutes(now);
     const nowUtcMin = now.getUTCHours() * 60 + now.getUTCMinutes();
-    const agenda = retime ? retimeAgenda(visibleAgenda(data), now, slotMinutes) : visibleAgenda(data);
+    const agenda = retime ? retimeAgenda(visibleAgenda(data), now, slotMinutes, stale) : visibleAgenda(data);
     const nowSlot = retime ? Math.floor(nowUtcMin / slotMinutes) : (Number(data.now_slot) || 0);
     data = { ...data, agenda };
     const items = [];
@@ -638,7 +714,7 @@ export function scheduleHtml(data, now = new Date(), { retime = false } = {}) {
     for (const [title, rows] of groups) {
         if (rows.length === 0) continue;
         html += `<div class="almanac-subhead">${title}</div><ul class="cond-sched-list">`;
-        for (const it of rows) html += scheduleRowHtml(it, slotMinutes, data.snr_tier, offsetMin);
+        for (const it of rows) html += scheduleRowHtml(it, slotMinutes, data.snr_tier, offsetMin, openEntry);
         html += '</ul>';
     }
     return `${html}</section>`;
@@ -656,7 +732,96 @@ function scheduleAxisHtml(nowUtcMin, offsetMin) {
     return `<div class="cond-sched-axis" aria-hidden="true"><span></span><span class="cond-sched-track">${marks}</span><span></span></div>`;
 }
 
-function scheduleRowHtml({ e, ongoing, startOff, endOff }, slotMinutes, tier, offsetMin) {
+// --- Facts of today in words ----------------------------------------------------
+
+const JUDGMENT_WORDS = { likely: 'likely today', doubtful: 'doubtful today', may_end_early: 'may end early' };
+const STATE_WORDS = { open: 'open now', open_earlier: 'closed now, open earlier today', not_open: 'not open today' };
+
+// Why an entry has no judgment (reason codes: docs/api.md; "started" and
+// "ended" come from retimeToday).
+const REASON_TEXT = {
+    approximate_place: 'No judgment: your exact place is not known. Enter a locator.',
+    own_region: 'No judgment on paths to your own region.',
+    region_not_tested: 'No judgment on paths to this region yet.',
+    all_day: 'No judgment: this path is usually open all day.',
+    band_not_tested: 'For these signs there is no judgment on this band yet.',
+    not_open: 'No judgment: the path is not open.',
+    days_missing: 'No judgment: the feed was down on one of the last 5 days.',
+    already_open: 'No judgment: it came on time on few days, but it is open already.',
+    signs_disagree: 'No judgment: the last days and the present do not agree.',
+    no_clear_sign: 'No judgment: the signs are not clear.',
+    started: 'No judgment: the usual start has just passed.',
+    ended: 'No judgment: the usual end has just passed.',
+};
+
+// The number that the server judged, so it is not rounded again: "×0.3".
+function factorLabel(factor) {
+    return `\u00d7${Number(factor)}`;
+}
+
+// The second line of an entry: factor, state, judgment; '' when none applies.
+// floored: a minimum SNR is set. The state uses it, the judgment does not.
+function todayLine(e, floored) {
+    const t = e.today;
+    const parts = [];
+    if (Number.isFinite(t.band_factor)) parts.push(factorLabel(t.band_factor));
+    if (e.status === 'ongoing') {
+        if (STATE_WORDS[t.state]) parts.push(STATE_WORDS[t.state]);
+    } else if (t.state === 'open') {
+        parts.push('already open');
+    }
+    if (JUDGMENT_WORDS[t.judgment]) parts.push(JUDGMENT_WORDS[t.judgment] + (floored ? ' (any signal)' : ''));
+    return parts.join(' \u00b7 ');
+}
+
+function stateSentence(e) {
+    const { state } = e.today;
+    if (e.status !== 'ongoing') return state === 'open' ? 'Already open, before the usual start.' : 'Not open yet.';
+    const since = e.all_day ? 'in the last 24 hours' : 'since the usual start';
+    switch (state) {
+        case 'open': return 'Open now.';
+        case 'open_earlier': return `Closed now, but it was open earlier today (${since}).`;
+        case 'not_open': return `Not open today (${since}).`;
+        default: return 'Closed now. The feed was down for some time, so it is not known if it was open earlier today.';
+    }
+}
+
+// The full details of an entry with facts, one sentence group per item. The
+// tooltip and the opened details show the same text. `usual` is what the last
+// 30 days say.
+function todayDetails(e, usual, floored) {
+    const t = e.today;
+    const out = [`${usual}.`, stateSentence(e)];
+    if (JUDGMENT_WORDS[t.judgment]) {
+        const words = JUDGMENT_WORDS[t.judgment];
+        out.push(`${words[0].toUpperCase()}${words.slice(1)}. The signs are:`);
+    }
+    if (Number.isFinite(t.days_on_time)) out.push(`It came on time on ${t.days_on_time} of the last 5 days (open in the first usual hour).`);
+    if (Number.isFinite(t.days_ended_early)) out.push(`It ended early on ${t.days_ended_early} of the last 5 days (not open in the last usual hour).`);
+    if (typeof t.path_weak === 'boolean') out.push(t.path_weak ? 'This path is weak now compared with its normal.' : 'This path is not weak now.');
+    out.push(Number.isFinite(t.band_factor)
+        ? `${e.band} is at ${factorLabel(t.band_factor)} of its normal now. This number counts far paths from the 3\u00d73 squares around you, without your own region. It can differ from the number in the Conditions dock.`
+        : `No number for ${e.band}: too few reports are usual at this time.`);
+    if (!t.judgment && t.reason === 'not_near') {
+        out.push(e.status === 'ongoing'
+            ? 'No judgment: "may end early" can show only from 2 hours to 1 hour before the usual end.'
+            : 'No judgment yet: it can show from 2 hours before the usual start.');
+    } else if (!t.judgment && REASON_TEXT[t.reason]) {
+        out.push(t.reason === 'already_open' && t.state !== 'open'
+            ? 'No judgment: it came on time on few days, but it is open already for weaker signals.' : REASON_TEXT[t.reason]);
+    }
+    if (floored) {
+        out.push('Your minimum SNR counts only for the usual times and for open or not open. The judgment and its signs count all reports, so "likely" does not say that signals will reach your minimum.');
+    }
+    return out;
+}
+
+function entryKey(e) {
+    return `${e.band}|${e.region}|${e.start_slot}`;
+}
+
+function scheduleRowHtml({ e, ongoing, startOff, endOff }, slotMinutes, tier, offsetMin, openEntry) {
+    const floored = tier !== null && tier !== undefined;
     const color = bandColor(e.band);
     const band = escapeHtml(e.band);
     const region = escapeHtml(e.region);
@@ -668,17 +833,30 @@ function scheduleRowHtml({ e, ongoing, startOff, endOff }, slotMinutes, tier, of
     const width = Math.max(1, ((Math.min(endOff, SCHEDULE_MIN) - startOff) / SCHEDULE_MIN) * 100);
     const opacity = Math.round((0.15 + 0.85 * (m > 0 ? Math.min(1, n / m) : 0)) * 100) / 100;
     const range = e.all_day ? 'all day' : localRangeLabel(e, slotMinutes, offsetMin);
-    const share = e.peak_share !== null && e.peak_share !== undefined && tier !== null && tier !== undefined
+    const share = e.peak_share !== null && e.peak_share !== undefined && floored
         ? `, ${shareLabel(e.peak_share, tier)}` : '';
-    const title = escapeHtml(`${e.band} to ${regionLabel(e.region)}: usually ${range}` +
-        `${e.all_day ? '' : ` (${e.start}\u2013${e.end} UTC)`}, ${ongoing ? 'open now' : startsInLabel(e.starts_in_min)}, ` +
-        `opened ${n} of ${m} days${share}${e.open_today ? ', open today' : ''}`);
-    return `<li class="cond-sched-row" data-status="${escapeHtml(e.status)}" data-band="${band}" data-region="${region}" title="${title}">` +
-        `<span class="cond-sched-what"><span class="almanac-band-dot" style="background: ${color}" aria-hidden="true"></span><strong>${band}</strong> ${regionText}</span>` +
+    const usual = `${e.band} to ${regionLabel(e.region)}: usually ${range}${e.all_day ? '' : ` (${e.start}\u2013${e.end} UTC)`}`;
+    const days = `opened ${n} of ${m} days${share}`;
+    // Without facts of today the row is the plain one; "open now" then only
+    // means that the path is usually open at this time.
+    const details = e.today
+        ? todayDetails(e, `${usual}${ongoing ? '' : `, ${startsInLabel(e.starts_in_min)}`}, ${days}`, floored)
+        : [`${usual}, ${ongoing ? 'open now' : startsInLabel(e.starts_in_min)}, ${days}${e.open_today ? ', open today' : ''}`];
+    const outlined = ongoing && (!e.today || e.today.state === 'open');
+    const attrs = `data-status="${escapeHtml(e.status)}" data-band="${band}" data-region="${region}" title="${escapeHtml(details.join('\n'))}"`;
+    const line = `<span class="cond-sched-what"><span class="almanac-band-dot" style="background: ${color}" aria-hidden="true"></span><strong>${band}</strong> ${regionText}</span>` +
         '<span class="cond-sched-track">' +
-        `<span class="cond-sched-bar${ongoing ? ' is-now' : ''}${clipped ? ' is-cut' : ''}" style="left: ${left.toFixed(2)}%; width: ${width.toFixed(2)}%; --band: ${color}">` +
+        `<span class="cond-sched-bar${outlined ? ' is-now' : ''}${clipped ? ' is-cut' : ''}" style="left: ${left.toFixed(2)}%; width: ${width.toFixed(2)}%; --band: ${color}">` +
         `<span class="almanac-run" style="background: ${color}; opacity: ${opacity}"></span></span></span>` +
-        `<span class="cond-sched-n">${n} of ${m}</span></li>`;
+        `<span class="cond-sched-n">${n} of ${m}</span>`;
+    if (!e.today) return `<li class="cond-sched-row" ${attrs}>${line}</li>`;
+    const key = entryKey(e);
+    const open = key === openEntry;
+    const id = escapeHtml(`almanac-entry-${key.replace(/[^\w-]/g, '-')}`);
+    return `<li class="cond-sched-row has-today" ${attrs}>` +
+        `<button type="button" class="cond-sched-btn" data-key="${escapeHtml(key)}" aria-expanded="${open}" aria-controls="${id}">${line}` +
+        `<span class="cond-sched-today">${escapeHtml(todayLine(e, floored))}</span></button>` +
+        `<div class="cond-sched-details" id="${id}"${open ? '' : ' hidden'}>${details.map((d) => `<p>${escapeHtml(d)}</p>`).join('')}</div></li>`;
 }
 
 function lanesHtml(data, lanes) {
@@ -864,7 +1042,11 @@ function updateNowLines() {
     body.querySelectorAll('.almanac-now').forEach((el) => { el.style.left = left; });
     // The schedule's bars and "open now" / "in N min" move with the clock too.
     const sched = body.querySelector('.almanac-schedule');
-    if (sched && runtime.cache && !runtime.drilldown) sched.outerHTML = scheduleHtml(runtime.cache, new Date(), { retime: true });
+    if (!sched || !runtime.cache || runtime.drilldown) return;
+    const focus = captureFocus(sched);
+    sched.outerHTML = scheduleHtml(runtime.cache, new Date(), { retime: true, stale: factsStale(), openEntry: runtime.openEntry });
+    attachScheduleHandlers(body);
+    restoreFocus(body, focus);
 }
 
 // --- Interaction ----------------------------------------------------------------
@@ -991,7 +1173,24 @@ function onLanesKeydown(e) {
     }
 }
 
+// A click or Enter on a schedule row opens its details, a second one closes
+// them. One row is open at a time.
+function attachScheduleHandlers(body) {
+    const sched = body.querySelector('.almanac-schedule');
+    sched?.addEventListener('click', (e) => {
+        const btn = e.target.closest?.('.cond-sched-btn');
+        if (!btn) return;
+        runtime.openEntry = btn.dataset.key === runtime.openEntry ? null : btn.dataset.key;
+        sched.querySelectorAll('.cond-sched-btn').forEach((b) => {
+            const open = b.dataset.key === runtime.openEntry;
+            b.setAttribute('aria-expanded', String(open));
+            b.nextElementSibling.hidden = !open;
+        });
+    });
+}
+
 function attachHandlers(body) {
+    attachScheduleHandlers(body);
     const lanes = body.querySelector('.almanac-lanes');
     if (!lanes) return;
     const first = lanes.querySelector('.almanac-lane');
@@ -1009,12 +1208,14 @@ function attachHandlers(body) {
     });
 }
 
-// Re-renders rebuild the body; keep focus on the same lane / the agenda toggle.
+// Re-renders rebuild the body; keep focus on the same lane, schedule row or
+// Back button.
 function captureFocus(body) {
     const el = document.activeElement;
     if (!el || !body.contains(el)) return null;
     if (el.classList.contains('almanac-lane')) return { band: el.dataset.band, region: el.dataset.region };
     if (el.classList.contains('almanac-drill-back')) return { back: true };
+    if (el.classList.contains('cond-sched-btn')) return { entry: el.dataset.key };
     return null;
 }
 
@@ -1023,11 +1224,14 @@ function restoreFocus(body, focus) {
     let target = null;
     if (focus.back) {
         target = body.querySelector('.almanac-drill-back');
+    } else if (focus.entry) {
+        target = Array.from(body.querySelectorAll('.cond-sched-btn')).find((b) => b.dataset.key === focus.entry);
     } else {
         target = findLane(body, focus.band, focus.region);
         if (target) setRovingLane(target);
     }
-    target?.focus();
+    // A redraw must not scroll the panel back to the focused element.
+    target?.focus({ preventScroll: true });
 }
 
 // Test hooks.
@@ -1059,9 +1263,11 @@ export const __test = {
         runtime.loading = false;
         runtime.lastQth = '';
         runtime.lastMinSnr = null;
+        runtime.openEntry = null;
         closeDrilldownState();
     },
     PANEL_ID,
     BODY_ID,
     SNR_DEBOUNCE_MS,
+    PENDING_RETRY_MS,
 };

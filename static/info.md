@@ -22,7 +22,7 @@ It is an alternative frontend for <a href="https://www.pskreporter.info" target=
 The **Conditions** button at the top right of the map opens a panel for your locator, with two views:
 
 * **Now:** a summary at the top gives a rough idea of whether it is worth turning the radio on. Below it, every band has a short activity label and its report count compared with what is normal for this time of day. Next to that are a small distance / SNR plot and a grid of world regions, which shows where the band is open from your area.
-* **Typical:** the usual openings by time of day.
+* **Typical:** the usual openings by time of day. The list at the top also says how strong the band is today, whether the path is open now, and on some bands whether an opening is likely or doubtful today.
 
 **Kp:** the line at the top shows the planetary magnetic index now and in the last 24 hours. From Kp 5 there is a magnetic storm, and long paths can fail. Paler bars are preliminary values.
 
