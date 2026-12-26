@@ -208,7 +208,33 @@ body {
     --map-label: #2b333b;
 }
 
-/* Layout */
+/* Layout: the visit line, and below it the sidebar, the map and the dock.
+   --visit-line-height is set by view-link.js for the fixed panels. */
+.visit-line {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--control-border);
+    background: var(--title-bg);
+    font-size: 14px;
+}
+.visit-line[hidden] {
+    display: none;
+}
+/* The note about a wrong link: its text wraps beside the close button. */
+.visit-line:has(#visit-close:not([hidden])) {
+    flex-wrap: nowrap;
+}
+#app-layout {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+    position: relative;
+}
+
 #map {
     flex-grow: 1;
     height: 100%;
@@ -1731,7 +1757,7 @@ td.hc-less.is-strong { background: var(--hc-less-strong-bg); }
     position: fixed;
     z-index: 1250;
     width: 300px;
-    max-height: calc(100vh - 16px);
+    max-height: calc(100vh - 16px - var(--visit-line-height, 0px));
     overflow-y: auto;
     border: 1px solid var(--control-border);
     background: var(--bg-color);
@@ -2182,7 +2208,7 @@ body[data-theme="dark"] .band-row {
     align-items: flex-start;
     gap: 8px;
     max-width: calc(100vw - var(--hk-left, 14px) - 8px);
-    max-height: calc(100dvh - var(--hk-bottom, 14px) - 14px);
+    max-height: calc(100dvh - var(--hk-bottom, 14px) - 14px - var(--visit-line-height, 0px));
     pointer-events: none;
 }
 .hk-layer[hidden] { display: none; }
@@ -2725,6 +2751,11 @@ body[data-theme="dark"] .form-select {
 .field-label {
     display: block;
     margin-bottom: 4px;
+    font-size: 13px;
+}
+.field-note:not(:empty) {
+    margin-top: 4px;
+    color: var(--status-warn);
     font-size: 13px;
 }
 /* Phones: iOS zooms the page into a field with text under 16px. Only

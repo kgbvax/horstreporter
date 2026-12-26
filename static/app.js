@@ -1,3 +1,5 @@
+// First, so that the start is decided before any module reads a setting.
+import { pageStart, settings } from './settings-store.js';
 import { state, STREAM_QTH_EVENT, panelQth } from './state.js';
 import { loadConfig } from './config.js';
 import { initMap, setTheme, map, syncMercatorCountryLayer, syncMercatorGraylineLayer, syncMercatorDxccLabelLayer } from './map.js';
@@ -22,6 +24,8 @@ import { GRAYLINE_BUCKET_MS, setDataNowMs, clearDataNowOverride } from './data-n
 import { sessionRing, deriveT, filterAllowed } from './session-ring.js';
 import { decodeSpotsFrame, exactSpotKey } from './stream-wire.js';
 import { parseAreaPayload, areaCohortChanged } from './live-area.js';
+import { normalizeQth, readSwitch, updateAddress } from './view-address.js';
+import { initViewLink, openLinkedDetails, placeStarted } from './view-link.js';
 import { STREAM_STATUS_TEXT, setStreamStatus, spotCountText, liveForText, connectingText, serverErrorText, timeTravelErrorText } from './stream-status.js';
 
 // --- Azimuth Zoom State ---
@@ -44,9 +48,10 @@ let horstKevin = null;
 const HORST_KEVIN_ENABLED = true;
 // Time travel (timeline.js) is hidden for now: no sidebar option, and a saved
 // timeline URL is not restored, so the timeline bar never opens. Opt back in with
-// ?timetravel=1 or localStorage 'showTimeTravel'='1'.
+// ?timetravel=1 or localStorage 'showTimeTravel'='1'. The address of an open
+// replay turns it on too, for the person who opens it.
 const TIME_TRAVEL_ENABLED = new URLSearchParams(location.search).has('timetravel') ||
-    localStorage.getItem('showTimeTravel') === '1';
+    settings.getItem('showTimeTravel') === '1' || Boolean(readTimelineURL());
 
 // Tab favicon status dot. Same semantics as the --status-* tokens in style.css
 // (live = brand teal, waiting = amber, error = danger fill); the tab bar is
@@ -56,8 +61,8 @@ const FAVICON = { idle: '#6c757d', waiting: '#e0a000', live: '#3a5c93', error: '
 
 // --- Band selector (pills) ---------------------------------------------------
 // Band order matches the panel layout. Focus = solo band ('all' = no solo),
-// stored on #band-container[data-focus-band]; enabled = checkbox set. The two
-// are independent (see redesign spec).
+// stored on #band-container[data-focus-band]; enabled = checkbox set. Only an
+// enabled band can have the focus.
 
 function setBandFocus(band) {
     const c = document.getElementById('band-container');
@@ -76,7 +81,7 @@ function refreshBandPills() {
 // Shared side effects for any focus/enable change (mirrors the old
 // band-container change handler).
 function applyBandChange() {
-    localStorage.setItem('selectedBand', getSelectedBand());
+    settings.setItem('selectedBand', getSelectedBand());
     updateCurrentBandDisplay();
     updateBandLab({ force: true });
     updateWsprMatrix();
@@ -105,8 +110,13 @@ function currentIncludedSources() {
     return out;
 }
 
-// Returns true if the current control settings (enabled bands + SNR filter)
-// differ from what the active SSE connection is already fetching. When they
+// The minutes of reports that the stream asks for: the spot age of the map or
+// the Conditions time range, whichever is longer. A new tab with the same
+// address then holds the same reports.
+const streamWindowMinutes = () => getCurrentMaxSpotAgeSeconds() / 60;
+
+// Returns true if the current control settings (enabled bands, SNR filter and
+// time window) differ from what the active SSE connection is already fetching. When they
 // match, a filter change can be handled purely client-side without discarding
 // data or hitting the server.
 function streamFilterNeedsReconnect() {
@@ -119,6 +129,7 @@ function streamFilterNeedsReconnect() {
     for (const band of enabled) {
         if (!current.bands.has(band)) return true;
     }
+    if (streamWindowMinutes() !== current.minutes) return true;
     if (minSnrMode !== current.minSnrMode) return true;
     if (ssbMinDb !== current.ssbMinDb) return true;
     if (cwMinDb !== current.cwMinDb) return true;
@@ -166,7 +177,7 @@ function reseedRingFromLiveSpots() {
     }
 }
 
-// Re-connect the live stream when band/SNR filters change ONLY if the new
+// Re-connect the live stream when band/SNR filters or the window change ONLY if the new
 // filter requires data we aren't already receiving. Disabling bands is a
 // client-side render filter; enabling a previously-unseen band or changing the
 // SNR threshold restarts the stream but preserves existing spots so the map
@@ -219,8 +230,8 @@ function switchToBand(band) {
     return true;
 }
 
-const storedAzimuthZoomRaw = localStorage.getItem('azimuthZoom');
-const storedAzimuthHorizonKmRaw = localStorage.getItem('azimuthHorizonKm');
+const storedAzimuthZoomRaw = settings.getItem('azimuthZoom');
+const storedAzimuthHorizonKmRaw = settings.getItem('azimuthHorizonKm');
 const storedAzimuthZoom = storedAzimuthZoomRaw === null ? Number.NaN : Number(storedAzimuthZoomRaw);
 const storedAzimuthHorizonKm = storedAzimuthHorizonKmRaw === null ? Number.NaN : Number(storedAzimuthHorizonKmRaw);
 let azimuthZoom = clampAzimuthZoom(
@@ -336,11 +347,11 @@ function syncAzimuthZoomOutHint() {
 // exact frame afterwards.
 function updateAzimuthZoom(newZoom, gesture = false) {
     azimuthZoom = clampAzimuthZoom(newZoom);
-    localStorage.setItem('azimuthZoom', azimuthZoom);
+    settings.setItem('azimuthZoom', azimuthZoom);
     if (gesture) setAzimuthZoom(azimuthZoom, { gesture: true, onSettle: scheduleRender });
     else setAzimuthZoom(azimuthZoom);
     const horizonKm = getAzimuthHorizonKmForZoom(azimuthZoom);
-    localStorage.setItem('azimuthHorizonKm', horizonKm);
+    settings.setItem('azimuthHorizonKm', horizonKm);
     setAzimuthHorizonKm(horizonKm);
     syncAzimuthZoomUi();
     if (isAzimuthEnabled()) scheduleRender();
@@ -559,10 +570,10 @@ function enableAzimuthNs6tIndicatorAlways() {
     setAzimuthNs6tIndicatorEnabled(true);
 }
 
-let dxccLabelDensity = Number(localStorage.getItem('dxccLabelDensity') || 1.0);
+let dxccLabelDensity = Number(settings.getItem('dxccLabelDensity') || 1.0);
 function updateDxccLabelDensity(density) {
     dxccLabelDensity = Math.max(0, Math.min(5.0, Number(density) || 1.0));
-    localStorage.setItem('dxccLabelDensity', dxccLabelDensity);
+    settings.setItem('dxccLabelDensity', dxccLabelDensity);
     setAzimuthDxccLabelDensity(dxccLabelDensity);
     const densityInput = document.getElementById('dxcc-label-density');
     if (densityInput && Number(densityInput.value) !== dxccLabelDensity) {
@@ -573,9 +584,9 @@ function updateDxccLabelDensity(density) {
     if (isAzimuthEnabled()) scheduleRender();
 }
 
-const storedUnifiedDxcc = localStorage.getItem('dxccLabelsEnabled');
-const storedMercatorDxcc = localStorage.getItem('mercatorDxccLabelsEnabled');
-const storedAzimuthDxcc = localStorage.getItem('azimuthDxccLabelsEnabled');
+const storedUnifiedDxcc = settings.getItem('dxccLabelsEnabled');
+const storedMercatorDxcc = settings.getItem('mercatorDxccLabelsEnabled');
+const storedAzimuthDxcc = settings.getItem('azimuthDxccLabelsEnabled');
 let dxccLabelsEnabled = storedUnifiedDxcc !== null
     ? storedUnifiedDxcc !== 'false'
     : storedMercatorDxcc !== null
@@ -589,9 +600,9 @@ function updateDxccLabelsEnabled(enabled) {
     const serialized = dxccLabelsEnabled ? 'true' : 'false';
 
     // Keep unified key and legacy keys in sync for backward compatibility.
-    localStorage.setItem('dxccLabelsEnabled', serialized);
-    localStorage.setItem('mercatorDxccLabelsEnabled', serialized);
-    localStorage.setItem('azimuthDxccLabelsEnabled', serialized);
+    settings.setItem('dxccLabelsEnabled', serialized);
+    settings.setItem('mercatorDxccLabelsEnabled', serialized);
+    settings.setItem('azimuthDxccLabelsEnabled', serialized);
 
     setAzimuthDxccLabelsEnabled(dxccLabelsEnabled);
 
@@ -608,11 +619,7 @@ function updateDxccLabelsEnabled(enabled) {
     }
 }
 
-const storedDk3jfMode = localStorage.getItem('dk3jfModeEnabled');
-const legacyStoredDk3jxMode = localStorage.getItem('dk3jxModeEnabled');
-let dk3jfModeEnabled = storedDk3jfMode !== null
-    ? storedDk3jfMode === 'true'
-    : legacyStoredDk3jxMode === 'true';
+let dk3jfModeEnabled = settings.getItem('dk3jfModeEnabled') === 'true';
 
 function setElementVisibility(el, visible) {
     if (!el) return;
@@ -625,8 +632,7 @@ function setElementVisibility(el, visible) {
 
 async function updateDk3jfMode(enabled) {
     dk3jfModeEnabled = Boolean(enabled);
-    localStorage.setItem('dk3jfModeEnabled', dk3jfModeEnabled ? 'true' : 'false');
-    localStorage.removeItem('dk3jxModeEnabled');
+    settings.setItem('dk3jfModeEnabled', dk3jfModeEnabled ? 'true' : 'false');
 
     const dk3jfToggle = document.getElementById('dk3jf-mode');
     if (dk3jfToggle) dk3jfToggle.checked = dk3jfModeEnabled;
@@ -639,12 +645,12 @@ async function updateDk3jfMode(enabled) {
 
         if (band2mEnable) {
             band2mEnable.checked = false;
-            localStorage.setItem('enable-2m', 'false');
+            settings.setItem('enable-2m', 'false');
         }
         // If 2m was the focused band, drop focus back to "all".
         if (getSelectedBand() === '2m') {
             setBandFocus('all');
-            localStorage.setItem('selectedBand', 'all');
+            settings.setItem('selectedBand', 'all');
             updateCurrentBandDisplay();
         }
 
@@ -655,8 +661,8 @@ async function updateDk3jfMode(enabled) {
 
 // --- Init Configuration & Map ---
 const { initialCenter, initialZoom } = loadConfig();
-const savedTheme = localStorage.getItem('theme') || 'light';
-const savedProjection = localStorage.getItem('mapProjection') || 'mercator';
+const savedTheme = settings.getItem('theme') || 'light';
+const savedProjection = settings.getItem('mapProjection') || 'mercator';
 let lastRenderTime = 0;
 let renderTimeoutId = null;
 const MIN_RENDER_INTERVAL_MS = 40;
@@ -859,20 +865,7 @@ function maybeAutoStartSavedQth() {
         return;
     }
 
-    // Read the saved QTH. Fall back to the legacy 'target' key (pre-QTH-rename)
-    // and migrate it inline, because the Svelte-bundle migration in main.js
-    // runs AFTER app.js (module load order) — without this fallback, existing
-    // users with a saved 'target' locator would see an empty field and no
-    // autostart.
-    let savedQth = localStorage.getItem('qth')?.trim()?.toUpperCase();
-    if (!savedQth) {
-        const legacy = localStorage.getItem('target')?.trim()?.toUpperCase();
-        if (legacy) {
-            savedQth = legacy;
-            localStorage.setItem('qth', legacy);
-            localStorage.removeItem('target');
-        }
-    }
+    const savedQth = settings.getItem('qth')?.trim()?.toUpperCase();
     if (!savedQth) {
         return;
     }
@@ -1110,6 +1103,8 @@ export function attachMapEvents() {
 }
 
 // --- Init UI ---
+// Before the map starts, so that the map gets its final size at once.
+initViewLink();
 initUI();
 
 (async () => {
@@ -1176,6 +1171,7 @@ initUI();
             if (isAzimuthEnabled()) scheduleRender();
         },
     });
+    openLinkedDetails();
     // U4: wire up the "clear filter" overlay button for grid-square drill-down.
     const drillDownClearBtn = document.getElementById('drill-down-clear');
     if (drillDownClearBtn) {
@@ -1399,23 +1395,28 @@ document.getElementById('dk3jf-mode')?.addEventListener('change', async (e) => {
 function initRbnSpotsToggle() {
     const el = document.getElementById('show-rbn-spots');
     if (!el) return;
-    const fromUrl = new URLSearchParams(location.search).get('include_rbn');
-    if (fromUrl === 'true' || fromUrl === '1') el.checked = true;
-    else if (fromUrl === 'false' || fromUrl === '0') el.checked = false;
-    else {
-        const stored = localStorage.getItem('rbnSpotsVisible');
-        if (stored === 'false') el.checked = false;
-    }
+    const fromUrl = switchFromAddress('include_rbn');
+    if (fromUrl !== null) el.checked = fromUrl;
+    else if (settings.getItem('rbnSpotsVisible') === 'false') el.checked = false;
+}
+
+// An address without a view can still hold the two switches. They then win for
+// this page load, but not in a tab that already showed the own view: the saved
+// value can be newer there.
+function switchFromAddress(name) {
+    return pageStart.switchesFromAddress ? readSwitch(new URLSearchParams(location.search).get(name)) : null;
+}
+
+// At once, also before the first start of the live data: the rest of the view
+// is not in the address then.
+function writeSwitch(name, on) {
+    try { updateAddress({ [name]: String(on) }); } catch (_) { /* replaceState quota */ }
 }
 
 document.getElementById('show-rbn-spots')?.addEventListener('change', (e) => {
     const visible = e.target.checked;
-    localStorage.setItem('rbnSpotsVisible', visible ? 'true' : 'false');
-    try {
-        const url = new URL(location.href);
-        url.searchParams.set('include_rbn', visible ? 'true' : 'false');
-        history.replaceState(null, '', url.toString());
-    } catch (_) { /* location not available */ }
+    settings.setItem('rbnSpotsVisible', visible ? 'true' : 'false');
+    writeSwitch('include_rbn', visible);
     scheduleRender();
     restartStreamIfSubscribed();
 });
@@ -1428,23 +1429,15 @@ document.getElementById('show-rbn-spots')?.addEventListener('change', (e) => {
 function initWsprSpotsToggle() {
     const el = document.getElementById('show-wspr-spots');
     if (!el) return;
-    const fromUrl = new URLSearchParams(location.search).get('include_wspr');
-    if (fromUrl === 'true' || fromUrl === '1') el.checked = true;
-    else if (fromUrl === 'false' || fromUrl === '0') el.checked = false;
-    else {
-        const stored = localStorage.getItem('wsprSpotsVisible');
-        if (stored === 'false') el.checked = false;
-    }
+    const fromUrl = switchFromAddress('include_wspr');
+    if (fromUrl !== null) el.checked = fromUrl;
+    else if (settings.getItem('wsprSpotsVisible') === 'false') el.checked = false;
 }
 
 document.getElementById('show-wspr-spots')?.addEventListener('change', (e) => {
     const visible = e.target.checked;
-    localStorage.setItem('wsprSpotsVisible', visible ? 'true' : 'false');
-    try {
-        const url = new URL(location.href);
-        url.searchParams.set('include_wspr', visible ? 'true' : 'false');
-        history.replaceState(null, '', url.toString());
-    } catch (_) { /* location not available */ }
+    settings.setItem('wsprSpotsVisible', visible ? 'true' : 'false');
+    writeSwitch('include_wspr', visible);
     scheduleRender();
     restartStreamIfSubscribed();
 });
@@ -1488,8 +1481,10 @@ bandContainerEl?.addEventListener('change', (e) => {
     // sets it, but can be deferred, e.g. while Time Travel is paused).
     const solo = cb.closest('.band-row')?.querySelector('.band-solo');
     if (solo) solo.disabled = !cb.checked;
-    // Toggling enabled must NOT change focus; just persist the set and re-render.
-    localStorage.setItem(`enable-${cb.value}`, cb.checked);
+    // Toggling enabled does not change the focus, with one exception: a band
+    // that is shown alone and then unticked would leave an empty map.
+    if (!cb.checked && getSelectedBand() === cb.value) setBandFocus('all');
+    settings.setItem(`enable-${cb.value}`, cb.checked);
     applyBandChange();
     restartStreamIfSubscribed();
 });
@@ -1536,8 +1531,9 @@ document.getElementById('show-dxcc-labels')?.addEventListener('change', (e) => {
     updateDxccLabelsEnabled(e.target.checked);
 });
 
-// Restart the live stream when SNR filters change so the server-side filter can
-// take effect. The Svelte bundle renders only the active mode's threshold
+// Restart the live stream when SNR filters or the time window change so the
+// server can take them into account. Only `change` counts: a slider that still
+// moves fires `input`. The Svelte bundle renders only the active mode's threshold
 // slider and re-creates it on every mode switch, so listen on the document
 // (delegated) instead of binding to slider elements that may not exist yet or
 // get replaced.
@@ -1549,7 +1545,7 @@ document.getElementById('min-snr-group')?.addEventListener('change', (e) => {
 if (window.__horstSnrThresholdChange) document.removeEventListener('change', window.__horstSnrThresholdChange);
 window.__horstSnrThresholdChange = (e) => {
     const id = e.target?.id;
-    if (id === 'ssb-min-db' || id === 'cw-min-db') restartStreamIfSubscribed();
+    if (['ssb-min-db', 'cw-min-db', 'minutes', 'band-lab-time-range'].includes(id)) restartStreamIfSubscribed();
 };
 document.addEventListener('change', window.__horstSnrThresholdChange);
 
@@ -1570,7 +1566,7 @@ document.getElementById('btn-geo')?.addEventListener('click', () => {
             // Pre-fill with a 4-character locator (square)
             const loc = latLngToLocator(position.coords.latitude, position.coords.longitude, 4);
             setQthValue(loc);
-            localStorage.setItem('qth', loc);
+            settings.setItem('qth', loc);
             btn.innerHTML = originalText;
             btn.disabled = false;
             
@@ -1624,19 +1620,6 @@ function showStreamError(message) {
     }
 }
 
-// Normalize/validate a target (trimmed, upper case): accept Maidenhead
-// squares/subsquares and callsigns (the backend matches sender/receiver
-// callsigns incl. modifiers). A subsquare (JO32WE) is shortened to its square
-// (JO32) — spot locators are typically 4-char, so an exact 6-char prefix match
-// would find nothing. Returns '' when the value is neither.
-function normalizeQth(rawQth) {
-    const locatorRe = /^[A-R]{2}[0-9]{2}(?:[A-R]{2})?$/;
-    const callsignRe = /^[A-Z0-9]{3,}(?:\/[A-Z0-9]+)*$/;
-    if (locatorRe.test(rawQth)) return rawQth.slice(0, 4);
-    if (!callsignRe.test(rawQth) || !/[0-9]/.test(rawQth) || !/[A-Z]/.test(rawQth)) return '';
-    return rawQth;
-}
-
 // The restart paths (Enter in the qth field, geolocation, double click,
 // surroundings) set the submit button to 'go' before they submit. When the
 // start is then refused, a stream that is still running (or suspended while
@@ -1679,7 +1662,7 @@ function reopenStreamLater(es, qth) {
 // is merged in, so band changes never create an empty-map flash. auto marks a
 // reconnect the user did not ask for: it leaves the view and sidebar alone.
 function startLiveStream(preserveData = false, { auto = false } = {}) {
-    const minutes = document.getElementById('minutes')?.value || 15;
+    const minutes = streamWindowMinutes();
 
     const rawQth = document.getElementById('qth')?.value.trim().toUpperCase() || '';
     if (!rawQth) {
@@ -1703,9 +1686,10 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
         state.streamQth = qth;
         window.dispatchEvent(new CustomEvent(STREAM_QTH_EVENT, { detail: { qth } }));
     }
-    localStorage.setItem('qth', qth);
+    settings.setItem('qth', qth);
     window.__horstQthSaved?.(qth);
-    localStorage.setItem('minutes', minutes);
+    settings.setItem('minutes', document.getElementById('minutes')?.value || 15);
+    placeStarted();
 
     // The session ring only holds frames the server filtered for the current
     // qth, so a qth change invalidates the whole ring (the incoming cohort is
@@ -1784,7 +1768,7 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
 
     const params = new URLSearchParams();
     params.append('qth', qth);
-    if (minutes) params.append('minutes', minutes);
+    params.append('minutes', minutes);
     if (document.getElementById('surroundings')?.checked) {
         params.append('surroundings', 'true');
     }
@@ -1822,6 +1806,7 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
 
     const streamedFilter = {
         bands: new Set(enabledBands),
+        minutes,
         minSnrMode,
         ssbMinDb,
         cwMinDb,
@@ -2153,10 +2138,9 @@ function startLiveStream(preserveData = false, { auto = false } = {}) {
         if (historyLoading && !preserveData) return;
 
         if (state.liveSpots.length > 0) {
-            // Read the live Max Spot Age slider value rather than the `minutes`
-            // captured at stream start: the slider only triggers a re-render
-            // (Range.svelte), it does not restart the stream, so the prune must
-            // follow the current control. This also keeps the prune consistent
+            // Read the live controls rather than the `minutes` captured at
+            // stream start: a slider that still moves, and any change during a
+            // replay, do not restart the stream. This also keeps the prune consistent
             // with resumeFromSoftPause, which reads the live value.
             const maxAge = getCurrentMaxSpotAgeSeconds();
             state.liveSpots.forEach(s => s.ageSeconds += 5);
@@ -2402,7 +2386,7 @@ function stopTimelineMode() {
         rebuildLiveSpotsFromRing();
         scheduleRender();
         restartStreamIfSubscribed();
-    } else if (localStorage.getItem('qth')) {
+    } else if (settings.getItem('qth')) {
         // The stream was not running at entry (shared-URL restore) or died
         // mid-replay: a fresh stream is the only live source. One dump accepted.
         startLiveStream(false);

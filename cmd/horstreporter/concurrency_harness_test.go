@@ -109,6 +109,25 @@ func TestConcurrentLoadHarness(t *testing.T) {
 		}
 	}()
 
+	// The callsign walker, as main.go runs it: one pass at the start and one
+	// every callLocatorWalkInterval.
+	stopWalker := make(chan struct{})
+	ingestWG.Add(1)
+	go func() {
+		defer ingestWG.Done()
+		var w callLocatorWalker
+		cache := newCallLocatorCache()
+		tick := time.NewTicker(callLocatorWalkInterval)
+		defer tick.Stop()
+		for {
+			w.pass(hub, cache)
+			select {
+			case <-stopWalker:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
 	// The station counter reads the whole history once and then the new
 	// messages, each second here instead of every 30 seconds.
 	var stationPasses int
@@ -202,6 +221,7 @@ func TestConcurrentLoadHarness(t *testing.T) {
 	}
 	wg.Wait()
 	close(stopIngest)
+	close(stopWalker)
 	close(stopSample)
 	ingestWG.Wait()
 	sampleWG.Wait()

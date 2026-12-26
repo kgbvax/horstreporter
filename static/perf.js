@@ -1,3 +1,5 @@
+import { settings } from './settings-store.js';
+
 const MAX_SAMPLES_PER_METRIC = 600;
 
 /** @type {Map<string, number[]>} */
@@ -42,11 +44,7 @@ function percentile(sortedValues, p) {
 
 export function isPerfProfilingEnabled() {
     if (globalThis.__HORST_PERF_TEST__ === true) return true;
-    try {
-        return globalThis?.localStorage?.getItem('perfProfiling') === 'true';
-    } catch (_e) {
-        return false;
-    }
+    return settings.getItem('perfProfiling') === 'true';
 }
 
 export function perfNow() {

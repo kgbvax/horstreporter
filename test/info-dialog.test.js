@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 
 import { initInfoDialog } from '../static/info-dialog.js';
@@ -21,6 +21,30 @@ function setup({ seen = true } = {}) {
 }
 
 const escape = (target = document) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+describe('Help dialog at the first start', () => {
+    beforeEach(() => { document.body.innerHTML = ''; });
+
+    it('stays closed if the storage cannot remember it', () => {
+        const forgets = { getItem: () => null, setItem: () => {} };
+        expect(initInfoDialog({ storage: forgets }).isOpen()).toBe(false);
+        const storage = memoryStorage();
+        expect(initInfoDialog({ storage }).isOpen()).toBe(true);
+        expect(storage.getItem('infoShown')).toBe('true');
+    });
+
+    it('stays closed over a visit, and is not marked as shown', async () => {
+        const saved = memoryStorage();
+        vi.stubGlobal('localStorage', saved);
+        window.history.replaceState(null, '', '/?qth=JO32');
+        vi.resetModules();
+        const visit = await import('../static/info-dialog.js');
+        expect(visit.initInfoDialog().isOpen()).toBe(false);
+        expect(saved.getItem('infoShown')).toBeNull();
+        window.history.replaceState(null, '', '/');
+        vi.unstubAllGlobals();
+    });
+});
 
 describe('Help dialog', () => {
     beforeEach(() => { document.body.innerHTML = ''; });

@@ -3,6 +3,7 @@ import { bandColors, getEnabledBands, getMinSnrMode, getSelectedBand, locatorToB
 import { dashedLine, fillCircle } from './canvas-draw.js';
 import { parseAreaPayload } from './live-area.js';
 import { parseFeedLag } from './feed-lag.js';
+import { initialTimeRange, settings } from './settings-store.js';
 
 const UPDATE_THROTTLE_MS = 300;
 const DX_FETCH_INTERVAL_MS = 15000;
@@ -81,14 +82,10 @@ export function initBandLab() {
     if (!content) return;
 
     if (timeRangeSelect) {
-        const persistedMinutes = Number(localStorage.getItem(TIME_RANGE_KEY));
-        const fallbackMinutes = Number.parseInt(document.getElementById('minutes')?.value || '15', 10);
-        const initialMinutes = BAND_LAB_TIME_RANGE_MINUTES.includes(persistedMinutes)
-            ? persistedMinutes
-            : BAND_LAB_TIME_RANGE_MINUTES.includes(fallbackMinutes)
-                ? fallbackMinutes
-                : 15;
-        timeRangeSelect.value = String(initialMinutes);
+        timeRangeSelect.value = String(initialTimeRange());
+        // Save it at once: the spot age can change later, and the time range
+        // of the next start must still be the one in the address.
+        settings.setItem(TIME_RANGE_KEY, timeRangeSelect.value);
     }
 
     if (!runtime.initialized) {
@@ -101,7 +98,7 @@ export function initBandLab() {
         timeRangeSelect?.addEventListener('change', () => {
             const nextValue = Number.parseInt(timeRangeSelect.value || '15', 10);
             if (BAND_LAB_TIME_RANGE_MINUTES.includes(nextValue)) {
-                localStorage.setItem(TIME_RANGE_KEY, String(nextValue));
+                settings.setItem(TIME_RANGE_KEY, String(nextValue));
             }
             updateBandLab({ force: true });
         });
@@ -307,7 +304,7 @@ export function getBandLabLookbackMinutes() {
         return selectedValue;
     }
 
-    const persisted = Number(localStorage.getItem(TIME_RANGE_KEY));
+    const persisted = Number(settings.getItem(TIME_RANGE_KEY));
     if (BAND_LAB_TIME_RANGE_MINUTES.includes(persisted)) {
         return persisted;
     }

@@ -1,6 +1,8 @@
 import { state, panelQth, STREAM_QTH_EVENT } from './state.js';
 import { WSPR_REGIONS, bandColors, getEnabledBands, getMinSnrMode } from './utils.js';
 import { escapeHtml } from './ui-helpers.js';
+import { settings } from './settings-store.js';
+import { scheduleAddress } from './view-address.js';
 import {
     LOOKS, payloadHas, stripAxisHtml, stripRowHtml, layoutStripLabels,
     dayStripSvg, sparklineSvg, lookLegendHtml, heatCss,
@@ -136,21 +138,21 @@ export function initWsprMatrix() {
     const panel = document.getElementById(PANEL_ID);
     if (!panel) return;
 
-    localStorage.removeItem(LEGACY_FROM_HERE_KEY);
-    localStorage.removeItem(LEGACY_PROP_MATRIX_KEY);
+    settings.removeItem(LEGACY_FROM_HERE_KEY);
+    settings.removeItem(LEGACY_PROP_MATRIX_KEY);
 
-    const storedSources = localStorage.getItem(SOURCES_KEY);
+    const storedSources = settings.getItem(SOURCES_KEY);
     if (storedSources) {
         const parsed = storedSources.split(',').map((s) => s.trim()).filter((s) => ALL_SOURCES.includes(s));
         // Canonical order (matches the backend's parse + the chip row); a
         // selection stored before PSKR was fixed gains it.
         runtime.sources = withBaseSource(parsed);
-        if (runtime.sources.join(',') !== storedSources) localStorage.setItem(SOURCES_KEY, runtime.sources.join(','));
+        if (runtime.sources.join(',') !== storedSources) settings.setItem(SOURCES_KEY, runtime.sources.join(','));
     }
 
-    runtime.heat = localStorage.getItem(HEAT_KEY) === '1';
+    runtime.heat = settings.getItem(HEAT_KEY) === '1';
 
-    const storedStyle = localStorage.getItem(STYLE_KEY);
+    const storedStyle = settings.getItem(STYLE_KEY);
     if (storedStyle && ALL_STYLES.includes(storedStyle)) {
         runtime.style = storedStyle;
     }
@@ -244,7 +246,7 @@ function toggleSource(key) {
     const idx = runtime.sources.indexOf(key);
     if (idx >= 0) runtime.sources.splice(idx, 1);
     else runtime.sources = withBaseSource([...runtime.sources, key]);
-    localStorage.setItem(SOURCES_KEY, runtime.sources.join(','));
+    settings.setItem(SOURCES_KEY, runtime.sources.join(','));
     renderChips();
     invalidateCache();
     pollMatrix(true);
@@ -254,6 +256,8 @@ export async function updateWsprMatrix() {
     if (!runtime.enabled) return;
     pollMatrix(false);
 }
+
+export const matrixSources = () => [...runtime.sources];
 
 // Cache key of a matrix payload: qth, sources and the Min SNR state.
 // Both thresholds ride in it so toggling none/cw/ssb always re-fetches.
@@ -355,7 +359,7 @@ async function pollMatrix(force) {
 function setStyle(key) {
     if (!ALL_STYLES.includes(key) || runtime.style === key) return;
     runtime.style = key;
-    localStorage.setItem(STYLE_KEY, key);
+    settings.setItem(STYLE_KEY, key);
     runtime.lastRenderKey = '';
     renderMatrix();
 }
@@ -363,7 +367,7 @@ function setStyle(key) {
 // Toggle the Heat overlay. Render-only, like the look.
 function toggleHeat() {
     runtime.heat = !runtime.heat;
-    localStorage.setItem(HEAT_KEY, runtime.heat ? '1' : '0');
+    settings.setItem(HEAT_KEY, runtime.heat ? '1' : '0');
     runtime.lastRenderKey = '';
     renderMatrix();
 }
@@ -1072,18 +1076,20 @@ function setHoverColumn(table, region) {
 // matrix re-renders too (aria-selected and the tab stop follow the filter).
 function toggleDrillDown(band, region) {
     if (!band || !region) return;
-    if (state.drillDownBand === band && state.drillDownRegion === region) {
-        state.drillDownBand = '';
-        state.drillDownRegion = '';
-    } else {
-        state.drillDownBand = band;
-        state.drillDownRegion = region;
-    }
+    if (state.drillDownBand === band && state.drillDownRegion === region) clearDrillDown();
+    else setDrillDown(band, region);
+}
+
+// Filter the map to one path, also from the address (view-link.js).
+export function setDrillDown(band, region) {
+    state.drillDownBand = band;
+    state.drillDownRegion = region;
     updateDrillDownButton();
     if (typeof window.__horstScheduleRender === 'function') {
         window.__horstScheduleRender();
     }
     if (runtime.enabled && runtime.cache) renderMatrix();
+    scheduleAddress();
 }
 
 // Show/hide the "clear filter" overlay button based on drill-down state.
@@ -1100,13 +1106,7 @@ export function updateDrillDownButton() {
 
 // Clear the drill-down filter (called from the overlay button).
 export function clearDrillDown() {
-    state.drillDownBand = '';
-    state.drillDownRegion = '';
-    updateDrillDownButton();
-    if (typeof window.__horstScheduleRender === 'function') {
-        window.__horstScheduleRender();
-    }
-    if (runtime.enabled && runtime.cache) renderMatrix();
+    setDrillDown('', '');
 }
 
 // Conditions dock hooks. `extras` = { columns: [{label, className}],

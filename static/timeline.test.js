@@ -18,6 +18,7 @@ import {
     chunkBoundsFor,
     nextPrefetchAt,
     readTimelineURL,
+    syncTimelineURL,
     enterTimeline,
     exitTimeline,
     seek,
@@ -183,6 +184,18 @@ describe('URL state', () => {
     it('readTimelineURL falls back to the default speed', () => {
         window.history.replaceState(null, '', '/?tl=1&t0=100&t1=200');
         expect(readTimelineURL().speed).toBe(DEFAULT_SPEED);
+    });
+
+    it('syncTimelineURL changes only the parts of the replay and keeps the marker', () => {
+        window.history.replaceState({ view: 'own' }, '', '/?v=1&qth=JO32');
+        const before = { ...__internals.controller };
+        Object.assign(__internals.controller, { active: true, t0: 100, t1: 200, speed: 600 });
+        syncTimelineURL();
+        expect(window.location.search).toBe('?v=1&qth=JO32&tl=1&t0=100&t1=200&spd=600');
+        Object.assign(__internals.controller, before);
+        syncTimelineURL();
+        expect(window.location.search).toBe('?v=1&qth=JO32');
+        expect(window.history.state).toEqual({ view: 'own' });
     });
 
     it('readTimelineURL rejects malformed windows', () => {

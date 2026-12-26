@@ -12,7 +12,7 @@ vi.mock('../static/utils.js', () => ({
         .filter((cb) => cb.checked).map((cb) => cb.value)),
 }));
 
-import { initWsprMatrix, setWsprMatrixVisible, setRowExtras, refreshMatrix, __test } from '../static/wspr-matrix.js';
+import { initWsprMatrix, setWsprMatrixVisible, setDrillDown, setRowExtras, refreshMatrix, __test } from '../static/wspr-matrix.js';
 import { state, STREAM_QTH_EVENT } from '../static/state.js';
 
 const {
@@ -675,6 +675,14 @@ describe('wspr-matrix (Propagation) panel', () => {
         expect(state.drillDownBand).toBe('');
         expect(state.drillDownRegion).toBe('');
         expect(clearBtn.style.display).toBe('none');
+    });
+
+    it('setDrillDown sets the filter from outside, and shows how to clear it', () => {
+        window.__horstScheduleRender = vi.fn();
+        setDrillDown('20m', 'NA');
+        expect([state.drillDownBand, state.drillDownRegion]).toEqual(['20m', 'NA']);
+        expect(document.getElementById('drill-down-clear').textContent).toContain('20m × NA');
+        expect(window.__horstScheduleRender).toHaveBeenCalled();
     });
 
     it('clearDrillDown resets the filter and schedules a render', () => {

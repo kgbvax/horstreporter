@@ -24,6 +24,7 @@ import { bandColors } from './utils.js';
 import { fetchHotBands } from './hot-bands-client.js';
 import { GOOD_NEWS, bandLevels, bandLineText, pickBandLine } from './band-line.js';
 import { NO_ANSWER, currentNoShow, noShowSection, noShowSignLabel } from './no-show.js';
+import { pageStart, settings } from './settings-store.js';
 
 export const TUNING = {
     POLL_MS: 30_000,
@@ -176,6 +177,9 @@ export function usualRegionsNow(almanac, band, slot) {
 }
 
 // ── persistence ───────────────────────────────────────────────────────────
+//
+// During a visit (settings-store.js), the calls and grudges start empty and
+// are not saved.
 
 // Demo mode drives the engine with synthetic openings; it must never write to
 // the operator's real grudge/confession history.
@@ -191,7 +195,7 @@ const LS = {
 
 function loadJSON(key, fallback) {
     try {
-        const raw = localStorage.getItem(key);
+        const raw = settings.getItem(key);
         if (raw == null) return fallback;
         const v = JSON.parse(raw);
         return Array.isArray(fallback) ? (Array.isArray(v) ? v : fallback) : v;
@@ -203,7 +207,7 @@ function loadJSON(key, fallback) {
 function saveJSON(key, value) {
     if (demoMode) return;
     try {
-        localStorage.setItem(key, JSON.stringify(value));
+        settings.setItem(key, JSON.stringify(value));
     } catch {
         /* private mode / quota — Horst-Kevin forgets, life goes on */
     }
@@ -1218,8 +1222,9 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         }
     }
 
+    // Not during a visit: the openings are those of another place.
     function nagsActive() {
-        return desktopNags && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+        return !pageStart.visit && desktopNags && typeof Notification !== 'undefined' && Notification.permission === 'granted';
     }
 
     function maybeDesktopNag(text, band) {

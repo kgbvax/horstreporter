@@ -1,11 +1,12 @@
 <script>
   import { uiStore } from './store.js';
+  import { settings } from './settings.js';
 
   // Projection radio group, store-bound. Keeps ids/name/values so the
   // currentProjection() reader stays unchanged. Persists the legacy
   // mapProjection key and invokes the async projection-mode hook on change.
   function onChange(e) {
-    localStorage.setItem('mapProjection', e.target.value);
+    settings.setItem('mapProjection', e.target.value);
     if (typeof window.__horstApplyProjection === 'function') window.__horstApplyProjection(e.target.value);
   }
 </script>

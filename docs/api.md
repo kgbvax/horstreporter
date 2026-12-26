@@ -985,6 +985,25 @@ comes last. Inside each of these groups, the larger city comes first.
 The data is a shortened copy of GeoNames `cities5000` (places above about 5000
 people, CC BY 4.0). It is part of the binary.
 
+### `GET /api/call_square`: the square of a callsign
+
+Gives the grid square from which a station was last reported. The page uses it to write
+a square, and not the callsign, into its address.
+
+- **`call`** (required): the callsign, 3 to 15 characters, upper or lower case. It
+  needs at least one letter and one digit. Other values give `400`.
+
+```json
+{"call":"XX1AAA","square":"JO32"}
+```
+
+`square` always has four characters. It is empty (with status 200) if no report
+of the last 7 days that this server received gave a locator for exactly this call. The
+answer never comes from QRZ or from the centre of the country, and `XX1AAA/P` does
+not get the square of `XX1AAA`. The server collects the squares every 30 seconds
+from PSKReporter and WSPR reports, also without `-rbn-enable`. After a restart it knows
+only the squares from the saved reports of the last hour. `Cache-Control` is `no-store`.
+
 ### `GET /api/square_details`: one grid square's reports
 
 Params: `locator` (required, valid Maidenhead or 400), plus the same context
