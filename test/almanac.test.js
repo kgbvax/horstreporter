@@ -1331,3 +1331,284 @@ describe('retimeAgenda', () => {
         expect(retimeAgenda([{ ...win, all_day: true, len_slots: 48 }], at(3, 0))[0].status).toBe('ongoing');
     });
 });
+
+describe('facts of today in the schedule', () => {
+    const T0 = new Date('2026-09-28T12:30:00Z'); // slot 25
+    let originalFetch;
+
+    beforeEach(() => {
+        originalFetch = global.fetch;
+        installLocalStorageMock();
+        setupDom();
+        reset();
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        vi.useFakeTimers();
+        vi.setSystemTime(T0);
+        stubOffset(0);
+    });
+    afterEach(() => {
+        reset();
+        global.fetch = originalFetch;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const coming = (today, over = {}) => ({ ...agendaEntry({ band: '10m', start_slot: 27, len_slots: 8, start: '13:30', end: '17:30', starts_in_min: 60, ...over }), today });
+    const ongoing = (today, over = {}) => ({ ...agendaEntry({ band: '12m', region: 'SA', start_slot: 20, len_slots: 8, start: '10:00', end: '14:00', status: 'ongoing', starts_in_min: 0, ...over }), today });
+    const draw = (agenda, now = T0, opts = {}) => {
+        const host = document.createElement('div');
+        host.innerHTML = scheduleHtml({ slot_minutes: 30, now_slot: 25, agenda }, now, opts);
+        const row = host.querySelector('.cond-sched-row');
+        return { host, row, line: row?.querySelector('.cond-sched-today')?.textContent, details: row?.querySelector('.cond-sched-details')?.textContent };
+    };
+    const DOUBTFUL = { state: 'not_open', band_factor: 0.3, days_on_time: 1, judgment: 'doubtful' };
+
+    // The panel under fake timers: run until the fetch has settled.
+    const settle = () => vi.advanceTimersByTimeAsync(0);
+    const show = async (payload) => {
+        mockFetchOnce(payload);
+        initAlmanac();
+        setAlmanacVisible(true);
+        await settle();
+    };
+    const payload = (agenda, facts = { status: 'ok', as_of: 0, feed_lag_seconds: 0 }) => ({ ...makePayload({ bands: ['20m'], agenda }), facts });
+    const btn = () => body().querySelector('.cond-sched-btn');
+    const details = () => body().querySelector('.cond-sched-details');
+
+    it('AE1: a doubtful opening shows the factor and the judgment, and both signs in the details', () => {
+        const { row, line, details: text } = draw([coming(DOUBTFUL)]);
+        expect(line).toBe('×0.3 · doubtful today');
+        expect(text).toContain('Doubtful today: on time on 1 of the last 5 days, 10m at ×0.3 of its normal.');
+        // R2: what the number counts.
+        expect(text).toContain('far paths');
+        expect(text).toContain('Conditions dock');
+        // The tooltip has the same text, and a screen reader reads the words.
+        expect(row.title.replaceAll('\n', '')).toBe(text);
+        expect(row.querySelector('button').textContent).toContain('doubtful today');
+        // The first line is as before.
+        expect(row.querySelector('.cond-sched-n').textContent).toBe('24 of 30');
+    });
+
+    it('a coming opening that is likely does not say "not open today"', () => {
+        const { row, line } = draw([coming({ state: 'not_open', days_on_time: 5, judgment: 'likely' })]);
+        expect(line).toBe('likely today');
+        expect(row.title).not.toContain('not open today');
+    });
+
+    it('AE3: a lower band says why there is no judgment', () => {
+        const { line, details: text } = draw([coming({ state: 'not_open', band_factor: 0.4, days_on_time: 5, reason: 'band_not_tested' }, { band: '40m', region: 'OC' })]);
+        expect(line).toBe('×0.4');
+        expect(text).toContain('no judgment on this band yet');
+    });
+
+    it('AE4: usually open but not today: no "open now" and no outline', () => {
+        const { row, line } = draw([ongoing({ state: 'not_open', band_factor: 0.5, reason: 'not_open' })]);
+        expect(line).toBe('×0.5 · not open today');
+        expect(row.title.toLowerCase()).not.toContain('open now');
+        expect(row.querySelector('.cond-sched-bar').classList.contains('is-now')).toBe(false);
+        const open = draw([ongoing({ state: 'open', path_weak: false })]);
+        expect(open.line).toBe('open now');
+        expect(open.row.querySelector('.cond-sched-bar').classList.contains('is-now')).toBe(true);
+        expect(draw([ongoing({ state: 'open_earlier' })]).line).toBe('closed now, open earlier today');
+    });
+
+    it('says when the state is not known, and what "today" is for an all-day path', () => {
+        const unknown = draw([ongoing({ reason: 'not_open' })]);
+        expect(unknown.line).toBe('');
+        expect(unknown.details).toContain('not known if it was open earlier');
+        expect(draw([ongoing({ state: 'not_open', reason: 'all_day' }, { all_day: true, len_slots: 48 })]).details).toContain('last 24 hours');
+    });
+
+    it('AE7: without facts the rows are the plain ones', () => {
+        const { row, line } = draw([ongoing(undefined, { open_today: true })]);
+        expect(line).toBeUndefined();
+        expect(row.querySelector('button')).toBeNull();
+        expect(row.className).toBe('cond-sched-row');
+        expect(row.title).toBe('12m to SA - South America: usually 10:00–14:00 (10:00–14:00 UTC), open now, opened 24 of 30 days, open today');
+        expect(row.querySelector('.cond-sched-bar').classList.contains('is-now')).toBe(true);
+    });
+
+    it('AE8: a path that is open before its usual start is "already open"', () => {
+        const { line } = draw([coming({ state: 'open', band_factor: 0.3, days_on_time: 1, reason: 'already_open' })]);
+        expect(line).toBe('×0.3 · already open');
+    });
+
+    it('without a factor there is no number, and the details say why', () => {
+        const { host, details: text } = draw([coming({ state: 'not_open', days_on_time: 1, judgment: 'doubtful' })]);
+        expect(host.textContent).not.toContain('×');
+        expect(text).toContain('too few reports are usual');
+    });
+
+    it('has a text for every reason of the API', () => {
+        for (const reason of ['approximate_place', 'own_region', 'region_not_tested', 'all_day', 'band_not_tested',
+            'not_near', 'not_open', 'days_missing', 'already_open', 'signs_disagree', 'no_clear_sign']) {
+            expect(draw([coming({ state: 'not_open', reason })]).details, reason).toMatch(/no judgment/i);
+            expect(draw([ongoing({ state: 'open', reason })]).row.title, reason).toMatch(/no judgment/i);
+        }
+    });
+
+    it('with a minimum SNR the judgment stays and says that it counts all reports', () => {
+        const drawFloored = (e) => {
+            const host = document.createElement('div');
+            host.innerHTML = scheduleHtml({ slot_minutes: 30, now_slot: 25, agenda: [e], snr_tier: 0 }, T0);
+            return { line: host.querySelector('.cond-sched-today').textContent, details: host.querySelector('.cond-sched-details').textContent };
+        };
+        const likely = coming({ state: 'not_open', days_on_time: 5, judgment: 'likely' });
+        expect(drawFloored(likely).line).toBe('likely today (any signal)');
+        expect(drawFloored(likely).details).toContain('count all reports');
+        expect(draw([likely]).details).not.toContain('count all reports');
+        const weaker = drawFloored(coming({ state: 'not_open', days_on_time: 1, reason: 'already_open' }));
+        expect(weaker.details).toContain('open already for weaker signals');
+    });
+
+    it('judgments do not change the order', () => {
+        const a = coming({ state: 'not_open', reason: 'no_clear_sign' }, { band: '20m' });
+        const b = coming({ state: 'not_open', judgment: 'likely', days_on_time: 5 }, { band: '15m', start_slot: 28, starts_in_min: 90 });
+        const order = (host) => Array.from(host.querySelectorAll('.cond-sched-row')).map((r) => r.dataset.band);
+        expect(order(draw([a, b]).host)).toEqual(['20m', '15m']);
+        expect(order(draw([a, b]).host)).toEqual(order(draw([{ ...a, today: undefined }, { ...b, today: undefined }]).host));
+    });
+
+    it('drops the judgment when the usual start passes, and keeps the state', () => {
+        const e = coming(DOUBTFUL);
+        expect(draw([e], new Date('2026-09-28T13:29:00Z'), { retime: true }).line).toBe('×0.3 · doubtful today');
+        const after = draw([e], new Date('2026-09-28T13:30:00Z'), { retime: true });
+        expect(after.line).toBe('×0.3 · not open today');
+        expect(after.details).not.toContain('of the last 5 days');
+        expect(after.details).toContain('usual start has just passed');
+    });
+
+    it('drops "may end early" at 60 minutes before the end', () => {
+        const e = ongoing({ state: 'open', band_factor: 0.6, path_weak: true, days_ended_early: 3, judgment: 'may_end_early' });
+        const at = (time) => draw([e], new Date(`2026-09-28T${time}:00Z`), { retime: true });
+        expect(at('12:59').line).toBe('×0.6 · open now · may end early');
+        expect(at('12:59').details).toContain('ended early on 3 of the last 5 days');
+        expect(at('13:00').line).toBe('×0.6 · open now');
+        expect(at('13:00').details).toContain('before the usual end');
+    });
+
+    it('drops all facts after 10 minutes of failed refreshes, and keeps the list', async () => {
+        await show(payload([coming(DOUBTFUL)]));
+        global.fetch = vi.fn(async () => response(null, 503));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await vi.advanceTimersByTimeAsync(9 * 60_000);
+        expect(body().querySelector('.cond-sched-today').textContent).toBe('×0.3 · doubtful today');
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(global.fetch).toHaveBeenCalledTimes(2);
+        expect(body().querySelector('.cond-sched-row')).not.toBeNull();
+        expect(body().querySelector('.cond-sched-today')).toBeNull();
+    });
+
+    describe('back from the background', () => {
+        const setPage = (value) => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+            document.dispatchEvent(new Event('visibilitychange'));
+        };
+
+        it('drops old facts at once and asks for new ones', async () => {
+            await show(payload([ongoing({ state: 'open', band_factor: 1.2 }, { all_day: true })]));
+            expect(body().querySelector('.cond-sched-today').textContent).toBe('×1.2 · open now');
+            initAlmanac(); // a second init must not stack the listener
+            const pending = deferredFetch();
+            setPage('hidden');
+            await vi.advanceTimersByTimeAsync(11 * 60_000);
+            expect(pending).toHaveLength(0);
+            setPage('visible');
+            // Before the answer: the list stays, its old facts do not.
+            expect(body().querySelector('.cond-sched-row')).not.toBeNull();
+            expect(body().querySelector('.cond-sched-today')).toBeNull();
+            expect(pending).toHaveLength(1);
+            pending[0].resolve(response(payload([ongoing({ state: 'open', band_factor: 1.5 }, { all_day: true })])));
+            await settle();
+            expect(body().querySelector('.cond-sched-today').textContent).toBe('×1.5 · open now');
+        });
+
+        it('a short absence keeps the facts and asks for nothing', async () => {
+            await show(payload([coming(DOUBTFUL)]));
+            setPage('hidden');
+            await vi.advanceTimersByTimeAsync(2 * 60_000);
+            setPage('visible');
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+            expect(body().querySelector('.cond-sched-today').textContent).toBe('×0.3 · doubtful today');
+        });
+
+        it('a hidden panel asks for nothing', async () => {
+            await show(payload([coming(DOUBTFUL)]));
+            setAlmanacVisible(false);
+            setPage('hidden');
+            await vi.advanceTimersByTimeAsync(11 * 60_000);
+            setPage('visible');
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it('a click opens the details, and a second one closes them', async () => {
+        await show(payload([coming(DOUBTFUL), ongoing({ state: 'open', reason: 'not_near' })]));
+        const [first, second] = body().querySelectorAll('.cond-sched-btn');
+        const panelOf = (b) => document.getElementById(b.getAttribute('aria-controls'));
+        // A real button: the browser turns Enter and Space into a click.
+        expect(first.tagName).toBe('BUTTON');
+        expect(first.type).toBe('button');
+        expect(first.getAttribute('aria-expanded')).toBe('false');
+        expect(panelOf(first).hidden).toBe(true);
+        first.querySelector('.cond-sched-what').click();
+        expect(first.getAttribute('aria-expanded')).toBe('true');
+        expect(panelOf(first).hidden).toBe(false);
+        second.click();
+        expect(panelOf(first).hidden).toBe(true);
+        expect(panelOf(second).hidden).toBe(false);
+        second.click();
+        expect(second.getAttribute('aria-expanded')).toBe('false');
+        expect(panelOf(second).hidden).toBe(true);
+    });
+
+    it('the minute tick and a refresh keep the details open and the focus on the button', async () => {
+        await show(payload([coming(DOUBTFUL)]));
+        btn().focus();
+        btn().click();
+        const before = btn();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(btn()).not.toBe(before);
+        expect(document.activeElement).toBe(btn());
+        expect(details().hidden).toBe(false);
+        // The new rows still react.
+        btn().click();
+        expect(details().hidden).toBe(true);
+        btn().click();
+        await vi.advanceTimersByTimeAsync(4 * 60_000); // the refresh
+        expect(global.fetch).toHaveBeenCalledTimes(2);
+        expect(document.activeElement).toBe(btn());
+        expect(details().hidden).toBe(false);
+    });
+
+    it('asks once more after 3 seconds while the facts are pending', async () => {
+        await show(payload([coming(undefined)], { status: 'pending' }));
+        expect(btn()).toBeNull();
+        mockFetchOnce(payload([coming(DOUBTFUL)]));
+        await vi.advanceTimersByTimeAsync(__test.PENDING_RETRY_MS - 1);
+        expect(global.fetch).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(btn()).not.toBeNull();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('hiding the panel stops the retry', async () => {
+        await show(payload([coming(undefined)], { status: 'pending' }));
+        setAlmanacVisible(false);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refresh with pending facts keeps the good facts on screen until the new ones are there', async () => {
+        await show(payload([coming(DOUBTFUL)]));
+        mockFetchOnce(payload([coming(undefined)], { status: 'pending' }));
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(body().querySelector('.cond-sched-today').textContent).toBe('×0.3 · doubtful today');
+        mockFetchOnce(payload([coming({ ...DOUBTFUL, band_factor: 0.5 })]));
+        await vi.advanceTimersByTimeAsync(__test.PENDING_RETRY_MS);
+        expect(body().querySelector('.cond-sched-today').textContent).toBe('×0.5 · doubtful today');
+    });
+});

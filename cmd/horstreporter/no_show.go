@@ -95,6 +95,8 @@ type noShowOpening struct {
 	Region      string `json:"region"`
 	Start       string `json:"start"` // HH:MM UTC
 	StartsInMin int    `json:"starts_in_min"`
+	// Judgment is "likely" or "doubtful" today (judgeOpening), else absent.
+	Judgment string `json:"judgment,omitempty"`
 }
 
 type noShowResponse struct {
@@ -212,6 +214,30 @@ func (h *noShowHistory) baseline(segs []windowSegment, day int64) noShowBaseline
 		}
 	}
 	return b
+}
+
+// bandMedians is each band's median of the reports to all regions but home, on
+// the given days of a baseline.
+func (h *noShowHistory) bandMedians(segs []windowSegment, days []int64, home string) map[string]float64 {
+	sums := map[string][]float64{}
+	for k, m := range h.Counts {
+		if k.region == home {
+			continue
+		}
+		v := sums[k.band]
+		if v == nil {
+			v = make([]float64, len(days))
+			sums[k.band] = v
+		}
+		for i, d := range days {
+			v[i] += weighted(m, segs, d)
+		}
+	}
+	out := make(map[string]float64, len(sums))
+	for band, v := range sums {
+		out[band] = medianOf(v)
+	}
+	return out
 }
 
 // slotSegments is the window of the complete half hour with the absolute
@@ -431,7 +457,8 @@ func noShowWorksNow(in noShowInput, base noShowBaseline, missing map[propIntelCe
 }
 
 // noShowNextOpening picks the next opening from the Almanac agenda: to a
-// missing region first, then the earliest one.
+// missing region first, then the earliest one. It carries its judgment of
+// today, but the judgment does not change the choice.
 func noShowNextOpening(agenda []almanacAgendaEntry, skip map[propIntelCellKey]bool, prefer map[string]bool) *noShowOpening {
 	var first *almanacAgendaEntry
 	for i := range agenda {
@@ -446,7 +473,11 @@ func noShowNextOpening(agenda []almanacAgendaEntry, skip map[propIntelCellKey]bo
 	if first == nil {
 		return nil
 	}
-	return &noShowOpening{Band: first.Band, Region: first.Region, Start: first.Start, StartsInMin: first.StartsInMin}
+	out := &noShowOpening{Band: first.Band, Region: first.Region, Start: first.Start, StartsInMin: first.StartsInMin}
+	if first.Today != nil {
+		out.Judgment = first.Today.Judgment
+	}
+	return out
 }
 
 // noShowWorldTotal counts the window's PSKReporter reports in the unit of

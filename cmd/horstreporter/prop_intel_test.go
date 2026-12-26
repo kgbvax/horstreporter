@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 )
@@ -807,4 +808,109 @@ func TestFT8TodaySlotFraction(t *testing.T) {
 	if got := ft8TodaySlotFraction(now-600, now); got < 0.333 || got > 0.334 {
 		t.Fatalf("loaded 10 min into the slot: %v, want 1/3", got)
 	}
+}
+
+// withOngoingAgenda warms an Almanac on which the given paths are usually open
+// at aggTestNow (12:30 UTC) and 40m to OC opens next, at 21:00.
+func withOngoingAgenda(t *testing.T, bands ...string) *fakeAggStore {
+	t.Helper()
+	f := newAggWorld()
+	win := almanacWindowFor(aggTestNow.Unix())
+	f.activeAllBands("JO32", win.Start, win.Today, allSlots())
+	for d := win.Start; d < win.Start+24; d++ {
+		for i, band := range bands {
+			for s := 20 + i; s < 34; s++ { // the start gives the order
+				f.add("JO32", band, "NA", d, s, 3)
+			}
+		}
+		for s := 42; s < 46; s++ {
+			f.add("JO32", "40m", "OC", d, s, 3)
+		}
+	}
+	svc, _, _ := newTestAlmanacService(f)
+	if _, err := svc.get(context.Background(), "JO32", -1); err != nil {
+		t.Fatalf("warm-up get: %v", err)
+	}
+	withAlmanacSvc(t, svc)
+	return f
+}
+
+func summaryAlmanacText(t *testing.T) string {
+	t.Helper()
+	_, m := summaryBody(t, "qth=JO32")
+	var al propIntelSummaryAlmanac
+	if err := json.Unmarshal(m["almanac"], &al); err != nil {
+		t.Fatalf("decode almanac: %v", err)
+	}
+	return al.Text
+}
+
+// "Now usually" names only paths that are open now (R13, AE11).
+func TestPropIntelSummaryAlmanacOpenNow(t *testing.T) {
+	now := aggTestNow.Unix()
+	onTime := func(t *testing.T) {
+		withFacts(t, nil)
+		feedArrivals(&pskrFeedLag, now-2, 500, 5, 60)
+	}
+	const present = "Now usually: 20m NA, 17m NA, 15m NA. Next: 40m OC ~21:00"
+
+	t.Run("the first of four is closed", func(t *testing.T) {
+		f := withOngoingAgenda(t, "20m", "17m", "15m", "12m")
+		onTime(t)
+		withHubHistory(t, slices.Concat(liveReports(now, 1, "20m"), liveReports(now, 5, "17m"), liveReports(now, 5, "15m"), liveReports(now, 2, "12m")))
+		before := f.txCalls
+		if got := summaryAlmanacText(t); got != "Now usually: 17m NA, 15m NA, 12m NA. Next: 40m OC ~21:00" {
+			t.Errorf("%q", got)
+		}
+		if f.txCalls != before {
+			t.Error("the widget must not read the store")
+		}
+	})
+	t.Run("none is open", func(t *testing.T) {
+		withOngoingAgenda(t, "20m", "17m")
+		onTime(t)
+		withHubHistory(t, liveReports(now, 9, "10m"))
+		if got := summaryAlmanacText(t); got != "Nothing usual open now. Next: 40m OC ~21:00" {
+			t.Errorf("%q", got)
+		}
+	})
+
+	// Without current facts the text is the present one, although no path has
+	// a report.
+	for name, broken := range map[string]func(){
+		"late feed":          func() { feedArrivals(&pskrFeedLag, now-2, 500, 700, 900) },
+		"few arrivals":       func() { feedArrivals(&pskrFeedLag, now-2, feedLagMinSamples-1, 5, 60) },
+		"young live history": func() { liveHistoryCompleteSince.Store(now - 600) },
+		"recent restart gap": func() { liveHistoryCompleteSince.Store(now - 3600); liveHistoryGapEnd.Store(now - 600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			withOngoingAgenda(t, "20m", "17m", "15m", "12m")
+			onTime(t)
+			if name == "late feed" || name == "few arrivals" {
+				pskrFeedLag.reset()
+			}
+			withHubHistory(t, liveReports(now, 9, "10m"))
+			broken()
+			if got := summaryAlmanacText(t); got != present {
+				t.Errorf("%q, want %q", got, present)
+			}
+		})
+	}
+
+	// A feed that is 5 minutes late moves the window back by 5 minutes.
+	t.Run("lag of 5 minutes", func(t *testing.T) {
+		withOngoingAgenda(t, "20m")
+		withFacts(t, nil)
+		feedArrivals(&pskrFeedLag, now-2, 500, 300, 300)
+		withHubHistory(t, liveReports(now-600, 2, "20m")) // the older one is 35 minutes old
+		if got := summaryAlmanacText(t); got != "Now usually: 20m NA. Next: 40m OC ~21:00" {
+			t.Errorf("%q", got)
+		}
+	})
+	t.Run("nothing in the next hours", func(t *testing.T) {
+		onTime(t)
+		if got := propIntelSummaryAlmanacTextNow(nil, "JO32", now); got != "Nothing usually open in the next 12 h" {
+			t.Errorf("%q", got)
+		}
+	})
 }

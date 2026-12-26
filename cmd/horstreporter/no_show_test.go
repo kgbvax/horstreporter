@@ -473,3 +473,60 @@ func TestNoShowItemsRecovery(t *testing.T) {
 		t.Error("storm_recovery has no priority")
 	}
 }
+
+// The next opening carries its judgment, and the judgment does not choose it.
+func TestNoShowNextOpeningJudgment(t *testing.T) {
+	day := agendaSceneDay
+	none := map[propIntelCellKey]bool{}
+	next := func(ag ...almanacAgendaEntry) *noShowOpening { return noShowNextOpening(ag, none, nil) }
+
+	// 10m to NA usually opens at 14:00 and came on none of the last days.
+	doubtful := newAgendaScene("10m", slotRange(28, 33)).entry(t, unixAt(day, 13, 0))
+	got := next(doubtful)
+	if got == nil || got.Judgment != almanacDoubtful || got.StartsInMin != 60 {
+		t.Fatalf("%+v", got)
+	}
+	if b, _ := json.Marshal(got); !strings.Contains(string(b), `"judgment":"doubtful"`) {
+		t.Errorf("%s", b)
+	}
+	earlier := newAgendaScene("40m", slotRange(27, 33)).entry(t, unixAt(day, 13, 0))
+	got = next(earlier, doubtful)
+	if got == nil || got.Band != "40m" {
+		t.Fatalf("the earlier opening comes first: %+v", got)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), "judgment") {
+		t.Errorf("40m gets no judgment: %s", b)
+	}
+}
+
+// /api/no_show builds the facts from its own values: no second history read.
+func TestNoShowAnswerJudgesNextOpening(t *testing.T) {
+	now := aggTestNow.Unix()
+	// 40m to NA is missing. 20m to NA usually opens in 30 minutes.
+	src := steadyFactsSource(now, map[propIntelCellKey]int64{cellKey("40m", "NA"): 40, cellKey("20m", "NA"): 5}, 40, true)
+	history := liveReports(now, 45, "40m")
+	for i := range history {
+		history[i].SL = "IO91AA" // the feed runs, but not from this area
+	}
+	withHubHistory(t, history)
+	withFacts(t, src)
+	f := populatedAggWorld()
+	today := utcDayIndex(now)
+	for d := today - 6; d < today; d++ {
+		for s := 26; s < 36; s++ {
+			f.add("JO32", "20m", "NA", d, s, 3)
+		}
+	}
+	svc, _, _ := newTestAlmanacService(f)
+	if _, err := svc.get(context.Background(), "JO32", -1); err != nil {
+		t.Fatal(err)
+	}
+	withAlmanacSvc(t, svc)
+	got := noShowAt(context.Background(), "JO32", now)
+	if got.NextOpening == nil || got.NextOpening.Band != "20m" || got.NextOpening.Judgment != almanacLikely {
+		t.Fatalf("next opening %+v in %+v", got.NextOpening, got)
+	}
+	if n := src.reads.Load(); n != 1 {
+		t.Errorf("%d history reads, want 1", n)
+	}
+}

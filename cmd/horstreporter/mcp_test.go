@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -453,6 +454,122 @@ func TestBandModeFieldsInRows(t *testing.T) {
 	if classifyMode(55, 0, 100) != "ssb" || classifyMode(54, 55, 100) != "cw" || classifyMode(0, 0, 3) != "digital" {
 		t.Error("classifyMode thresholds changed")
 	}
+}
+
+// today_vs_typical gives the same state and judgment as /api/almanac.
+func TestMCPTodayFacts(t *testing.T) {
+	now := aggTestNow.Unix()
+	// 20m to NA came on each of the last days and opens in 30 minutes; 17m to
+	// NA is usually open now and has no report.
+	setup := func(t *testing.T) *almanacService {
+		src := steadyFactsSource(now, map[propIntelCellKey]int64{cellKey("20m", "NA"): 17, cellKey("17m", "NA"): 17}, 40, true)
+		withFacts(t, src)
+		withHubHistory(t, liveReports(now, 30, "20m"))
+		f := populatedAggWorld()
+		win := almanacWindowFor(now)
+		for d := win.Start; d < win.Today; d++ {
+			for s := 20; s < 36; s++ {
+				f.add("JO32", "17m", "NA", d, s, 3)
+				if s >= 26 && d >= win.Start+24 {
+					f.add("JO32", "20m", "NA", d, s, 3)
+				}
+			}
+		}
+		svc, _, _ := newTestAlmanacService(f)
+		svc.queryTimeout = 5 * time.Second
+		withAlmanacSvc(t, svc)
+		return svc
+	}
+	rows := func(out mcpTodayOut) map[string]mcpTodayRow {
+		m := map[string]mcpTodayRow{}
+		for _, r := range out.Openings {
+			m[r.Band+" "+r.Region] = r
+		}
+		return m
+	}
+
+	t.Run("facts", func(t *testing.T) {
+		svc := setup(t)
+		saved := fromHereWait
+		t.Cleanup(func() { fromHereWait = saved })
+		fromHereWait = 0 // the handler alone would answer pending
+		out, err := mcpTodayVsTypical(context.Background(), mcpTodayIn{QTH: "JO32"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := rows(out)
+		if g := r["17m NA"]; g.State != almanacStateNotOpen || g.OpenNow || g.Judgment != "" {
+			t.Errorf("17m NA: %+v", g)
+		}
+		if g := r["20m NA"]; g.State != almanacStateOpen || !g.OpenNow || g.Judgment != almanacLikely || g.BandVsNormal == nil || *g.BandVsNormal != 1.65 || *g.DaysOnTime != 5 {
+			t.Errorf("20m NA: %+v", g)
+		}
+		for _, want := range []string{"17m NA (usual 30 of 30 days, not open today)", "20m NA at 13:00 UTC (already open, likely today)"} {
+			if !strings.Contains(out.Summary, want) {
+				t.Errorf("summary %q lacks %q", out.Summary, want)
+			}
+		}
+		for _, w := range out.Warnings {
+			if strings.Contains(w, "judgment") {
+				t.Errorf("warning %q", w)
+			}
+		}
+		var web almanacResponse
+		if err := json.Unmarshal(almanacGet(svc, "JO32").Body.Bytes(), &web); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range web.Agenda {
+			if g := r[e.Band+" "+e.Region]; e.Today == nil || g.State != e.Today.State || g.Judgment != e.Today.Judgment || g.Reason != e.Today.Reason {
+				t.Errorf("web %+v, assistant %+v", e.Today, g)
+			}
+		}
+	})
+	t.Run("minimum signal", func(t *testing.T) {
+		setup(t)
+		floor := 0
+		out, err := mcpTodayVsTypical(context.Background(), mcpTodayIn{QTH: "JO32", MinSNR: &floor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Warnings) > 0 && strings.Contains(strings.Join(out.Warnings, " "), "no state") {
+			t.Errorf("warnings %v", out.Warnings)
+		}
+		// The reports of the test have −5 dB: the state counts none of them,
+		// and the judgment counts them all.
+		judged := false
+		for _, r := range out.Openings {
+			if r.State == almanacStateOpen {
+				t.Errorf("open at the floor: %+v", r)
+			}
+			judged = judged || r.Judgment != ""
+		}
+		if w := strings.Join(out.Warnings, " "); !strings.Contains(w, "count all reports") {
+			t.Errorf("warnings %q", w)
+		}
+		if judged != strings.Contains(out.Summary, "(any signal)") {
+			t.Errorf("summary %q", out.Summary)
+		}
+		if got := todayWords(mcpTodayRow{Judgment: almanacLikely}, true); !slices.Equal(got, []string{"likely today (any signal)"}) {
+			t.Errorf("words %v", got)
+		}
+	})
+	t.Run("late feed", func(t *testing.T) {
+		setup(t)
+		feedArrivals(&pskrFeedLag, now-2, 500, 700, 700)
+		out, err := mcpTodayVsTypical(context.Background(), mcpTodayIn{QTH: "JO32"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := strings.Join(out.Warnings, " "); !strings.Contains(w, "feed is 12 minutes late") {
+			t.Errorf("warnings %q", w)
+		}
+		raw, _ := json.Marshal(out.Openings)
+		for _, field := range []string{`"state"`, "band_vs_normal", "days_", "judgment"} {
+			if len(out.Openings) == 0 || strings.Contains(string(raw), field) {
+				t.Errorf("%s in %s", field, raw)
+			}
+		}
+	})
 }
 
 // Each band names what its figure compares, and the figure is the one of that

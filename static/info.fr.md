@@ -22,7 +22,7 @@ C'est en pratique une interface alternative pour <a href="https://www.pskreporte
 Le bouton **Conditions**, en haut à droite de la carte, ouvre un panneau pour votre locator, avec deux vues :
 
 * **Now :** un résumé en haut donne une idée générale de l'intérêt d'allumer la radio. En dessous, chaque bande a une courte appréciation de son activité et son nombre de rapports comparé à la normale pour cette heure de la journée. Cliquez sur le nom d'une bande pour voir les chiffres derrière son appréciation. À côté se trouvent un petit graphique distance / SNR et une grille des régions du monde, qui montre où la bande est ouverte depuis votre zone. Une case vide peut indiquer *closed* (fermé : des stations sont actives des deux côtés, mais aucun rapport numérique ou CW ne les relie) ou *nobody there* (personne : aucune station n'y est entendue en ce moment). *Closed* ne dit rien sur la SSB. Une case sans explication reste vide. Cliquez sur une explication pour en savoir plus.
-* **Typical :** les ouvertures habituelles selon l'heure de la journée.
+* **Typical :** les ouvertures habituelles selon l'heure de la journée. La liste en haut indique aussi la force de la bande aujourd'hui, si le trajet est ouvert maintenant et, sur certaines bandes, si une ouverture est probable ou douteuse aujourd'hui.
 
 **Kp :** la ligne du haut montre l'indice magnétique planétaire actuel et celui des dernières 24 heures. À partir de Kp 5, il y a un orage magnétique et les liaisons lointaines peuvent disparaître. Les barres plus pâles sont des valeurs provisoires.
 

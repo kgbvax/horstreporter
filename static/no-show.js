@@ -48,6 +48,7 @@ const TEXT = {
         to: (code) => (['CAR'].includes(code) ? `the ${WSPR_REGION_NAMES[code]}` : TEXT.en.region(code)),
         works: (band, r, live) => `${band} to ${r} works now (${live} reports). Go there.`,
         next: (band, r, at, storm) => `${band} to ${r} usually opens at about ${at}${storm ? ', if the storm lets it' : ''}.`,
+        judged: { likely: 'It will probably open today.', doubtful: 'Today I doubt it.' },
         noAlmanac: 'I know no path that works now, and I cannot look up the next opening.',
         nothing: 'I know no path that works now and no opening in the next hours. Go to bed.',
         blind: {
@@ -86,6 +87,7 @@ const TEXT = {
         to: (code) => (['CAR', 'AN'].includes(code) ? `in die ${REGIONS_DE[code]}` : `nach ${TEXT.de.region(code)}`),
         works: (band, r, live) => `${band} ${r} geht jetzt (${live} Meldungen). Ab dahin.`,
         next: (band, r, at, storm) => `${band} ${r} öffnet meist gegen ${at}${storm ? ', falls der Sturm es zulässt' : ''}.`,
+        judged: { likely: 'Heute klappt das wahrscheinlich.', doubtful: 'Heute habe ich da Zweifel.' },
         noAlmanac: 'Ich kenne keinen Weg, der jetzt geht. Die nächste Öffnung kann ich gerade nicht nachsehen.',
         nothing: 'Ich kenne keinen Weg, der jetzt geht, und keine Öffnung in den nächsten Stunden. Geh ins Bett.',
         blind: {
@@ -170,7 +172,10 @@ export function noShowSection(data, lang, bandNamed = false) {
         const w = data.works_now;
         const n = data.next_opening;
         if (w) outro.push(t.works(w.band, t.to(w.region), w.live));
-        else if (n) outro.push(t.next(n.band, t.to(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
+        else if (n) {
+            outro.push(t.next(n.band, t.to(n.region), clock(data.generated_at + n.starts_in_min * 60, t), active));
+            if (t.judged[n.judgment]) outro.push(t.judged[n.judgment]);
+        }
         else if (!bandNamed) outro.push(data.openings_unknown ? t.noAlmanac : t.nothing);
     }
     return { title: t.titles[data.state], lines, missing, outro, source: active || recovery ? t.source : '', sourceName: (active ? storm.source : recovery?.source) || '' };

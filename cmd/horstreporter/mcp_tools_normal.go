@@ -852,6 +852,15 @@ type mcpTodayRow struct {
 	Expected    *float64 `json:"expected,omitempty"`
 	VsNormal    *float64 `json:"vs_normal,omitempty"`
 	OpenNow     bool     `json:"open_now"`
+	// The facts and the judgment of today, as in the web list; absent without
+	// usable facts. BandVsNormal is the whole band, VsNormal this path.
+	State          string   `json:"state,omitempty"`
+	BandVsNormal   *float64 `json:"band_vs_normal,omitempty"`
+	DaysOnTime     *int     `json:"days_on_time,omitempty"`
+	DaysEndedEarly *int     `json:"days_ended_early,omitempty"`
+	PathWeak       *bool    `json:"path_weak,omitempty"`
+	Judgment       string   `json:"judgment,omitempty"`
+	Reason         string   `json:"no_judgment_reason,omitempty"`
 }
 
 type mcpExtraPath struct {
@@ -868,6 +877,22 @@ type mcpTodayOut struct {
 	Openings []mcpTodayRow  `json:"openings"`
 	Unusual  []mcpExtraPath `json:"open_now_not_usual"`
 	Warnings []string       `json:"warnings,omitempty"`
+}
+
+// mcpNoFactsWarning says why the answer has no facts of today, "" when it has.
+func mcpNoFactsWarning(facts *almanacFactsInfo) string {
+	if facts == nil || facts.Status == almanacFactsOK {
+		return ""
+	}
+	why := map[string]string{
+		almanacFactsPending:      "the 14-day history is still being read; ask again in some seconds",
+		almanacFactsFeedLate:     fmt.Sprintf("the PSKReporter feed is %d minutes late", (facts.FeedLagSeconds+30)/60),
+		almanacFactsFeedLow:      "the PSKReporter feed brings far fewer reports than usual worldwide",
+		almanacFactsHistory:      "the 14-day history cannot be read",
+		almanacFactsShortHistory: "there are fewer than 10 usable days of history",
+		almanacFactsRestart:      "the server started a short time ago, and the last 30 minutes are not complete",
+	}[facts.Status]
+	return "no state and no judgment of today: " + why
 }
 
 func mcpTodayVsTypical(ctx context.Context, in mcpTodayIn) (mcpTodayOut, error) {
@@ -893,6 +918,7 @@ func mcpTodayVsTypical(ctx context.Context, in mcpTodayIn) (mcpTodayOut, error) 
 		if in.MinSNR != nil {
 			q.Set("min_snr", strconv.Itoa(*in.MinSNR))
 		}
+		almanacSvc.awaitFacts(qth, in.MinSNR, noShowHistoryWait)
 		alm, e1 = callAPI[almanacResponse](ctx, almanacHandler, "/api/almanac", q)
 	}()
 	go func() {
@@ -915,6 +941,11 @@ func mcpTodayVsTypical(ctx context.Context, in mcpTodayIn) (mcpTodayOut, error) 
 			cells[c.Band+"|"+c.Region] = c
 		}
 	}
+	if w := mcpNoFactsWarning(alm.Facts); w != "" {
+		out.Warnings = append(out.Warnings, w)
+	} else if in.MinSNR != nil {
+		out.Warnings = append(out.Warnings, "judgment, days_on_time, days_ended_early, path_weak and band_vs_normal count all reports, not only those at or above min_snr: likely means that the path opens, not that signals reach min_snr")
+	}
 	ongoing := map[string]bool{}
 	for _, a := range alm.Agenda {
 		if a.Status != "ongoing" && a.StartsInMin > hours*60 {
@@ -935,6 +966,13 @@ func mcpTodayVsTypical(ctx context.Context, in mcpTodayIn) (mcpTodayOut, error) 
 				row.Expected = ptrF(r1(*c.Expected))
 			}
 		}
+		if t := a.Today; t != nil {
+			// The state judges the same reports as the web list does.
+			row.OpenNow = t.State == almanacStateOpen
+			row.State, row.BandVsNormal, row.PathWeak = t.State, t.BandFactor, t.PathWeak
+			row.DaysOnTime, row.DaysEndedEarly = t.DaysOnTime, t.DaysEndedEarly
+			row.Judgment, row.Reason = t.Judgment, t.Reason
+		}
 		if a.Status == "ongoing" {
 			ongoing[a.Band+"|"+a.Region] = true
 			if row.Live == nil {
@@ -954,11 +992,35 @@ func mcpTodayVsTypical(ctx context.Context, in mcpTodayIn) (mcpTodayOut, error) 
 	if len(out.Unusual) > 10 {
 		out.Unusual = out.Unusual[:10]
 	}
-	out.Summary = todaySummary(qth, out)
+	out.Summary = todaySummary(qth, out, in.MinSNR != nil)
 	return out, nil
 }
 
-func todaySummary(qth string, out mcpTodayOut) string {
+// todayWords are the state and the judgment of a row in words. floored: the
+// request has a minimum SNR, which the judgment does not use.
+func todayWords(r mcpTodayRow, floored bool) []string {
+	var out []string
+	switch {
+	case r.State == almanacStateOpen && r.Status == almanacStatusOngoing:
+		out = append(out, "open now")
+	case r.State == almanacStateOpen:
+		out = append(out, "already open")
+	case r.State == almanacStateOpenEarlier:
+		out = append(out, "closed now, open earlier today")
+	case r.State == almanacStateNotOpen && r.Status == almanacStatusOngoing:
+		out = append(out, "not open today")
+	}
+	words := map[string]string{almanacLikely: "likely today", almanacDoubtful: "doubtful today", almanacMayEndEarly: "may end early"}[r.Judgment]
+	if words != "" && floored {
+		words += " (any signal)"
+	}
+	if words != "" {
+		out = append(out, words)
+	}
+	return out
+}
+
+func todaySummary(qth string, out mcpTodayOut, floored bool) string {
 	var now, next []string
 	for _, r := range out.Openings {
 		if r.Status == "ongoing" {
@@ -966,12 +1028,19 @@ func todaySummary(qth string, out mcpTodayOut) string {
 			switch {
 			case r.VsNormal != nil:
 				s += ", now " + fmtRatio(*r.VsNormal) + " normal"
-			case r.Live != nil && *r.Live == 0:
+			case r.State == "" && r.Live != nil && *r.Live == 0:
 				s += ", silent now"
+			}
+			for _, w := range todayWords(r, floored) {
+				s += ", " + w
 			}
 			now = append(now, s+")")
 		} else if len(next) < 3 {
-			next = append(next, fmt.Sprintf("%s %s at %s UTC", r.Band, r.Region, r.Start))
+			s := fmt.Sprintf("%s %s at %s UTC", r.Band, r.Region, r.Start)
+			if w := todayWords(r, floored); len(w) > 0 {
+				s += " (" + strings.Join(w, ", ") + ")"
+			}
+			next = append(next, s)
 		}
 	}
 	var sb strings.Builder
@@ -1284,7 +1353,7 @@ func registerMCPNormalTools(s *mcp.Server) {
 		"One ranked list of what is out of the ordinary now: surprise openings, DX surges, rising bands, path surges (z-score), busy bands, usually-open paths that are silent, and quiet or weak bands. When a band item has a meaning, vs_normal compares the reports per station (per_station) or all reports (all_reports). A magnetic storm, the days after one, and usual paths that are missing on several lower bands come first; no_show has the details, and its paths.status says when the feed is too poor to judge. Start here for 'anything worth getting on the air for?'.",
 		mcpWhatsUnusual)
 	mcpAddTool(s, "today_vs_typical", "Today vs a typical day",
-		"The paths that are usually open at this hour or open within the next hours (30-day almanac, 'n of m days'), each with how it is doing right now vs its normal, plus paths open now that are not usually open.",
+		"The paths that are usually open at this hour or open within the next hours (30-day almanac, 'n of m days'), each with how it is doing right now vs its normal, plus paths open now that are not usually open. state says what is true today: open, open_earlier (closed now, but open since the usual start) or not_open. judgment is likely or doubtful for an opening that starts within 2 hours, and may_end_early for an open path; it comes from the last 5 days (days_on_time, days_ended_early) and from the band now (band_vs_normal) or the path now (path_weak). Without a judgment, no_judgment_reason says why: do not make your own. With min_snr, state counts only the reports at or above it; the judgment still counts all reports. Without usable facts of today these fields are missing and warnings says why.",
 		mcpTodayVsTypical)
 	mcpAddTool(s, "band_timeline", "One band: last hour vs the normal day",
 		"For one band (optionally one region): the last hour in 5-minute bins, the normal 48 half-hour curve of the UTC day, how the last 30 minutes compare with the normal for this half hour, and when the band normally peaks.",

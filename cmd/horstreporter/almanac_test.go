@@ -659,7 +659,7 @@ func TestAlmanacWindowsUnknownNotUsual(t *testing.T) {
 func TestAlmanacAgendaUpcomingAndOpenToday(t *testing.T) {
 	typ := &almanacTypical{Lanes: []almanacLane{usualLane(slotRange(26, 35), 24, 30)}}
 	nowMin := 12*60 + 30
-	ag := almanacAgenda(typ, nil, nowMin)
+	ag := almanacAgenda(typ, nil, int64(nowMin)*60, nil)
 	if len(ag) != 1 {
 		t.Fatalf("agenda = %+v", ag)
 	}
@@ -672,17 +672,17 @@ func TestAlmanacAgendaUpcomingAndOpenToday(t *testing.T) {
 	}
 	today := &almanacToday{}
 	today.set(typ.Lanes[0].Band, typ.Lanes[0].Region, 25, 3) // current slot
-	ag = almanacAgenda(typ, today, nowMin)
+	ag = almanacAgenda(typ, today, int64(nowMin)*60, nil)
 	if !ag[0].OpenToday {
 		t.Fatalf("today slot 25 ≥ k should mark open today")
 	}
 	// Ongoing at 14:00.
-	ag = almanacAgenda(typ, nil, 14*60)
+	ag = almanacAgenda(typ, nil, 14*60*60, nil)
 	if ag[0].Status != "ongoing" || ag[0].StartsInMin != 0 {
 		t.Fatalf("at 14:00: %+v", ag[0])
 	}
 	// Starting more than 12 h ahead is not listed: at 00:30 the window starts in 12.5 h.
-	if ag = almanacAgenda(typ, nil, 30); len(ag) != 0 {
+	if ag = almanacAgenda(typ, nil, 30*60, nil); len(ag) != 0 {
 		t.Fatalf("12.5 h ahead listed: %+v", ag)
 	}
 }

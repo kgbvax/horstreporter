@@ -142,7 +142,7 @@ func TestAlmanacPreliminaryCellsAndAgenda(t *testing.T) {
 	if l.unknown(21) || l.usual(21) {
 		t.Fatalf("slot 21 (0/3) must be known (closed)")
 	}
-	ag := almanacAgenda(typ, nil, 9*60) // 09:00 UTC: slot 20 (10:00) starts in 60 min
+	ag := almanacAgenda(typ, nil, 9*60*60, nil) // 09:00 UTC: slot 20 (10:00) starts in 60 min
 	found := false
 	for _, e := range ag {
 		if e.Band == "20m" && e.Region == "NA" && e.StartSlot == 20 && e.PeakN == 3 && e.PeakM == 3 {
@@ -158,7 +158,7 @@ func TestAlmanacPreliminaryCellsAndAgenda(t *testing.T) {
 	for i := range full.Lanes {
 		full.Lanes[i].MMin = almanacMinActiveDays30
 	}
-	if len(almanacAgenda(&full, nil, 9*60)) != 0 {
+	if len(almanacAgenda(&full, nil, 9*60*60, nil)) != 0 {
 		t.Fatalf("full M_min must leave the agenda empty")
 	}
 }
