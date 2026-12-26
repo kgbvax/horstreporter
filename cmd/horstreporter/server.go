@@ -540,6 +540,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 			BaselineFlushFailStreak: baseStreak,
 			AlmanacFold:             almanacFoldStats(dxBaseline.Store()),
 			AlmanacSNRBackfill:      almanacSNRBackfillState.stats(),
+			AlmanacRecord:           almanacRecordRepairState.stats(),
 		}
 	}
 
@@ -583,6 +584,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 		StreamResumeFull     int64                 `json:"stream_resume_full_total"`
 		Postgres             *postgresStatsBlock   `json:"postgres,omitempty"`
 		PropIntel            *propIntelStatsBlock  `json:"prop_intel"`
+		RecordCopy           *recordCopyStatsBlock `json:"record_copy,omitempty"`
 	}{
 		ActiveConnections:    numClients,
 		HistorySize:          historySize,
@@ -627,6 +629,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 			Errors:         propIntelErrs,
 			SurgesDetected: propIntelSurges,
 		},
+		RecordCopy: recordCopyStats(recordCopyStatusPath, time.Now()),
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -707,6 +710,9 @@ type postgresStatsBlock struct {
 	// AlmanacSNRBackfill is the one-off SNR backfill's status (null when
 	// -almanac-snr-backfill=false).
 	AlmanacSNRBackfill *almanacSNRBackfillStatsBlock `json:"almanac_snr_backfill"`
+	// AlmanacRecord is the repair of the days with cut-off counts (null when
+	// -almanac-record-repair=false).
+	AlmanacRecord *almanacRecordStats `json:"almanac_record"`
 }
 
 // almanacFoldStatsBlock is postgres.almanac_fold in /api/stats. A watermark

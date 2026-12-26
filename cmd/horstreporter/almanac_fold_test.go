@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -77,6 +78,8 @@ type fakeAlmanacFoldStore struct {
 	state   fakeAlmanacState
 	failDay int64 // foldDay(failDay) fails after writing the segments
 	calls   []int64
+	// repairable is what oldestRepairable finds (ascending).
+	repairable []int64
 	// SNR collection start (almanacSNRSinceKey); days before it are streamed
 	// with zero SNR counters, like almanacFoldStreamSQL.
 	snrSince    int64
@@ -131,9 +134,9 @@ func (f *fakeAlmanacFoldStore) foldDay(_ context.Context, day int64) (int64, err
 		}
 		fold.add(r)
 	}
-	for k, seg := range fold.Segments {
+	for k, cells := range fold.Segments {
 		sk := fakeSeasonKey{k.Grid4, k.Band, k.Region, fold.YearMonth}
-		row, _, err := almanacFoldRow(tx.counts[sk], fold.DayOfMonth, seg, fold.Hist[k])
+		row, _, err := almanacFoldRow(tx.counts[sk], fold.DayOfMonth, cells)
 		if err != nil {
 			return 0, err
 		}
@@ -160,6 +163,15 @@ func (f *fakeAlmanacFoldStore) foldDay(_ context.Context, day int64) (int64, err
 	}
 	f.state = tx
 	return day, nil
+}
+
+func (f *fakeAlmanacFoldStore) oldestRepairable(_ context.Context, from, below int64, skip func(int64) bool) (int64, bool, error) {
+	for _, d := range f.repairable {
+		if d >= from && d < below && !skip(d) {
+			return d, true, nil
+		}
+	}
+	return 0, false, nil
 }
 
 func (f *fakeAlmanacFoldStore) forceAdvance(_ context.Context, newWatermark int64, reason string) (int64, error) {
@@ -256,20 +268,20 @@ func TestAlmanacDayFoldBuilder(t *testing.T) {
 	}
 	f.add(dailyRow("JO32", "20m", "NA", 30, 7))
 	f.add(dailyRow("JO32", "20m", "NA", 31, 300))
-	f.add(dailyRow("JO32", "20m", "NA", 31, 1)) // saturates, never wraps
+	f.add(dailyRow("JO32", "20m", "NA", 31, 1))
 	f.add(dailyRow("JO32", "40m", "EU", 2, 3))
-	f.add(dailyRow("JO33", "20m", "SA", 47, math.MaxInt64))
-	f.add(dailyRow("JO33", "20m", "SA", 48, 5))  // invalid slot ignored
-	f.add(dailyRow("JO33", "20m", "SA", -1, 5))  // invalid slot ignored
-	f.add(dailyRow("JO33", "20m", "SA", 10, 0))  // zero ignored
-	f.add(dailyRow("JO33", "20m", "SA", 11, -4)) // negative ignored
+	f.add(dailyRow("JO33", "20m", "SA", 47, math.MaxInt64)) // saturates, never wraps
+	f.add(dailyRow("JO33", "20m", "SA", 48, 5))             // invalid slot ignored
+	f.add(dailyRow("JO33", "20m", "SA", -1, 5))             // invalid slot ignored
+	f.add(dailyRow("JO33", "20m", "SA", 10, 0))             // zero ignored
+	f.add(dailyRow("JO33", "20m", "SA", 11, -4))            // negative ignored
 
-	seg := f.Segments[almanacSegKey{"JO32", "20m", "NA"}]
-	if seg == nil || seg[30] != 7 || seg[31] != 255 {
-		t.Fatalf("JO32/20m/NA segment = %v", seg)
+	off := almanacSegmentOffset(14)
+	if got, want := f.Segments[almanacSegKey{"JO32", "20m", "NA"}], []almanacCell{{Pos: off + 30, Count: 7}, {Pos: off + 31, Count: 301}}; !slices.Equal(got, want) {
+		t.Fatalf("JO32/20m/NA cells = %v, want %v", got, want)
 	}
-	if got := f.Segments[almanacSegKey{"JO33", "20m", "SA"}]; got == nil || got[47] != 255 || got[10] != 0 || got[11] != 0 {
-		t.Fatalf("JO33 segment = %v", got)
+	if got, want := f.Segments[almanacSegKey{"JO33", "20m", "SA"}], []almanacCell{{Pos: off + 47, Count: math.MaxUint32}}; !slices.Equal(got, want) {
+		t.Fatalf("JO33 cells = %v", got)
 	}
 	if len(f.Segments) != 3 {
 		t.Fatalf("segments = %d, want 3", len(f.Segments))
@@ -295,14 +307,6 @@ func TestAlmanacDayFoldBuilder(t *testing.T) {
 	}
 	if almanacSeasonCountsLen != 31*48 {
 		t.Fatalf("counts length = %d, want 1488", almanacSeasonCountsLen)
-	}
-}
-
-func TestAlmanacCountCap(t *testing.T) {
-	f := newAlmanacDayFold(almanacTestToday() - 2)
-	f.add(dailyRow("JO32", "20m", "NA", 5, 300))
-	if got := f.Segments[almanacSegKey{"JO32", "20m", "NA"}][5]; got != 255 {
-		t.Fatalf("a count of 300 is stored as %d, want 255", got)
 	}
 }
 
@@ -1073,6 +1077,37 @@ func TestAlmanacPrewarmTolerant(t *testing.T) {
 	almanacPrewarmHook([]string{"JO32"})()
 }
 
+// TestPruneWaitsForRepair: a folded day whose complete counts are only in the
+// daily table is not pruned, for a bounded time and not on a full disk.
+func TestPruneWaitsForRepair(t *testing.T) {
+	today := almanacTestToday()
+	cutoff := today - 45
+	for name, tc := range map[string]struct {
+		repairable []int64
+		disk       float64
+		repair     *almanacRecordRepair
+		want       int64
+	}{
+		"all repaired":      {nil, 0.5, &almanacRecordRepair{}, cutoff},
+		"not repaired":      {[]int64{cutoff - 3, cutoff - 1, cutoff + 5}, 0.85, &almanacRecordRepair{}, cutoff - 3},
+		"given up":          {[]int64{cutoff - 3, cutoff - 1}, 0.85, &almanacRecordRepair{skipped: map[int64]bool{cutoff - 3: true}}, cutoff - 1},
+		"repair is off":     {[]int64{cutoff - 3}, 0.5, nil, cutoff},
+		"only younger days": {[]int64{cutoff, cutoff + 1}, 0.5, &almanacRecordRepair{}, cutoff},
+		"held too long":     {[]int64{cutoff - almanacRepairHoldDays - 1}, 0.5, &almanacRecordRepair{}, cutoff},
+		"disk full":         {[]int64{cutoff - 1}, 0.97, &almanacRecordRepair{}, cutoff},
+	} {
+		st := newFakeAlmanacFoldStore()
+		st.state.watermark, st.state.hasWatermark = today-2, true
+		st.repairable = tc.repairable
+		f := newTestAlmanacFolder(st, finalFlush(today))
+		f.diskProbe = func(string) (float64, error) { return tc.disk, nil }
+		f.repair = tc.repair
+		if got, err := f.pruneCutoff(context.Background(), cutoff); err != nil || got != tc.want {
+			t.Errorf("%s: cutoff %d (%v), want %d", name, got-cutoff, err, tc.want-cutoff)
+		}
+	}
+}
+
 // foldActive is the day's active (grid, band) set: the distinct (Grid4, Band)
 // of the segment keys, as almanacFoldActivitySQL derives it.
 func foldActive(f *almanacDayFold) map[almanacGridBand]struct{} {
@@ -1083,9 +1118,8 @@ func foldActive(f *almanacDayFold) map[almanacGridBand]struct{} {
 	return out
 }
 
-// TestPruneRegionBaselinesGateFailure: a gate error skips only the dx
-// table (never pruned ungated), still prunes the other two, and bumps the
-// streak; a gate success resets it. ERROR escalation fires at 3, then every
+// TestPruneRegionBaselinesGateFailure: a gate error skips the table
+// (never pruned ungated) and bumps the streak; a gate success resets it. ERROR escalation fires at 3, then every
 // 24 further failures.
 func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 	var streak atomic.Int64
@@ -1097,15 +1131,12 @@ func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 	gateErr := func() (int64, error) { return 0, errors.New("injected gate failure") }
 	for i := 1; i <= 3; i++ {
 		pruned = map[string]int64{}
-		n, err := pruneRegionBaselinesGated(100, gateErr, prune, &streak)
-		if err != nil || n != 2 {
-			t.Fatalf("run %d: n=%d err=%v, want 2 nil", i, n, err)
+		n, err := pruneRegionBaselinesGated(gateErr, prune, &streak)
+		if err != nil || n != 0 {
+			t.Fatalf("run %d: n=%d err=%v, want 0 nil", i, n, err)
 		}
-		if _, ok := pruned["dx_region_baseline_daily"]; ok {
-			t.Fatalf("run %d: dx table pruned despite gate failure", i)
-		}
-		if pruned["wspr_region_baseline_daily"] != 100 || pruned["prop_region_baseline_daily"] != 100 {
-			t.Fatalf("run %d: other tables = %v", i, pruned)
+		if len(pruned) != 0 {
+			t.Fatalf("run %d: pruned despite gate failure: %v", i, pruned)
 		}
 		if got := streak.Load(); got != int64(i) {
 			t.Fatalf("run %d: streak = %d", i, got)
@@ -1113,8 +1144,8 @@ func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 	}
 
 	pruned = map[string]int64{}
-	n, err := pruneRegionBaselinesGated(100, func() (int64, error) { return 93, nil }, prune, &streak)
-	if err != nil || n != 3 {
+	n, err := pruneRegionBaselinesGated(func() (int64, error) { return 93, nil }, prune, &streak)
+	if err != nil || n != 1 || len(pruned) != 1 { // the wspr_ and prop_ tables are kept for good
 		t.Fatalf("gate ok: n=%d err=%v", n, err)
 	}
 	if pruned["dx_region_baseline_daily"] != 93 {

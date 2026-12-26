@@ -290,9 +290,9 @@ func (f *fakeAlmanacFoldStore) refoldDay(_ context.Context, day int64, withSNR b
 		}
 		fold.add(r)
 	}
-	for k, seg := range fold.Segments {
+	for k, cells := range fold.Segments {
 		sk := fakeSeasonKey{k.Grid4, k.Band, k.Region, fold.YearMonth}
-		row, _ := almanacSparseReplaceDay(tx.counts[sk], fold.DayOfMonth, seg, fold.Hist[k])
+		row, _ := almanacSparseReplaceDay(tx.counts[sk], fold.DayOfMonth, cells)
 		tx.counts[sk] = row
 	}
 	if day == f.failDay {

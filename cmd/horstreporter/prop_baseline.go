@@ -446,7 +446,8 @@ func (e *propBaselineEngine) FlushPending(ctx context.Context) (int, error) {
 }
 
 // ensurePropRegionBaseline creates the prop_region_baseline_daily table and
-// seeds it once from the existing WSPR climatology table (idempotent).
+// seeds it from the WSPR climatology table (idempotent): everything the first
+// time, later only the newest days, because both tables are kept for good.
 // The day_index-leading index mirrors idx_wspr_region_baseline_daily_day_index —
 // both the stats reader (WHERE day_index BETWEEN …) and the prune
 // (WHERE day_index < cutoff) need it; the PK's suffix position is unusable.
@@ -469,6 +470,7 @@ func (s *dxPostgresStore) ensurePropRegionBaseline(ctx context.Context) error {
 		INSERT INTO prop_region_baseline_daily (band, source, slot_of_day, region, day_index, spot_count)
 		SELECT band, 'wspr', slot_of_day, region, day_index, spot_count
 		FROM wspr_region_baseline_daily
+		WHERE day_index >= COALESCE((SELECT max(day_index) - 2 FROM prop_region_baseline_daily WHERE source = 'wspr'), 0)
 		ON CONFLICT DO NOTHING;
 	`)
 	return err

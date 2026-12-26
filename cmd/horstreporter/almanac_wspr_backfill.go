@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -179,7 +181,7 @@ func almanacWSPRRegion(grid4 string) string {
 const almanacWSPRSlotExpr = "intDiv(toUnixTimestamp(time) % 86400, 1800)"
 
 // almanacWSPRSNRBinsExpr is the per-group SNR histogram (KTD13) in the
-// almanacSNRHist bins: [<−20], [−20,−15), [−15,−10), [−10,−5), [−5,0), [≥0].
+// The almanacSNRTierFloors bins: [<−20], [−20,−15), [−15,−10), [−10,−5), [−5,0), [≥0].
 const almanacWSPRSNRBinsExpr = "[toUInt32(countIf(snr < -20)), toUInt32(countIf(snr >= -20 AND snr < -15)), " +
 	"toUInt32(countIf(snr >= -15 AND snr < -10)), toUInt32(countIf(snr >= -10 AND snr < -5)), " +
 	"toUInt32(countIf(snr >= -5 AND snr < 0)), toUInt32(countIf(snr >= 0))] AS h"
@@ -224,7 +226,7 @@ func (n *almanacWSPRInt) UnmarshalJSON(b []byte) error {
 }
 
 // almanacWSPRAggRow is one JSONEachRow line of either query (the global query
-// leaves band/rx4/tx4/h empty). H is the SNR histogram (almanacSNRHist bins).
+// leaves band/rx4/tx4/h empty). H is the SNR histogram (almanacSNRTierFloors bins).
 type almanacWSPRAggRow struct {
 	Slot almanacWSPRInt   `json:"slot"`
 	Band almanacWSPRInt   `json:"band"`
@@ -364,11 +366,8 @@ type almanacWSPRMonth struct {
 	LastDay   int64
 	// Ring is the area's r=2 grid4 set: the DELETE scope of the commit.
 	Ring []string
-	// Counts is the dense month grid per key, sparse-encoded on commit; Hist
-	// the matching SNR bin sums (KTD13; absent key = no SNR data), kept wide
-	// so a cell is scaled once, from its full sums (hist).
-	Counts   map[almanacSegKey]*[almanacSeasonCountsLen]byte
-	Hist     map[almanacSegKey]*[almanacSeasonCountsLen][almanacSNRBins]uint16
+	// Cells holds the non-empty cells per key; encoded on commit.
+	Cells    map[almanacSegKey]map[int]*almanacCell // by cell position
 	Activity map[almanacGridBand]uint32
 	// IngestTotals is nil when this month's WSPR ingest totals were already
 	// committed (by another area); otherwise it replaces the month's totals.
@@ -387,8 +386,7 @@ func newAlmanacWSPRMonth(area string, ring []string, ym int, withIngest bool) *a
 		FirstDay:      first,
 		LastDay:       last,
 		Ring:          ring,
-		Counts:        make(map[almanacSegKey]*[almanacSeasonCountsLen]byte, 256),
-		Hist:          make(map[almanacSegKey]*[almanacSeasonCountsLen][almanacSNRBins]uint16, 256),
+		Cells:         make(map[almanacSegKey]map[int]*almanacCell, 256),
 		Activity:      make(map[almanacGridBand]uint32, 64),
 		DoneKey:       almanacWSPRMonthDoneKey(area, ym),
 		IngestDoneKey: almanacWSPRIngestDoneKey(ym),
@@ -434,42 +432,31 @@ func (m *almanacWSPRMonth) emit(day int64, slot int, band, near4, far4 string, c
 	}
 	dom := int(day-m.FirstDay) + 1
 	k := almanacSegKey{Grid4: near4, Band: band, Region: reg}
-	counts := m.Counts[k]
-	if counts == nil {
-		counts = new([almanacSeasonCountsLen]byte)
-		m.Counts[k] = counts
+	cells := m.Cells[k]
+	if cells == nil {
+		cells = map[int]*almanacCell{}
+		m.Cells[k] = cells
 	}
-	satAdd8(&counts[almanacSegmentOffset(dom)+slot], c)
-	if *h != ([almanacSNRBins]int64{}) {
-		hist := m.Hist[k]
-		if hist == nil {
-			hist = new([almanacSeasonCountsLen][almanacSNRBins]uint16)
-			m.Hist[k] = hist
-		}
-		cell := &hist[almanacSegmentOffset(dom)+slot]
-		for b, n := range h {
-			satAdd16(&cell[b], n)
-		}
+	pos := almanacSegmentOffset(dom) + slot
+	cell := cells[pos]
+	if cell == nil {
+		cell = &almanacCell{Pos: pos}
+		cells[pos] = cell
+	}
+	satAdd32(&cell.Count, c)
+	for b, n := range h {
+		satAdd32(&cell.Bins[b], n)
 	}
 	m.Activity[almanacGridBand{Grid: near4, Band: band}] |= 1 << uint(dom-1)
 }
 
-// hist is key k's SNR histograms as stored (each cell scaled from its bin
-// sums by almanacSNRHistScale); nil without SNR data.
-func (m *almanacWSPRMonth) hist(k almanacSegKey) *[almanacSeasonCountsLen]almanacSNRHist {
-	wide := m.Hist[k]
-	if wide == nil {
-		return nil
+// encode is key k's row as stored.
+func (m *almanacWSPRMonth) encode(k almanacSegKey) []byte {
+	cells := make([]almanacCell, 0, len(m.Cells[k]))
+	for _, pos := range slices.Sorted(maps.Keys(m.Cells[k])) {
+		cells = append(cells, *m.Cells[k][pos])
 	}
-	out := new([almanacSeasonCountsLen]almanacSNRHist)
-	for pos := range wide {
-		var bins [almanacSNRBins]int64
-		for b, n := range wide[pos] {
-			bins[b] = int64(n)
-		}
-		out[pos] = almanacSNRHistScale(&bins)
-	}
-	return out
+	return almanacSparseEncodeCells(cells)
 }
 
 // addIngest adds a global per-slot count in the region-key unit: a spot with
@@ -583,7 +570,7 @@ func (b *almanacWSPRBackfill) run(ctx context.Context) error {
 			if err := b.store.commitMonth(ctx, m); err != nil {
 				return fmt.Errorf("almanac WSPR backfill commit %s %d: %w", area, ym, err)
 			}
-			logInfo("almanac WSPR backfill: %s %d committed (%d seasonal rows)", area, ym, len(m.Counts))
+			logInfo("almanac WSPR backfill: %s %d committed (%d seasonal rows)", area, ym, len(m.Cells))
 		}
 	}
 	return nil
@@ -779,10 +766,10 @@ func (p *pgAlmanacWSPRBackfillStore) commitMonth(ctx context.Context, m *almanac
 		almanacSeasonLayerWSPR, m.YearMonth, m.Ring); err != nil {
 		return err
 	}
-	if len(m.Counts) > 0 {
-		rows := make([][]any, 0, len(m.Counts))
-		for k, c := range m.Counts {
-			rows = append(rows, []any{k.Grid4, k.Band, k.Region, int32(m.YearMonth), almanacSeasonLayerWSPR, almanacSparseEncode(c, m.hist(k))})
+	if len(m.Cells) > 0 {
+		rows := make([][]any, 0, len(m.Cells))
+		for k := range m.Cells {
+			rows = append(rows, []any{k.Grid4, k.Band, k.Region, int32(m.YearMonth), almanacSeasonLayerWSPR, m.encode(k)})
 		}
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"almanac_season_counts"},
 			[]string{"grid4", "band", "region", "year_month", "layer", "counts"}, pgx.CopyFromRows(rows)); err != nil {

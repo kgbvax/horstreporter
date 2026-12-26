@@ -126,10 +126,9 @@ Run this before enabling the fold. It needs no new tables.
 4. SNR histograms (encoding v2, plan KTD13; target ≤ 3.5 GB/year). Since the
    SNR share release every cell also stores a mask byte plus one byte per
    non-empty SNR bin ([<−20], [−20,−15), [−15,−10), [−10,−5), [−5,0),
-   [≥0] dB; a cell with a bin above 255 stores all six scaled by 255/max,
-   so the shares between the bins stay right), so `bytes/cell ≈ varint(gap) + 2 + bins`. Unit-test
-   estimate (`TestAlmanacSparseV2SizingEstimate`, 95-cell row, 2.5 bins/cell
-   avg): +308 B/row (3.24 B/cell) → ≈2.9 GB/year incl. the v1 baseline above.
+   [≥0] dB; in v2 a cell with a bin above 255 stores all six scaled by 255/max,
+   in v3 they are complete), so `bytes/cell ≈ varint(gap) + 2 + bins`. Estimate
+   (95-cell row, 2.5 bins/cell avg): +308 B/row (3.24 B/cell) → ≈2.9 GB/year incl. the v1 baseline above.
    Cells before the SNR start (and DX-cluster-only cells) cost +1 B (mask 0).
    Once the SNR columns have filled for a few days, measure the real bin
    count (run with `:lo` ≥ the `almanac_snr_since_day` value):
@@ -246,37 +245,9 @@ up to 64 days per tick, which covers the whole ~33-day backlog.
   SELECT day_index, reason, to_timestamp(recorded_at) FROM almanac_lost_days ORDER BY day_index;
   ```
 
-- [ ] For 3 folded but not yet pruned days (e.g. today−3, today−4, today−5),
-  the per-(day, grid4) sums from the seasonal record equal those from the
-  daily table, with each cell capped at 255. Run once per day `:d` with its
-  `:ym` (yyyymm) and `:dom`:
-
-  ```bash
-  D=$((TODAY-3)); YM=$(date -u -d @$((D*86400)) +%Y%m); DOM=$(date -u -d @$((D*86400)) +%-d)
-  psql dxdata -v d=$D -v ym=$YM -v dom=$DOM -f integrity.sql
-  ```
-
-  ```sql
-  -- integrity.sql
-  WITH daily AS (
-    SELECT target_grid4 AS grid4, sum(LEAST(spot_count, 255)) AS s
-    FROM dx_region_baseline_daily
-    WHERE day_index = :d
-    GROUP BY 1
-  ), season AS (
-    SELECT grid4, sum(get_byte(counts, (:dom - 1) * 48 + i)) AS s
-    FROM almanac_season_counts, generate_series(0, 47) i
-    WHERE year_month = :ym AND layer = 'pskr'
-    GROUP BY 1
-  )
-  SELECT count(*) FILTER (WHERE daily.s IS DISTINCT FROM season.s AND COALESCE(season.s, 0) + COALESCE(daily.s, 0) > 0) AS mismatched_grids,
-         count(*) AS grids,
-         sum(daily.s) AS daily_total, sum(season.s) AS season_total
-  FROM daily FULL OUTER JOIN season USING (grid4);
-  ```
-
-  Expected: `mismatched_grids = 0`. A grid with nothing on day `:d` still has
-  a season row (zeros for that day) and compares as 0.
+- [ ] Each folded day after the release of encoding v3 is in
+  `almanac_complete_days`. The fold writes the row only after it read the
+  stored rows back and compared their sums with the daily table.
 
 - [ ] Ingest totals for a post-deploy day match the daily per-slot sums:
 
@@ -295,6 +266,10 @@ up to 64 days per tick, which covers the whole ~33-day backlog.
 Set `-almanac-fold-enable=false` in `ARGS` and redeploy. The fold stops and
 the `dx_region_baseline_daily` prune is ungated again. The new tables stay;
 never drop them and never make them UNLOGGED.
+
+**Encoding v3 (complete counts):** a binary that knows v2 only refuses to fold
+into v3 rows and leaves them as they are. Read "Go back to an older version" in
+`permanent-record-copies.md` before a rollback.
 
 **After the SNR share release (sparse encoding v2), never run a pre-v2 binary
 with the fold enabled.** An older binary reads version-2 rows as malformed,

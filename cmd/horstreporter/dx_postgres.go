@@ -757,8 +757,15 @@ func initSchemaStmts() []string {
 			count BIGINT NOT NULL,
 			PRIMARY KEY (cluster_anchor, band, slot_of_day, distance_tier, snr_tier)
 		);`,
-		`ALTER TABLE dx_baseline_global DROP COLUMN IF EXISTS sum_distance;`,
-		`ALTER TABLE dx_baseline_global DROP COLUMN IF EXISTS sum_snr;`,
+		// Only when a column exists: the ALTER waits for every reader of the
+		// table, and a copy of the permanent tables reads it for minutes.
+		`DO $$ BEGIN
+			IF EXISTS (SELECT 1 FROM information_schema.columns
+			           WHERE table_schema = current_schema() AND table_name = 'dx_baseline_global'
+			             AND column_name IN ('sum_distance', 'sum_snr')) THEN
+				ALTER TABLE dx_baseline_global DROP COLUMN IF EXISTS sum_distance, DROP COLUMN IF EXISTS sum_snr;
+			END IF;
+		END $$;`,
 		`CREATE TABLE IF NOT EXISTS dx_raw_spots (
 			id BIGSERIAL PRIMARY KEY,
 			spot_time BIGINT NOT NULL,
@@ -1011,13 +1018,24 @@ func (s *dxPostgresStore) initSchema(ctx context.Context) error {
 		},
 	}
 
-	for _, m := range almanacSeasonMaintenanceStmts() {
-		optional = append(optional, optionalMaintenanceStmt{name: m[0], sql: m[1]})
-	}
-
 	for _, st := range optional {
 		if _, err := s.pool.Exec(ctx, st.sql); err != nil {
 			logInfo("DX postgres optional schema maintenance skipped (%s): %v", st.name, err)
+		}
+	}
+	// These wait for a VACUUM of the table. The record repair runs one, and
+	// Postgres finishes it even when the process that started it is gone: do
+	// not hold up the start for it.
+	for _, m := range almanacSeasonMaintenanceStmts() {
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '3s'`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, m[1])
+			return err
+		})
+		if err != nil {
+			logInfo("DX postgres optional schema maintenance skipped (%s): %v", m[0], err)
 		}
 	}
 	return nil
@@ -2562,9 +2580,8 @@ func (s *dxPostgresStore) pruneRawSpotsOlderThan(cutoff int64) (int64, error) {
 }
 
 // pruneDayIndexedBaselineOlderThan deletes rows whose day_index is older than
-// cutoffDayIndex from a day-indexed baseline table (dx_region_baseline_daily /
-// wspr_region_baseline_daily). Both tables are keyed (target_grid4,band,slot,
-// region,day_index) with day_index last, so a plain `WHERE day_index < cutoff`
+// cutoffDayIndex from a day-indexed baseline table (dx_region_baseline_daily).
+// It is keyed (target_grid4,band,slot,region,day_index) with day_index last, so a plain `WHERE day_index < cutoff`
 // cannot use the PK; the dedicated day_index index (built by initSchema /
 // scripts/migrate_add_region_day_index.sql) makes the ctid-LIMIT subquery
 // sargable. Batched with a fresh short context per batch (same rationale as
@@ -2602,22 +2619,20 @@ func (s *dxPostgresStore) pruneDayIndexedBaselineOlderThan(table string, cutoffD
 	return total, nil
 }
 
-// pruneRegionBaselinesOlderThan prunes dx_region_baseline_daily,
-// wspr_region_baseline_daily, and prop_region_baseline_daily (the day-indexed
-// climatology tables). They share the same store pool; only the day_index
-// cutoff matters.
+// pruneRegionBaselinesOlderThan prunes dx_region_baseline_daily. Its small
+// siblings wspr_region_baseline_daily and prop_region_baseline_daily are kept
+// for good (~0.8 GB a year); their readers bound the days they read.
 //
-// dx_region_baseline_daily alone is gated by the Almanac fold watermark
-// (dxRegionPruneCutoff): unfolded days are kept past the cutoff for the grace
-// period. If the gate cannot be evaluated the dx table is not pruned this
-// round (the other two tables keep today's behaviour).
+// The cutoff is gated by the Almanac fold (dxRegionPruneCutoff): unfolded and
+// unrepaired days are kept past it for a grace period. If the gate cannot be
+// evaluated the table is not pruned this round.
 func (s *dxPostgresStore) pruneRegionBaselinesOlderThan(cutoffDayIndex int64) (int64, error) {
 	gate := func() (int64, error) {
 		gateCtx, cancel := context.WithTimeout(context.Background(), almanacFoldDayTimeout)
 		defer cancel()
 		return s.dxRegionPruneCutoff(gateCtx, cutoffDayIndex)
 	}
-	return pruneRegionBaselinesGated(cutoffDayIndex, gate, s.pruneDayIndexedBaselineOlderThan, &s.pruneGateFailStreak)
+	return pruneRegionBaselinesGated(gate, s.pruneDayIndexedBaselineOlderThan, &s.pruneGateFailStreak)
 }
 
 // PruneGateFailStreak is the number of consecutive region-baseline prunes
@@ -2639,38 +2654,27 @@ func pruneGateEscalate(n int64) bool {
 // dependencies injected. A gate error skips the dx table (never prune it
 // ungated: that would drop unfolded days without recording them as lost),
 // bumps streak and escalates to ERROR on a persistent failure; a gate
-// success resets streak. The other two tables are always pruned.
+// success resets streak.
 func pruneRegionBaselinesGated(
-	cutoffDayIndex int64,
 	gate func() (int64, error),
 	prune func(table string, cutoffDayIndex int64) (int64, error),
 	streak *atomic.Int64,
 ) (int64, error) {
 	dxCutoff, gateErr := gate()
-	var n1 int64
 	if gateErr != nil {
 		n := streak.Add(1)
 		logInfo("dx_region_baseline_daily prune skipped: almanac fold gate unavailable (streak=%d): %v", n, gateErr)
 		if pruneGateEscalate(n) {
 			logError("dx_region_baseline_daily prune has been skipped %d times consecutively (almanac fold gate failing: %v); the table is growing past retention", n, gateErr)
 		}
-	} else {
-		streak.Store(0)
-		var err error
-		n1, err = prune("dx_region_baseline_daily", dxCutoff)
-		if err != nil {
-			return n1, fmt.Errorf("dx_region_baseline_daily: %w", err)
-		}
+		return 0, nil
 	}
-	n2, err := prune("wspr_region_baseline_daily", cutoffDayIndex)
+	streak.Store(0)
+	n, err := prune("dx_region_baseline_daily", dxCutoff)
 	if err != nil {
-		return n1 + n2, fmt.Errorf("wspr_region_baseline_daily: %w", err)
+		return n, fmt.Errorf("dx_region_baseline_daily: %w", err)
 	}
-	n3, err := prune("prop_region_baseline_daily", cutoffDayIndex)
-	if err != nil {
-		return n1 + n2 + n3, fmt.Errorf("prop_region_baseline_daily: %w", err)
-	}
-	return n1 + n2 + n3, nil
+	return n, nil
 }
 
 // regionCalendarStatRow is one (band, region, slot) cell with daily-distribution

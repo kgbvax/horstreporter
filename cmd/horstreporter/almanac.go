@@ -279,19 +279,6 @@ func satAdd16(p *uint16, v int64) {
 	}
 }
 
-// satAdd8 adds v > 0 to *p, saturating at 255 (never wraps, also on int64
-// overflow of the sum).
-func satAdd8(p *uint8, v int64) {
-	if v <= 0 {
-		return
-	}
-	if s := int64(*p) + v; s >= 0xFF || s < 0 {
-		*p = 0xFF
-	} else {
-		*p = uint8(s)
-	}
-}
-
 func (a *almanacAccum) countIdx(level, b, r, di, s int) int {
 	nb, nr := len(almanacInScopeBands), len(a.regions)
 	return ((((level*nb+b)*nr+r)*almanacAccumDays)+di)*almanacSlotsPerDay + s

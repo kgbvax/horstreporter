@@ -14,7 +14,7 @@ import (
 )
 
 // almanac_season_store.go owns the Almanac seasonal record (plan U3, KTD5):
-// three LOGGED tables that preserve every final day of
+// five LOGGED tables that preserve every final day of
 // dx_region_baseline_daily before the retention prune removes it, plus the
 // fold transaction SQL. The counts encoding lives in almanac_sparse.go. The fold driver and its pure decision logic live in
 // almanac_fold.go.
@@ -29,8 +29,8 @@ const (
 	almanacSeasonSlotsPerDay  = 48
 	almanacSeasonDaysPerMonth = 31
 	// almanacSeasonCountsLen is the logical month grid: 31 days × 48 slots,
-	// one uint8 per cell (capped at 255), day-major (pos = (dom−1)*48 +
-	// slot). It is stored sparse (almanac_sparse.go), not as a dense bytea.
+	// day-major (pos = (dom−1)*48 + slot). It is stored sparse
+	// (almanac_sparse.go), not as a dense bytea.
 	almanacSeasonCountsLen = almanacSeasonDaysPerMonth * almanacSeasonSlotsPerDay
 
 	almanacFoldWatermarkKey = "almanac_fold_watermark_day"
@@ -50,7 +50,7 @@ func almanacSeasonSchemaStmts() []string {
 		// Seasonal record: one row per (grid4, band, far-end region, month,
 		// layer). counts is the sparse encoding of the 31×48 day-major month
 		// grid (almanac_sparse.go: version byte + per non-zero cell a uvarint
-		// gap, the count and — v2, KTD13 — an SNR histogram; ≈3–6 B per
+		// gap, the count and — KTD13 — an SNR histogram; ≈3–6 B per
 		// cell). Rows stay mostly under the ~2 KB TOAST threshold, so
 		// Postgres rarely compresses them: the encoding itself
 		// is the compression. fillfactor leaves room for the daily fold
@@ -92,6 +92,16 @@ func almanacSeasonSchemaStmts() []string {
 			day_index BIGINT PRIMARY KEY,
 			reason TEXT NOT NULL,
 			recorded_at BIGINT NOT NULL
+		);`,
+		// Days whose stored counts are proven equal to the daily table and not
+		// cut off (foldDayInTx). No row = cut off at 255 or not proven; the
+		// WSPR import writes none. spot_total is the proven sum. LOGGED.
+		`CREATE TABLE IF NOT EXISTS almanac_complete_days (
+			day_index BIGINT NOT NULL,
+			layer TEXT NOT NULL,
+			spot_total BIGINT NOT NULL,
+			recorded_at BIGINT NOT NULL,
+			PRIMARY KEY (day_index, layer)
 		);`,
 	}
 }
@@ -209,9 +219,8 @@ const (
 		DO UPDATE SET day_mask = a.day_mask | EXCLUDED.day_mask`
 
 	// $1 day_index, $2 layer, $3 slots, $4 totals. Seeds days with no flush
-	// totals (pre-deploy backlog, raw-spot rebuilds) and raises the partial
-	// deploy day to the daily table's sum; GREATEST keeps it idempotent and
-	// never lowers a flush-maintained total.
+	// totals (pre-deploy backlog, raw-spot rebuilds); GREATEST keeps it
+	// idempotent and never lowers a total.
 	almanacFoldIngestSeedSQL = `
 		INSERT INTO almanac_ingest_slots AS i (day_index, slot_of_day, layer, spot_total)
 		SELECT $1::bigint, u.slot, $2::text, u.total
@@ -228,7 +237,57 @@ const (
 		INSERT INTO almanac_lost_days (day_index, reason, recorded_at)
 		SELECT d, $2::text, $3::bigint FROM unnest($1::bigint[]) AS d
 		ON CONFLICT (day_index) DO NOTHING`
+
+	// $1 day_index, $2 layer: what the live flush counted, slot by slot.
+	almanacIngestDaySQL = `
+		SELECT slot_of_day, spot_total FROM almanac_ingest_slots
+		WHERE day_index = $1 AND layer = $2`
+
+	// $1 year_month, $2 layer. The rows the fold just wrote.
+	almanacReadBackSQL = `
+		SELECT c.counts
+		FROM almanac_season_counts c
+		JOIN almanac_fold_seg s ON s.grid4 = c.grid4 AND s.band = c.band AND s.region = c.region
+		WHERE c.year_month = $1 AND c.layer = $2`
+
+	// $1 first day_index, $2 last day_index, $3 layer.
+	almanacClearCompleteSQL = `
+		DELETE FROM almanac_complete_days
+		WHERE day_index BETWEEN $1 AND $2 AND layer = $3`
+
+	almanacMarkCompleteSQL = `
+		INSERT INTO almanac_complete_days (day_index, layer, spot_total, recorded_at)
+		VALUES ($1, $2, $3, $4)`
+
+	// $1 the first day to look at, $2 the last (the fold watermark), $3 layer.
+	// One index probe per day instead of a DISTINCT over the whole table.
+	almanacUnprovenDaysSQL = `
+		SELECT d FROM generate_series(
+			GREATEST($1::bigint, (SELECT min(day_index) FROM dx_region_baseline_daily)), $2::bigint) AS d
+		WHERE EXISTS (SELECT 1 FROM dx_region_baseline_daily b WHERE b.day_index = d)
+		  AND NOT EXISTS (SELECT 1 FROM almanac_complete_days c WHERE c.day_index = d AND c.layer = $3)
+		ORDER BY d`
+
+	// $1 day_index: the daily table's sums in the shape of almanacIngestDaySQL.
+	almanacDailySlotSumsSQL = `
+		SELECT slot_of_day, sum(spot_count)::bigint FROM dx_region_baseline_daily
+		WHERE day_index = $1 GROUP BY 1`
 )
+
+// errAlmanacDayNotIntact: the daily table no longer holds everything that the
+// live flush counted for the day (a partly pruned day), or holds something
+// else (a table rebuilt from raw spots). Repairing from it would replace good
+// values with worse ones.
+var errAlmanacDayNotIntact = errors.New("the daily table does not match the counted totals of the day")
+
+// errAlmanacDamagedRows: the repair stored the day except for rows that cannot
+// be decoded. It leaves those as they are, so the day gets no mark.
+var errAlmanacDamagedRows = errors.New("damaged seasonal rows were left as they are")
+
+// almanacSeededDayPrefix + day_index in dx_meta: the day had no totals of the
+// live flush, so the fold filled almanac_ingest_slots from the daily table.
+// Comparing the two proves nothing for such a day.
+const almanacSeededDayPrefix = "almanac_seeded_day_"
 
 // pgAlmanacFoldStore is the Postgres almanacFoldStore.
 type pgAlmanacFoldStore struct {
@@ -341,7 +400,7 @@ func (p *pgAlmanacFoldStore) foldDay(ctx context.Context, day int64) (int64, err
 	if err != nil {
 		return 0, err
 	}
-	if err := foldDayInTx(ctx, tx, day, almanacFoldUsesSNR(day, since, hasSince)); err != nil {
+	if err := foldDayInTx(ctx, tx, day, almanacFoldUsesSNR(day, since, hasSince), false); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(ctx, almanacSetWatermarkSQL, almanacFoldWatermarkKey, strconv.FormatInt(day, 10)); err != nil {
@@ -359,7 +418,14 @@ func (p *pgAlmanacFoldStore) foldDay(ctx context.Context, day int64) (int64, err
 // semantics), OR the activity bit and raise the ingest-slot seed (GREATEST).
 // Every step is idempotent, so re-running it for a folded day is safe. The
 // caller holds the watermark row lock.
-func foldDayInTx(ctx context.Context, tx pgx.Tx, day int64, withSNR bool) error {
+//
+// The day is marked in almanac_complete_days when the daily table matches the
+// live flush's totals and the stored rows, read back, add up to the daily
+// table. Without that proof the nightly fold (strict = false) still stores the
+// day, so one bad day never holds up the days after it. The repair (strict =
+// true) returns an error instead: what is stored already is better. Only for
+// errAlmanacDamagedRows the caller can still commit.
+func foldDayInTx(ctx context.Context, tx pgx.Tx, day int64, withSNR, strict bool) error {
 	stream := almanacFoldStreamSQL
 	if withSNR {
 		stream = almanacFoldStreamSNRSQL
@@ -383,21 +449,189 @@ func foldDayInTx(ctx context.Context, tx pgx.Tx, day int64, withSNR bool) error 
 		return err
 	}
 
+	// Compared before the seed below raises the totals to the daily sums.
+	counted, err := readSlotTotals(ctx, tx, almanacIngestDaySQL, day, almanacSeasonLayerPSKR)
+	if err != nil {
+		return err
+	}
+	seededKey := almanacSeededDayPrefix + strconv.FormatInt(day, 10)
+	var seeded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM dx_meta WHERE k = $1)`, seededKey).Scan(&seeded); err != nil {
+		return err
+	}
+	intact := !seeded && fold.matches(counted) && (!withSNR || fold.Sums.Bins != [almanacSNRBins]int64{})
+	if strict && !intact {
+		return errAlmanacDayNotIntact
+	}
+	if _, err := tx.Exec(ctx, almanacClearCompleteSQL, day, day, almanacSeasonLayerPSKR); err != nil {
+		return err
+	}
+
+	corrupt := 0
 	if len(fold.Segments) > 0 {
-		if err := foldSeasonRows(ctx, tx, fold); err != nil {
+		if corrupt, err = foldSeasonRows(ctx, tx, fold, strict); err != nil {
 			return err
+		}
+		if corrupt > 0 && !strict {
+			logError("almanac fold: replaced %d corrupt almanac_season_counts row(s) of month %d; their other days are lost", corrupt, fold.YearMonth)
+			first, last := almanacWSPRMonthDays(fold.YearMonth)
+			if _, err := tx.Exec(ctx, almanacClearCompleteSQL, first, last, almanacSeasonLayerPSKR); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, almanacFoldActivitySQL, fold.YearMonth, almanacSeasonLayerPSKR,
 			int32(fold.dayMaskBit())); err != nil {
 			return err
 		}
 	}
-	if slots, totals := fold.nonZeroSlotTotals(); len(slots) > 0 {
+	// Totals of the live flush stay as they are: raising them to the daily sums
+	// would hide a mismatch from the next comparison.
+	if slots, totals := fold.nonZeroSlotTotals(); len(slots) > 0 && (seeded || len(counted) == 0) {
+		if _, err := tx.Exec(ctx, almanacWSPRSetMetaSQL, seededKey, "1"); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, almanacFoldIngestSeedSQL, day, almanacSeasonLayerPSKR, slots, totals); err != nil {
 			return err
 		}
 	}
-	return nil
+	if !intact {
+		logInfo("almanac fold: day %s stored without the completeness mark: %v", almanacDayString(day), errAlmanacDayNotIntact)
+		return nil
+	}
+	if strict && corrupt > 0 {
+		return fmt.Errorf("%d row(s) of month %d: %w", corrupt, fold.YearMonth, errAlmanacDamagedRows)
+	}
+	stored, err := readBackDay(ctx, tx, fold)
+	if err != nil {
+		return err
+	}
+	if stored != fold.Sums {
+		err := fmt.Errorf("stored counts %+v differ from the daily table %+v", stored, fold.Sums)
+		if strict {
+			return err
+		}
+		logError("almanac fold: day %s stored without the completeness mark: %v", almanacDayString(day), err)
+		return nil
+	}
+	_, err = tx.Exec(ctx, almanacMarkCompleteSQL, day, almanacSeasonLayerPSKR, stored.Count, time.Now().Unix())
+	return err
+}
+
+// readSlotTotals reads (slot, total) rows.
+func readSlotTotals(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, sql string, args ...any) (map[int]int64, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]int64, almanacSeasonSlotsPerDay)
+	var slot int
+	var total int64
+	_, err = pgx.ForEachRow(rows, []any{&slot, &total}, func() error {
+		out[slot] = total
+		return nil
+	})
+	return out, err
+}
+
+// readBackDay adds up the day's cells as stored.
+func readBackDay(ctx context.Context, tx pgx.Tx, fold *almanacDayFold) (almanacDaySums, error) {
+	var sums almanacDaySums
+	from := almanacSegmentOffset(fold.DayOfMonth)
+	rows, err := tx.Query(ctx, almanacReadBackSQL, int32(fold.YearMonth), almanacSeasonLayerPSKR)
+	if err != nil {
+		return sums, err
+	}
+	var counts []byte
+	_, err = pgx.ForEachRow(rows, []any{&counts}, func() error {
+		return almanacSparseEachFull(counts, func(c *almanacCell) {
+			if c.Pos >= from && c.Pos < from+almanacSeasonSlotsPerDay {
+				sums.add(c)
+			}
+		})
+	})
+	return sums, err
+}
+
+// repairDay stores a day again that was folded before the counts were
+// complete. All or nothing: without the proof of foldDayInTx the stored values
+// stay as they are. A day above the watermark is refused, its spots can still
+// arrive.
+func (p *pgAlmanacFoldStore) repairDay(ctx context.Context, day int64) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	w, ok, err := readAlmanacWatermark(ctx, tx, true)
+	if err != nil {
+		return err
+	}
+	if !ok || day > w {
+		return fmt.Errorf("day %s is not folded yet", almanacDayString(day))
+	}
+	since, hasSince, err := readAlmanacSNRSince(ctx, tx)
+	if err != nil {
+		return err
+	}
+	err = foldDayInTx(ctx, tx, day, almanacFoldUsesSNR(day, since, hasSince), true)
+	if err != nil && !errors.Is(err, errAlmanacDamagedRows) {
+		return err
+	}
+	if cerr := tx.Commit(ctx); cerr != nil {
+		return cerr
+	}
+	return err
+}
+
+// unprovenDays lists the folded days ≥ from that the daily table still holds
+// and that have no completeness mark, oldest first.
+func (p *pgAlmanacFoldStore) unprovenDays(ctx context.Context, from int64) ([]int64, error) {
+	w, ok, err := readAlmanacWatermark(ctx, p.pool, false)
+	if err != nil || !ok {
+		return nil, err
+	}
+	rows, err := p.pool.Query(ctx, almanacUnprovenDaysSQL, from, w, almanacSeasonLayerPSKR)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// oldestRepairable is the oldest day in [from, below) that the repair can
+// still bring into the record. skip names the days that it gave up.
+func (p *pgAlmanacFoldStore) oldestRepairable(ctx context.Context, from, below int64, skip func(int64) bool) (int64, bool, error) {
+	days, err := p.unprovenDays(ctx, from)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, d := range days {
+		if d >= below {
+			break
+		}
+		if skip(d) {
+			continue
+		}
+		counted, err := readSlotTotals(ctx, p.pool, almanacIngestDaySQL, d, almanacSeasonLayerPSKR)
+		if err != nil {
+			return 0, false, err
+		}
+		daily, err := readSlotTotals(ctx, p.pool, almanacDailySlotSumsSQL, d)
+		if err != nil {
+			return 0, false, err
+		}
+		if maps.Equal(counted, daily) {
+			return d, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+// vacuumSeasonCounts makes the space of replaced rows usable again.
+func (p *pgAlmanacFoldStore) vacuumSeasonCounts(ctx context.Context) error {
+	_, err := p.pool.Exec(ctx, `VACUUM (TRUNCATE false) almanac_season_counts`)
+	return err
 }
 
 // refoldDay re-runs the fold transaction for an already folded day without
@@ -416,7 +650,7 @@ func (p *pgAlmanacFoldStore) refoldDay(ctx context.Context, day int64, withSNR b
 	} else if !ok {
 		return errors.New("almanac watermark missing")
 	}
-	if err := foldDayInTx(ctx, tx, day, withSNR); err != nil {
+	if err := foldDayInTx(ctx, tx, day, withSNR, false); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -442,17 +676,18 @@ var almanacFoldPlanStmts = []string{
 //
 // Merged keys are removed from fold.Segments as they are written, so the
 // map shrinks while the cursor drains (activity is derived from
-// almanac_fold_seg, the ingest seed from fold.SlotTotals).
-func foldSeasonRows(ctx context.Context, tx pgx.Tx, fold *almanacDayFold) error {
+// almanac_fold_seg, the ingest seed from fold.SlotTotals). Returns how many
+// undecodable rows were replaced, or left alone with keepDamaged.
+func foldSeasonRows(ctx context.Context, tx pgx.Tx, fold *almanacDayFold, keepDamaged bool) (corrupt int, err error) {
 	if _, err := tx.Exec(ctx, almanacFoldTempTableSQL); err != nil {
-		return err
+		return corrupt, err
 	}
 	if _, err := tx.Exec(ctx, almanacFoldNewTableSQL); err != nil {
-		return err
+		return corrupt, err
 	}
 	// Stream the keys straight from the map (no [][]any copy).
 	next, stop := iter.Pull2(maps.All(fold.Segments))
-	_, err := tx.CopyFrom(ctx, pgx.Identifier{"almanac_fold_seg"},
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"almanac_fold_seg"},
 		[]string{"grid4", "band", "region"}, pgx.CopyFromFunc(func() ([]any, error) {
 			k, _, ok := next()
 			if !ok {
@@ -462,7 +697,7 @@ func foldSeasonRows(ctx context.Context, tx pgx.Tx, fold *almanacDayFold) error 
 		}))
 	stop()
 	if err != nil {
-		return err
+		return corrupt, err
 	}
 
 	// Pin the cursor plan. Right after a fold adds a new month's rows the
@@ -472,81 +707,82 @@ func foldSeasonRows(ctx context.Context, tx pgx.Tx, fold *almanacDayFold) error 
 	// join takes ~0.3 s. SET LOCAL scopes both settings to this transaction.
 	for _, stmt := range almanacFoldPlanStmts {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
-			return err
+			return corrupt, err
 		}
 	}
 	if _, err := tx.Exec(ctx, almanacFoldDeclareSQL, pgx.QueryExecModeSimpleProtocol,
 		int32(fold.YearMonth), almanacSeasonLayerPSKR); err != nil {
-		return err
+		return corrupt, err
 	}
 	newCols := []string{"grid4", "band", "region", "counts"}
-	corrupt := 0
 	batch := make([][]any, 0, almanacFoldFetchBatch)
 	for {
 		batch = batch[:0]
+		fetched := 0
 		rows, err := tx.Query(ctx, almanacFoldFetchSQL, pgx.QueryExecModeSimpleProtocol)
 		if err != nil {
-			return err
+			return corrupt, err
 		}
 		for rows.Next() {
 			var (
 				k   almanacSegKey
 				old []byte
 			)
+			fetched++
 			if err := rows.Scan(&k.Grid4, &k.Band, &k.Region, &old); err != nil {
 				rows.Close()
-				return err
+				return corrupt, err
 			}
-			seg, ok := fold.Segments[k]
+			cells, ok := fold.Segments[k]
 			if !ok {
 				continue // cannot happen: the cursor joins the day's keys
 			}
-			enc, bad, err := almanacFoldRow(old, fold.DayOfMonth, seg, fold.Hist[k])
+			enc, bad, err := almanacFoldRow(old, fold.DayOfMonth, cells)
 			if err != nil {
 				rows.Close()
-				return fmt.Errorf("season row %s/%s/%s/%d: %w", k.Grid4, k.Band, k.Region, fold.YearMonth, err)
+				return corrupt, fmt.Errorf("season row %s/%s/%s/%d: %w", k.Grid4, k.Band, k.Region, fold.YearMonth, err)
 			}
 			if bad {
 				corrupt++
 			}
 			delete(fold.Segments, k)
+			if bad && keepDamaged {
+				continue
+			}
 			batch = append(batch, []any{k.Grid4, k.Band, k.Region, enc})
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return err
+			return corrupt, err
 		}
-		if len(batch) == 0 {
+		if fetched == 0 {
 			break
 		}
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"almanac_fold_new"}, newCols, pgx.CopyFromRows(batch)); err != nil {
-			return err
+			return corrupt, err
 		}
 	}
 	if _, err := tx.Exec(ctx, almanacFoldCloseSQL, pgx.QueryExecModeSimpleProtocol); err != nil {
-		return err
-	}
-	if corrupt > 0 {
-		logError("almanac fold: replaced %d corrupt almanac_season_counts row(s) of month %d; their other days are lost", corrupt, fold.YearMonth)
+		return corrupt, err
 	}
 
 	// Keys without an existing row: fresh encodings, streamed.
 	next, stop = iter.Pull2(maps.All(fold.Segments))
 	_, err = tx.CopyFrom(ctx, pgx.Identifier{"almanac_fold_new"}, newCols,
 		pgx.CopyFromFunc(func() ([]any, error) {
-			k, seg, ok := next()
+			k, cells, ok := next()
 			if !ok {
 				return nil, nil
 			}
-			enc, _ := almanacSparseReplaceDay(nil, fold.DayOfMonth, seg, fold.Hist[k])
+			enc, _ := almanacSparseReplaceDay(nil, fold.DayOfMonth, cells)
 			return []any{k.Grid4, k.Band, k.Region, enc}, nil
 		}))
 	stop()
 	if err != nil {
-		return err
+		return corrupt, err
 	}
 	_, err = tx.Exec(ctx, almanacFoldUpsertSQL, int32(fold.YearMonth), almanacSeasonLayerPSKR)
-	return err
+	return corrupt, err
 }
 
 // forceAdvance moves the watermark to newWatermark, recording every skipped

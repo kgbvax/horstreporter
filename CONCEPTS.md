@@ -113,6 +113,9 @@ For an Almanac slot with an SNR floor: of all spots with a real SNR report over 
 ### Seasonal record
 The permanent per-area, month × slot × band × region counts that the Almanac's seasonal view reads. Each day is folded in before the daily region baseline prunes it. A WSPR-archive layer, kept separate and labelled, can backfill it.
 
+### Complete day
+A day in the Seasonal record that is proven to hold every counted report. A day gets this mark when its stored sum equals the daily baseline table, and that table equals the totals counted on arrival. A day without the mark can have counts that stop at 255 per cell, so do not compare its totals with a complete day.
+
 ## Time navigation
 
 ### Session Ring
