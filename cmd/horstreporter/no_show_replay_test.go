@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,14 +12,8 @@ import (
 	"time"
 )
 
-// TestNoShowReplay runs the shipped rule over saved half hours. It is skipped
-// unless HORST_NO_SHOW_REPLAY names a directory (outside the repository) with
-//
-//	area-<square>.csv  grid4,band,slot,region,day,count of the 3×3 squares
-//	ingest.csv         day,slot,layer,spot_total
-//	Kp.json, Hp30.json answers of the GFZ service for the same days
-//
-// The live window of a replayed half hour is that half hour itself.
+const replayStormDay, replayStormEnd = 20811, 20814 // 24 and 27 December 2026
+
 func missesRegion(r noShowResponse, region string) bool {
 	for _, b := range r.Paths.Missing {
 		for _, p := range b.Regions {
@@ -30,6 +25,16 @@ func missesRegion(r noShowResponse, region string) bool {
 	return false
 }
 
+// TestNoShowReplay runs the shipped rule over saved half hours. It is skipped
+// unless HORST_NO_SHOW_REPLAY names a directory (outside the repository) with
+//
+//	area-<square>.csv  grid4,band,slot,region,day,count of the 3×3 squares
+//	ingest.csv         day,slot,layer,spot_total
+//	Kp.json, Hp30.json answers of the GFZ service for the same days
+//
+// The live window of a replayed half hour is that half hour itself. The storm
+// and the three days after it do not count as ordinary days; -v prints each
+// change of the answer on those days.
 func TestNoShowReplay(t *testing.T) {
 	dir := os.Getenv("HORST_NO_SHOW_REPLAY")
 	if dir == "" {
@@ -95,7 +100,7 @@ func TestNoShowReplay(t *testing.T) {
 		}
 		h := newNoShowHistory(rows, world)
 		quietDays, noShowDays, normalSlots, slots := map[int64]bool{}, map[int64]bool{}, 0, 0
-		signBefore17, messageAt := false, int64(0)
+		signBefore17, messageAt, shown := false, int64(0), ""
 		for abs := (firstDay + noShowHistoryDays) * 48; abs < (lastDay+1)*48; abs++ {
 			now, day := (abs+1)*1800, abs/48
 			ds := fromHereDaySlot{Day: day, Slot: int(abs % 48)}
@@ -109,13 +114,26 @@ func TestNoShowReplay(t *testing.T) {
 			if got.Paths.LooksNormal {
 				normalSlots++
 			}
-			if day == 20811 && storm.Active && now <= unixAt(day, 17, 0) {
+			if day >= replayStormDay && day <= replayStormEnd {
+				line := fmt.Sprintf("%s sign=%v", got.State, got.Sign)
+				for _, b := range got.Paths.Missing {
+					line += " " + b.Band
+					for _, p := range b.Regions {
+						line += "/" + p.Region
+					}
+				}
+				if line != shown {
+					t.Logf("%s %s UTC: %s", square, time.Unix(now, 0).UTC().Format("2 Jan 15:04"), line)
+				}
+				shown = line
+			}
+			if day == replayStormDay && storm.Active && now <= unixAt(day, 17, 0) {
 				signBefore17 = true
 			}
-			if day == 20811 && now > unixAt(day, 17, 0) && got.State == noShowActive && missesRegion(got, "NA") && messageAt == 0 {
+			if day == replayStormDay && now > unixAt(day, 17, 0) && got.State == noShowActive && missesRegion(got, "NA") && messageAt == 0 {
 				messageAt = now
 			}
-			if day != 20811 {
+			if day < replayStormDay || day > replayStormEnd {
 				quietDays[day] = true
 				if got.State == noShowActive {
 					noShowDays[day] = true
@@ -127,7 +145,7 @@ func TestNoShowReplay(t *testing.T) {
 		if len(noShowDays)*20 > len(quietDays) {
 			t.Errorf("%s: no-show on %d of %d other days", square, len(noShowDays), len(quietDays))
 		}
-		if square == "JO32" && (!signBefore17 || messageAt == 0 || messageAt > unixAt(20811, 18, 0)) {
+		if square == "JO32" && (!signBefore17 || messageAt == 0 || messageAt > unixAt(replayStormDay, 18, 0)) {
 			t.Errorf("JO32 on 24 December: storm sign before 17:00 %v, message at %s", signBefore17, time.Unix(messageAt, 0).UTC())
 		}
 	}
