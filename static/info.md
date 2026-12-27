@@ -54,6 +54,8 @@ Horstreporter subscribes to the pskreporter feed *once* and does the filtering f
 
 This project is open-source under Affero GPL.
 
+Data from <a href="https://www.pskreporter.info" target="_blank">PSK Reporter</a> by Philip Gladstone. Live spots from <a href="http://mqtt.pskreporter.info/" target="_blank">mqtt.pskreporter.info</a> by Tom Fanning M0LTE.
+
 City names come from <a href="https://www.geonames.org" target="_blank">GeoNames</a>, license <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>. The list is shortened and converted.
 
 The magnetic index Kp comes from <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>, license <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>.

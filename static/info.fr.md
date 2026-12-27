@@ -56,6 +56,8 @@ Au cœur du système, horstreporter s'abonne *une seule fois* au firehose de psk
 
 Ce projet est open source sous licence Affero GPL.
 
+Données de <a href="https://www.pskreporter.info" target="_blank">PSK Reporter</a> par Philip Gladstone. Spots en direct de <a href="http://mqtt.pskreporter.info/" target="_blank">mqtt.pskreporter.info</a> par Tom Fanning M0LTE.
+
 Les noms de villes proviennent de <a href="https://www.geonames.org" target="_blank">GeoNames</a>, licence <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>. La liste est abrégée et convertie.
 
 L'indice magnétique Kp provient du <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>, licence <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>.

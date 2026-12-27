@@ -586,6 +586,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 		Postgres             *postgresStatsBlock   `json:"postgres,omitempty"`
 		PropIntel            *propIntelStatsBlock  `json:"prop_intel"`
 		RecordCopy           *recordCopyStatsBlock `json:"record_copy,omitempty"`
+		ReportArchive        *reportArchiveStats   `json:"report_archive,omitempty"`
 	}{
 		ActiveConnections:    numClients,
 		HistorySize:          historySize,
@@ -630,7 +631,8 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 			Errors:         propIntelErrs,
 			SurgesDetected: propIntelSurges,
 		},
-		RecordCopy: recordCopyStats(recordCopyStatusPath, time.Now()),
+		RecordCopy:    recordCopyStats(recordCopyStatusPath, time.Now()),
+		ReportArchive: reportArchiver.stats(),
 	}
 
 	w.Header().Set("Content-Type", "application/json")
