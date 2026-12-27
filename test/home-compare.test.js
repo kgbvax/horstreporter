@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { buildModel, dayMark, likelyReason, readingAt, todayMark } from '../static/home-compare.js';
+import { buildModel, dayMark, placeFacts, readingAt, todayMark } from '../static/home-compare.js';
 
 // Rules of the "vs Home" view (docs/plans/2026-12-25-2126-…-plan.md, Limits and
-// Reasons). The measured numbers are the plan's appendix (2026-12-25).
+// Facts). The measured numbers are the plan's appendix (2026-12-25).
 
 const JO32 = { grid4: 'JO32', lat: 52.5, lng: 7 };
 const JM19 = { grid4: 'JM19', lat: 39.5, lng: 3 };
@@ -249,44 +249,35 @@ describe('todayMark', () => {
     });
 });
 
-describe('likelyReason', () => {
-    const reason = (here, band, region, slot, kind) => likelyReason(here, JO32, band, region, slot, kind, NOW);
+describe('placeFacts', () => {
+    const facts = (here, slot, home = JO32) => placeFacts(here, home, slot, NOW);
+    const LATITUDE = 'JM19 is about 13° nearer to the equator.';
 
-    it('AE1 gets the latitude reason in December', () => {
-        expect(reason(JM19, '20m', 'NA', 42, 'more')).toMatch(/^Likely because JM19 is about 13° nearer to the equator/);
+    it('names the place nearer to the equator, whichever of the two it is', () => {
+        expect(facts(JM19, 42)).toBe(LATITUDE);
+        expect(facts(JO32, 42, JM19)).toBe(LATITUDE);
     });
 
-    it('names the distance when a region is at least 1000 km nearer', () => {
-        expect(reason(JM19, '40m', 'AF', 2, 'more')).toBe('Likely because Africa is about 1,240 km nearer to JM19 than to JO32.');
-        // South America is just under 1000 km nearer: latitude explains it.
-        expect(reason(JM19, '20m', 'SA', 42, 'more')).toContain('equator');
-    });
-
-    it('names daylight on the high bands and darkness on the low bands', () => {
+    it('names the place with the sun up when only one has it', () => {
         // 14:45 UTC in mid-December: the sun is down at JO69 and still up at JO32.
-        expect(reason(JO69, '20m', 'NA', 29, 'less')).toContain('the sun is up at JO32 but down at JO69');
-        expect(reason(JO69, '80m', 'NA', 29, 'more')).toContain('it is dark at JO69 but light at JO32');
-        expect(reason(JO69, '30m', 'NA', 29, 'less')).not.toMatch(/sun|dark/);
+        const sun = 'In the middle of the 28 days, the sun is up at JO32 and down at JO69 at this time.';
+        expect(facts(JO69, 29)).toBe(`${sun} JO32 is about 7° nearer to the equator.`);
+        expect(facts(JO32, 29, JO69)).toBe(facts(JO69, 29));
+        expect(facts(JO69, 24)).not.toContain('sun');
+        expect(facts(JO69, 2)).not.toContain('sun');
     });
 
-    it('names the place nearer to the equator in the south, from 5 degrees on', () => {
+    it('compares the latitude in the south too, from 5 degrees on', () => {
         const spot = (grid4, lat) => ({ grid4, lat, lng: 145 });
-        const melbourne = spot('QF22', -37.5);
-        const text = (other, kind) => likelyReason(melbourne, other, '30m', 'VK', 2, kind, NOW);
-        expect(text(spot('QH22', -17.5), 'less')).toMatch(/^Likely because QH22 is about 20° nearer/);
-        expect(text(spot('QH22', -17.5), 'more')).toBe('');
-        expect(text(spot('QF27', -32.5), 'less')).toContain('about 5° nearer');
-        expect(text(spot('QF26', -33.5), 'less')).toBe('');
+        const text = (other) => facts(spot('QF22', -37.5), 2, other);
+        expect(text(spot('QH22', -17.5))).toBe('QH22 is about 20° nearer to the equator.');
+        expect(text(spot('QF27', -32.5))).toContain('about 5° nearer');
+        expect(text(spot('QF26', -33.5))).toBe('');
     });
 
-    it('gives no reason that points the wrong way, and none without a difference', () => {
-        expect(reason(JM19, '20m', 'NA', 42, 'less')).toBe('');
-        expect(reason(JO69, '80m', 'NA', 29, 'less')).toBe('');
-        for (const kind of ['same', 'closed', 'unknown']) expect(reason(JM19, '20m', 'NA', 42, kind)).toBe('');
-    });
-
-    it('does not use the distance to the region that contains a place', () => {
-        const far = { grid4: 'KM72', lat: 32.5, lng: 35 };
-        expect(likelyReason(JO32, far, '40m', 'EU', 2, 'more', NOW)).toBe('');
+    it('never claims a cause', () => {
+        for (const here of [JM19, JO69]) {
+            for (let slot = 0; slot < 48; slot += 1) expect(facts(here, slot)).not.toMatch(/likely|because|depends|usually/i);
+        }
     });
 });

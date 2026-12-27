@@ -2,7 +2,7 @@ import { panelQth, STREAM_QTH_EVENT } from './state.js';
 import { WSPR_REGIONS, WSPR_REGION_NAMES, bandColors } from './utils.js';
 import { escapeHtml } from './ui-helpers.js';
 import { addPlaceSearch, takePlace } from './place-search.js';
-import { HF_BANDS, QUIET, SLOTS, buildModel, dayMark, likelyReason, pathOf, readingAt, todayMark } from './home-compare.js';
+import { HF_BANDS, QUIET, SLOTS, buildModel, dayMark, pathOf, placeFacts, readingAt, todayMark } from './home-compare.js';
 import { settings } from './settings-store.js';
 import { scheduleAddress } from './view-address.js';
 
@@ -618,14 +618,14 @@ function renderDetail(slot) {
     const { here, home } = runtime.places;
     const p = pathOf(runtime.model, band, region);
     const r = readingAt(runtime.model, band, region, slot);
-    const reason = likelyReason(here, home, band, region, slot, r.kind, Date.now());
+    const facts = placeFacts(here, home, slot, Date.now());
     const x = toLocalSlot(slot) * 10;
     const values = r.here === null ? '' :
         ` Scaled to the same total activity, this is ${count(r.here)} reports per half hour here and ${count(r.home)} at home.`;
     const title = `${band} to ${WSPR_REGION_NAMES[region]}`;
     root.innerHTML = `<div class="hc-detail">
         <div class="hc-detail-title">${title}, ${slotText(slot)}: ${READING_TEXT[r.kind][r.strong ? 1 : 0]}</div>
-        <div>${reason ? `${escapeHtml(reason)} ` : ''}Here: ${peakShare(p.here, p.herePeak, slot)}. Home: ${peakShare(p.home, p.homePeak, slot)}.${values}</div>
+        <div>Here: ${peakShare(p.here, p.herePeak, slot)}. Home: ${peakShare(p.home, p.homePeak, slot)}.${values}${facts ? ` ${escapeHtml(facts)}` : ''}</div>
         <svg class="hc-chart" viewBox="0 0 ${CHART_W} ${CHART_H}" preserveAspectRatio="none" role="img" aria-label="Normal day of ${title} at both places, each as a percentage of its own daily peak">
             <line class="hc-chart-base" x1="0" x2="${CHART_W}" y1="${CHART_H}" y2="${CHART_H}"/>
             <polyline class="hc-curve-home" points="${curvePoints(p.home, p.homePeak)}"/>
