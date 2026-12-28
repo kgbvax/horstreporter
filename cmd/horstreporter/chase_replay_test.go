@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"go/format"
 	"io"
 	"iter"
 	"math"
@@ -54,6 +55,10 @@ const (
 	chaseReplayMaxGapSec = 300
 	chaseReplayMinGroup  = 300
 	chaseReplayRidge     = 3.0
+	// chaseReplayAreaRidge pulls the own values of an area toward the shared
+	// ones. It matters where an area has few cases, for example of a region
+	// that it hardly ever hears. Between 10 and 300 the result is the same.
+	chaseReplayAreaRidge = 100.0
 )
 
 // chaseReplayAreas are the 12 areas of the first fit. KG33, GG66 and MK82 have
@@ -564,27 +569,24 @@ func chaseAreaCases(area uint8, home *liveArea, usual *chaseUsual, now int64, be
 // --- Grading --------------------------------------------------------------------
 
 // chaseStated is the figure as the answer shows it, in percent.
-type chaseStated func(chaseFigureInput) int
+type chaseStated func(area uint8, in chaseFigureInput) int
 
-func chaseShipped(in chaseFigureInput) int {
-	return chaseConfidenceOf(chaseChance(in), chaseStrength{}).FT8
+func chaseShipped(area uint8, in chaseFigureInput) int {
+	return chaseConfidenceOf(chaseChance(chaseReplayAreas[area], in), chaseStrength{}).FT8
 }
 
-func chaseFrom(usual, noUsual *chaseCoef) chaseStated {
-	return func(in chaseFigureInput) int {
-		c := noUsual
-		if in.hasUsual {
-			c = usual
-		}
-		return chaseConfidenceOf(clampChaseChance(c.chance(in)), chaseStrength{}).FT8
+// chaseFrom states the figures of one pair for each area.
+func chaseFrom(pairs []chaseCoefPair) chaseStated {
+	return func(area uint8, in chaseFigureInput) int {
+		return chaseConfidenceOf(pairs[area].chance(in), chaseStrength{}).FT8
 	}
 }
 
 // withoutUsual states the figure of the second set for the same case.
 func (f chaseStated) withoutUsual() chaseStated {
-	return func(in chaseFigureInput) int {
+	return func(area uint8, in chaseFigureInput) int {
 		in.usual, in.hasUsual = 0, false
-		return f(in)
+		return f(area, in)
 	}
 }
 
@@ -610,7 +612,7 @@ func gradeChase(cases []chaseReplayCase, stated chaseStated, want func(*chaseRep
 		if !want(c) {
 			continue
 		}
-		s, y := stated(c.in), 0
+		s, y := stated(c.area, c.in), 0
 		if c.truth {
 			y = 1
 		}
@@ -712,9 +714,10 @@ func chaseReplayReport(w io.Writer, areas []string, cases []chaseReplayCase, sta
 // --- Fit ------------------------------------------------------------------------
 
 // fitChaseCoef is a logistic regression with a ridge penalty on every value but
-// c0. se holds the standard error of each value. Cases in a region without a
-// name stay out, because these take the average region value.
-func fitChaseCoef(cases []chaseReplayCase, withUsual bool) (coef, se chaseCoef, n int) {
+// c0. The penalty pulls each value toward its value in toward, or toward 0
+// without one. se holds the standard error of each value. Cases in a region
+// without a name stay out, because these take the average region value.
+func fitChaseCoef(cases []chaseReplayCase, withUsual bool, toward *chaseCoef, ridge float64) (coef, se chaseCoef, n int) {
 	regions, bands := allRegionStrings(), []string{}
 	for _, b := range propIntelBandOrder {
 		if _, ok := chaseCoefUsual.band[b]; ok {
@@ -744,14 +747,24 @@ func fitChaseCoef(cases []chaseReplayCase, withUsual bool) (coef, se chaseCoef, 
 		return to
 	}
 
-	w := make([]float64, k)
+	prior := make([]float64, k)
+	if toward != nil {
+		prior[iC0], prior[iPaths], prior[iUsual], prior[iHeard], prior[iHeardPaths] = toward.c0, toward.paths, toward.usual, toward.heard, toward.heardPaths
+		for i, r := range regions {
+			prior[iRegion+i] = toward.region[r]
+		}
+		for i, b := range bands {
+			prior[iBand+i] = toward.band[b]
+		}
+	}
+	w := slices.Clone(prior)
 	var inv [][]float64
 	var buf []term
 	for iter := 0; iter < 50; iter++ {
 		hess, grad := make([][]float64, k), make([]float64, k)
 		for i := range hess {
 			hess[i] = make([]float64, k)
-			hess[i][i], grad[i] = chaseReplayRidge, -chaseReplayRidge*w[i]
+			hess[i][i], grad[i] = ridge, -ridge*(w[i]-prior[i])
 		}
 		hess[iC0][iC0], grad[iC0] = 1e-6, 0
 		n = 0
@@ -842,26 +855,63 @@ func invertMatrix(m [][]float64) [][]float64 {
 	return a
 }
 
-// chaseCoefSource prints a set in the form of chase_figure_coef.go.
-func chaseCoefSource(name string, c chaseCoef) string {
+// fitChaseAreas fits the shared pair on all cases and then an own pair for each
+// area. counts holds the number of cases of the two shared sets.
+func fitChaseAreas(cases []chaseReplayCase, areas int) (shared chaseCoefPair, own []chaseCoefPair, counts [2]int) {
+	shared.usual, _, counts[0] = fitChaseCoef(cases, true, nil, chaseReplayRidge)
+	shared.noUsual, _, counts[1] = fitChaseCoef(cases, false, nil, chaseReplayRidge)
+	for a := 0; a < areas; a++ {
+		var mine []chaseReplayCase
+		for _, c := range cases {
+			if int(c.area) == a && c.kind == chaseCaseFar {
+				mine = append(mine, c)
+			}
+		}
+		var p chaseCoefPair
+		p.usual, _, _ = fitChaseCoef(mine, true, &shared.usual, chaseReplayAreaRidge)
+		p.noUsual, _, _ = fitChaseCoef(mine, false, &shared.noUsual, chaseReplayAreaRidge)
+		own = append(own, p)
+	}
+	return shared, own, counts
+}
+
+// chaseFitSource prints the result of fitChaseAreas in the form of
+// chase_figure_coef.go.
+func chaseFitSource(days, areas []string, shared chaseCoefPair, own []chaseCoefPair) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "var %s = chaseCoef{\n\tc0: %.3f, paths: %.3f, ", name, c.c0, c.paths)
+	fmt.Fprintf(&b, "var chaseFigureFitDays = %#v\n\nvar chaseCoefUsual = %s\n\nvar chaseCoefNoUsual = %s\n\nvar chaseAreaCoef = map[string]*chaseCoefPair{\n",
+		days, chaseCoefSource(shared.usual), chaseCoefSource(shared.noUsual))
+	for i, a := range areas {
+		fmt.Fprintf(&b, "%q: {\nusual: %s,\nnoUsual: %s,\n},\n", a, chaseCoefSource(own[i].usual), chaseCoefSource(own[i].noUsual))
+	}
+	b.WriteString("}\n")
+	src, err := format.Source([]byte("package p\n" + b.String()))
+	if err != nil {
+		return err.Error()
+	}
+	return strings.TrimPrefix(string(src), "package p\n")
+}
+
+// chaseCoefSource prints a set as a Go value.
+func chaseCoefSource(c chaseCoef) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "chaseCoef{\n\tc0: %.3f, paths: %.3f, ", c.c0, c.paths)
 	if c.usual != 0 {
 		fmt.Fprintf(&b, "usual: %.3f, ", c.usual)
 	}
 	fmt.Fprintf(&b, "heard: %.3f, heardPaths: %.3f,\n", c.heard, c.heardPaths)
 	list := func(field string, keys []string, v map[string]float64) {
-		fmt.Fprintf(&b, "\t%s: map[string]float64{\n", field)
+		var parts []string
 		for _, k := range keys {
 			if x, ok := v[k]; ok {
-				fmt.Fprintf(&b, "\t\t%q: %.3f,\n", k, x)
+				parts = append(parts, fmt.Sprintf("%q: %.3f", k, x))
 			}
 		}
-		b.WriteString("\t},\n")
+		fmt.Fprintf(&b, "\t%s: map[string]float64{%s},\n", field, strings.Join(parts, ", "))
 	}
 	list("region", allRegionStrings(), c.region)
 	list("band", propIntelBandOrder, c.band)
-	b.WriteString("}\n")
+	b.WriteString("}")
 	return b.String()
 }
 
@@ -935,16 +985,14 @@ func TestChaseReplay(t *testing.T) {
 		}
 		cases, stats := replay(days)
 		t.Log(stats)
-		usual, _, n := fitChaseCoef(cases, true)
-		noUsual, _, n2 := fitChaseCoef(cases, false)
-		if n == 0 || n2 == 0 {
-			t.Fatalf("no cases for a set: %d and %d", n, n2)
+		shared, own, n := fitChaseAreas(cases, len(chaseReplayAreas))
+		if n[0] == 0 || n[1] == 0 {
+			t.Fatalf("no cases for a set: %v", n)
 		}
-		t.Logf("fitted on %d and %d cases:\n\nvar chaseFigureFitDays = %#v\n\n%s\n%s", n, n2, names,
-			chaseCoefSource("chaseCoefUsual", usual), chaseCoefSource("chaseCoefNoUsual", noUsual))
+		t.Logf("shared values fitted on %d and %d cases:\n\n%s", n[0], n[1], chaseFitSource(names, chaseReplayAreas, shared, own))
 		var b strings.Builder
 		b.WriteString("The new values on the days of their own fit. This is no test of them.\n")
-		chaseReplayReport(&b, chaseReplayAreas, cases, chaseFrom(&usual, &noUsual))
+		chaseReplayReport(&b, chaseReplayAreas, cases, chaseFrom(own))
 		t.Log(b.String())
 		return
 	}
@@ -1170,7 +1218,7 @@ func TestChaseReplayCriteria(t *testing.T) {
 				cases = append(cases, chaseReplayCase{in: chaseFigureInput{band: "20m", usual: float64(p[0])}, truth: i < p[1]*10})
 			}
 		}
-		return cases, func(in chaseFigureInput) int { return int(in.usual) }
+		return cases, func(_ uint8, in chaseFigureInput) int { return int(in.usual) }
 	}
 	for name, c := range map[string]struct {
 		pairs [][2]int
@@ -1219,7 +1267,7 @@ func TestChaseFitFindsKnownValues(t *testing.T) {
 		}
 		// These must not count.
 		cases = append(cases, chaseReplayCase{kind: chaseCaseWeak, in: cases[0].in}, chaseReplayCase{in: chaseFigureInput{region: "??", band: "20m", hasUsual: true}})
-		got, se, n := fitChaseCoef(cases, withUsual)
+		got, se, n := fitChaseCoef(cases, withUsual, nil, chaseReplayRidge)
 		if n != 60000 {
 			t.Fatalf("fitted on %d cases", n)
 		}
@@ -1244,28 +1292,44 @@ func TestChaseFitFindsKnownValues(t *testing.T) {
 	}
 }
 
+// An own set stays at the shared one without cases, and leaves it when many
+// cases say so.
+func TestChaseAreaFitPullsTowardTheSharedSet(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	shared := chaseCoef{c0: -1, paths: 0.7, usual: 0.3, heard: 2, heardPaths: 0.2, region: map[string]float64{"NA": -1, "EU": 1}, band: map[string]float64{"20m": 0.5}}
+	none, _, n := fitChaseCoef(nil, true, &shared, chaseReplayAreaRidge)
+	if n != 0 || math.Abs(none.paths-0.7) > 1e-9 || math.Abs(none.region["NA"]+1) > 1e-9 || math.Abs(none.c0+1) > 1e-9 {
+		t.Errorf("without cases: %+v", none)
+	}
+	truth := shared
+	truth.c0 = -2.5
+	cases := make([]chaseReplayCase, 40000)
+	for i := range cases {
+		in := chaseFigureInput{pathSum: math.Expm1(3 * rng.Float64()), usual: math.Expm1(4 * rng.Float64()), hasUsual: true, region: "NA", band: "20m"}
+		cases[i] = chaseReplayCase{in: in, truth: rng.Float64() < truth.chance(in)}
+	}
+	got, _, _ := fitChaseCoef(cases, true, &shared, chaseReplayAreaRidge)
+	in := usualInput(5, 10)
+	if p, want := got.chance(in), truth.chance(in); math.Abs(p-want) > 0.02 {
+		t.Errorf("own set states %.3f, want %.3f", p, want)
+	}
+}
+
 // The values here are invented: a renewal of the shipped sets must not touch
 // this test.
 func TestChaseCoefSource(t *testing.T) {
 	c := chaseCoef{c0: -1.2345, paths: 0.5, usual: 0.25, heard: 2, heardPaths: 0.125,
 		region: map[string]float64{"KH6": -0.75, "EU": 1}, band: map[string]float64{"20m": -0.5, "80m": 0.0625}}
-	want := `var someSet = chaseCoef{
+	want := `chaseCoef{
 	c0: -1.234, paths: 0.500, usual: 0.250, heard: 2.000, heardPaths: 0.125,
-	region: map[string]float64{
-		"EU": 1.000,
-		"KH6": -0.750,
-	},
-	band: map[string]float64{
-		"80m": 0.062,
-		"20m": -0.500,
-	},
-}
-`
-	if got := chaseCoefSource("someSet", c); got != want {
+	region: map[string]float64{"EU": 1.000, "KH6": -0.750},
+	band: map[string]float64{"80m": 0.062, "20m": -0.500},
+}`
+	if got := chaseCoefSource(c); got != want {
 		t.Errorf("source form: %s", got)
 	}
 	c.usual = 0
-	if got := chaseCoefSource("someSet", c); strings.Contains(got, "usual:") {
+	if got := chaseCoefSource(c); strings.Contains(got, "usual:") {
 		t.Errorf("a set without usual values: %s", got)
 	}
 }

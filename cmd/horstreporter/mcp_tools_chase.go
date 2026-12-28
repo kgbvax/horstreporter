@@ -73,7 +73,7 @@ func registerMCPChaseTools(s *mcp.Server) {
 	mcpAddTool(s, "chase_check", "Is the DX's area reachable from here now?",
 		"For DX cluster spots (call + band, up to 50): how likely is it that somebody near the operator hears the DX, is there evidence that its general area is reachable now, and with what SNR? "+
 			"Per spot: confidence_pct. Its ft8 figure is the chance in percent that a station in the operator's area reports the DX station in the next 30 minutes, if the DX is active and at least 5 reports show it in that time. "+
-			"It is no promise for the operator's own station. With only 1 to 4 reports of the DX the figure is far too high: in a replay it stated 18% on average and 2.5% came true. "+
+			"It is no promise for the operator's own station. With only 1 to 4 reports of the DX the figure is far too high: in a replay it stated 16% on average and 2% came true. "+
 			"The cw and ssb figures are the ft8 figure times the share of paths strong enough for the mode: estimates without a test. "+
 			"figure.confirmed=false means that no test covers this figure, and figure.not_confirmed says why (area, place = only the country is known, distance = 3000 km or closer, band, region, no_usual = no usual values). "+
 			"heard_near = reports of this very DX station by receivers in the operator's area in the last 30 minutes. "+

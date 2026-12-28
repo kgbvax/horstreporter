@@ -644,7 +644,7 @@ func chaseEvaluate(in chaseInput, spots []chaseSpot) (out []chaseReading, late b
 		if late {
 			continue
 		}
-		conf := chaseConfidenceOf(chaseChance(r.in), st)
+		conf := chaseConfidenceOf(chaseChance(in.home.Centre, r.in), st)
 		r.conf, r.info = &conf, chaseFigureInfoOf(r.in, in.home.Centre, spots[i].place.from, spots[i].distKm)
 	}
 	return out, late

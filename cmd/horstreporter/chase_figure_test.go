@@ -25,12 +25,21 @@ func TestChaseCoefChance(t *testing.T) {
 	}
 }
 
+// confirmJO32 lets JO32 count as tested, with the shared values. The shipped
+// list and the own values change with each fit, and most tests are not about
+// them.
+func confirmJO32(t *testing.T) {
+	squares, coef := chaseConfirmedSquares, chaseAreaCoef
+	chaseConfirmedSquares, chaseAreaCoef = map[string]bool{"JO32": true}, nil
+	t.Cleanup(func() { chaseConfirmedSquares, chaseAreaCoef = squares, coef })
+}
+
 func usualInput(paths, usual float64) chaseFigureInput {
 	return chaseFigureInput{pathSum: paths, usual: usual, hasUsual: true, region: "NA", band: "20m"}
 }
 
 func TestChaseChanceFollowsTheUsualCount(t *testing.T) {
-	weak, strong := chaseChance(usualInput(8, 2)), chaseChance(usualInput(8, 200))
+	weak, strong := chaseChance("JO32", usualInput(8, 2)), chaseChance("JO32", usualInput(8, 200))
 	if weak > strong/2 {
 		t.Errorf("usual count 2 gives %.3f, 200 gives %.3f: the first must be clearly lower", weak, strong)
 	}
@@ -46,7 +55,7 @@ func TestChaseConfidenceOf(t *testing.T) {
 		"no paths":            {0.45, chaseStrength{}, chaseConfidence{FT8: 45}},
 		"never 0 for FT8":     {clampChaseChance(0.0001), chaseStrength{}, chaseConfidence{FT8: 1}},
 		"never 100 for FT8":   {clampChaseChance(0.9999), chaseStrength{cwShare: 1}, chaseConfidence{FT8: 99, CW: 99}},
-		"no usual, no report": {chaseChance(usualInput(0, 0)), chaseStrength{}, chaseConfidence{FT8: 1}},
+		"no usual, no report": {chaseChance("JO32", usualInput(0, 0)), chaseStrength{}, chaseConfidence{FT8: 1}},
 	} {
 		if got := chaseConfidenceOf(c.p, c.s); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
@@ -54,10 +63,14 @@ func TestChaseConfidenceOf(t *testing.T) {
 	}
 }
 
-// Both shipped sets: more evidence never lowers a figure, and the sign raises it.
+// All shipped sets: more evidence never lowers a figure, and the sign raises it.
 func TestChaseShippedSetsAreMonotone(t *testing.T) {
 	sums := []float64{0, 0.1, 0.5, 1, 2, 3, 5, 10, 30, 100, 300, 1000}
-	for name, c := range map[string]*chaseCoef{"usual": &chaseCoefUsual, "no usual": &chaseCoefNoUsual} {
+	sets := map[string]*chaseCoef{"usual": &chaseCoefUsual, "no usual": &chaseCoefNoUsual}
+	for area, p := range chaseAreaCoef {
+		sets[area+" usual"], sets[area+" no usual"] = &p.usual, &p.noUsual
+	}
+	for name, c := range sets {
 		for _, b := range append(slices.Clone(propIntelBandOrder), "") {
 			for _, r := range append(region.AllRegions(), region.Unknown) {
 				in := chaseFigureInput{region: string(r), band: b}
@@ -67,7 +80,7 @@ func TestChaseShippedSetsAreMonotone(t *testing.T) {
 					p := c.chance(in)
 					in.heard = true
 					h := c.chance(in)
-					if p < prev || h < prevHeard || h <= p {
+					if p < prev || h < prevHeard || h < p || s <= 10 && h == p {
 						t.Fatalf("%s %s %s sum %v: %v after %v, heard %v after %v", name, b, r, s, p, prev, h, prevHeard)
 					}
 					prev, prevHeard = p, h
@@ -93,7 +106,27 @@ func TestChaseShippedSetsAreMonotone(t *testing.T) {
 	}
 }
 
+// An area with its own values uses them, and its neighbour the shared ones.
+func TestChaseChancePicksTheSetOfTheArea(t *testing.T) {
+	own := &chaseCoefPair{usual: chaseCoef{c0: 1}, noUsual: chaseCoef{c0: -1}}
+	saved := chaseAreaCoef
+	chaseAreaCoef = map[string]*chaseCoefPair{"JO32": own}
+	t.Cleanup(func() { chaseAreaCoef = saved })
+	in := usualInput(8, 20)
+	if got, want := chaseChance("JO32", in), own.usual.chance(in); got != want {
+		t.Errorf("own set: %v, want %v", got, want)
+	}
+	if got, want := chaseChance("JO31", in), chaseCoefUsual.chance(in); got != want {
+		t.Errorf("neighbour: %v, want %v", got, want)
+	}
+	in.usual, in.hasUsual = 0, false
+	if got, want := chaseChance("JO32", in), own.noUsual.chance(in); got != want {
+		t.Errorf("own set without usual values: %v, want %v", got, want)
+	}
+}
+
 func TestChaseFigureInfo(t *testing.T) {
+	confirmJO32(t)
 	ok := chaseFigureInput{hasUsual: true, region: "NA", band: "20m"}
 	with := func(f func(*chaseFigureInput)) chaseFigureInput { in := ok; f(&in); return in }
 	for name, c := range map[string]struct {
@@ -177,6 +210,7 @@ func coveredDays(days int) *fakeDaySource {
 }
 
 func TestChaseCheckBasis(t *testing.T) {
+	confirmJO32(t)
 	withHubHistory(t, chaseHistory(time.Now().Unix()))
 	q := url.Values{"qth": {"JO32"}, "calls": {"W1AW:20m:FN31,3Y0XX:20m:JD15,EA8XX:20m:IL18"}}
 
@@ -204,6 +238,21 @@ func TestChaseCheckBasis(t *testing.T) {
 	// 1500 km away.
 	if f := chaseGet(t, url.Values{"qth": {"JO32"}, "calls": {"EA1XX:20m:IM68"}}).Stations[0]; f.DX.DistanceKm > 3000 || !slices.Equal(f.Figure.NotConfirmed, []string{"distance"}) {
 		t.Errorf("near station: %+v %+v", f.DX, f.Figure)
+	}
+}
+
+// The answer takes the own values of the home area, also for a longer locator
+// in lower case, and the shared ones next to it.
+func TestChaseCheckUsesTheSetOfTheHomeArea(t *testing.T) {
+	confirmJO32(t)
+	sure := chaseCoefPair{usual: chaseCoef{c0: 50}, noUsual: chaseCoef{c0: 50}}
+	chaseAreaCoef = map[string]*chaseCoefPair{"JO32": &sure}
+	withHubHistory(t, chaseHistory(time.Now().Unix()))
+	ft8 := func(qth string) int {
+		return chaseGet(t, url.Values{"qth": {qth}, "calls": {"W1AW:20m:FN31"}}).Stations[0].ConfidencePct.FT8
+	}
+	if own, longer, next := ft8("JO32"), ft8("jo32ab"), ft8("JO31"); own != 99 || longer != 99 || next == 99 {
+		t.Errorf("JO32 %d, jo32ab %d, JO31 %d: want 99, 99 and less", own, longer, next)
 	}
 }
 
@@ -254,6 +303,7 @@ func TestChaseCheckSilentPathIsASmallChance(t *testing.T) {
 }
 
 func TestChaseCheckAnswerFields(t *testing.T) {
+	confirmJO32(t)
 	now := time.Now().Unix()
 	withHubHistory(t, append(chaseHistory(now), MQTTMessage{T: now - 240, SC: "W1AW", SL: "FN31AA", RC: "DL9ET", RL: "JO32WE", B: "20m", MD: "FT8", RP: 3}))
 	body := getChaseCheck(t, url.Values{"qth": {"JO32"}, "calls": {"W1AW:20m:FN31,Q1ZZZ:20m"}}).Body.String()

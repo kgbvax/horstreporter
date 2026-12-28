@@ -5,14 +5,15 @@ package main
 // minutes, given that the DX station is active and at least 5 reports show it
 // in that time.
 //
-//	logit(p) = c0 + a*ln(1+T) + b*ln(1+U) + H*(c - d*ln(1+T)) + region + band
+//	logit(p) = c0 + a*ln(1+T) + b*ln(1+U) + H*max(0, c - d*ln(1+T)) + region + band
 //
 // T is the sum of the path weights over all rings inside the limit in the last
 // 30 minutes, U the usual count of the area for band and region in the
 // predicted half hour, H is 1 when a station in the area reported the DX
 // station on this band in the last 30 minutes. Without U a second set of values
-// applies. The values are in chase_figure_coef.go, the test that fits and
-// grades them is TestChaseReplay.
+// applies. An area with its own fit has its own two sets, every other area
+// takes the shared ones. The values are in chase_figure_coef.go, the test that
+// fits and grades them is TestChaseReplay.
 
 import (
 	"math"
@@ -54,6 +55,9 @@ type chaseCoef struct {
 	band       map[string]float64
 }
 
+// chaseCoefPair is the set with and the set without usual values.
+type chaseCoefPair struct{ usual, noUsual chaseCoef }
+
 // chaseFigureInput is everything the formula reads.
 type chaseFigureInput struct {
 	pathSum  float64
@@ -78,24 +82,32 @@ func (c *chaseCoef) regionValue(reg string) float64 {
 	return sum / float64(len(all))
 }
 
-// chance is the formula, between 0 and 1.
+// chance is the formula, between 0 and 1. A report from the area never lowers
+// it: with very many paths the bonus of some sets would fall below 0.
 func (c *chaseCoef) chance(in chaseFigureInput) float64 {
 	lt := math.Log1p(in.pathSum)
 	z := c.c0 + c.paths*lt + c.usual*math.Log1p(in.usual) + c.regionValue(in.region) + c.band[in.band]
 	if in.heard {
-		z += c.heard - c.heardPaths*lt
+		z += max(0, c.heard-c.heardPaths*lt)
 	}
 	return 1 / (1 + math.Exp(-z))
 }
 
-// chaseChance picks the set and keeps the result where the rounded figure
-// claims neither 0 nor 100.
-func chaseChance(in chaseFigureInput) float64 {
-	c := &chaseCoefNoUsual
-	if in.hasUsual {
-		c = &chaseCoefUsual
+// chaseChance picks the set for the home square (centre of the area) and keeps
+// the result where the rounded figure claims neither 0 nor 100.
+func chaseChance(homeSquare string, in chaseFigureInput) float64 {
+	pair, ok := chaseAreaCoef[homeSquare]
+	if !ok {
+		pair = &chaseCoefPair{chaseCoefUsual, chaseCoefNoUsual}
 	}
-	return clampChaseChance(c.chance(in))
+	return pair.chance(in)
+}
+
+func (p *chaseCoefPair) chance(in chaseFigureInput) float64 {
+	if in.hasUsual {
+		return clampChaseChance(p.usual.chance(in))
+	}
+	return clampChaseChance(p.noUsual.chance(in))
 }
 
 func clampChaseChance(p float64) float64 { return math.Max(0.01, math.Min(0.99, p)) }

@@ -70,6 +70,7 @@ func chaseStationOf(t *testing.T, out chaseCheckResponse, call, band string) cha
 }
 
 func TestChaseCheckHandler(t *testing.T) {
+	confirmJO32(t)
 	now := time.Now().Unix()
 	withHubHistory(t, chaseHistory(now))
 
@@ -154,6 +155,7 @@ func TestChaseCheckPlacesDXWithoutLocatorByEntity(t *testing.T) {
 }
 
 func TestChaseCheckOwnFloors(t *testing.T) {
+	confirmJO32(t)
 	withHubHistory(t, chaseHistory(time.Now().Unix()))
 	get := func(extra url.Values) chaseStation {
 		q := url.Values{"qth": {"JO32"}, "calls": {"W1AW:20m:FN31"}}

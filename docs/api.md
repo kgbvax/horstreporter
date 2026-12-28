@@ -1167,7 +1167,7 @@ Response (shortened):
    "snr_db":{"median":-11,"best":-3},
    "evidence":{"paths":5,"reports":14,"dx_to_us":3,"us_to_dx":11,"nearest_km":1730,"median_km":2100,"newest_age_s":240,"stations_near_dx":7,"radius_km":2100,"thin":false},
    "heard_near":{"reports":3,"newest_age_s":240},
-   "figure":{"basis":"usual","confirmed":true,"not_confirmed":[]}}]}
+   "figure":{"basis":"usual","confirmed":false,"not_confirmed":["area"]}}]}
 ```
 
 - `stations` has one entry per request entry, in request order.
@@ -1191,29 +1191,22 @@ How the figure is made:
 
 1. A path weighs `w_dist * w_age`. `w_dist` is 1 up to 300 km from the DX, halves for each further 500 km and is 0 beyond 2500 km. `w_age` is 1 for a report from now and falls in a line to 0.5 at the window start. A path counts once, with its newest report (for the age) and its best SNR.
 2. `T` is the sum of the path weights over all rings inside the limit, from the last 30 minutes. `U` is the usual number of reports between the home area and the world region of the DX on this band: the mean of the last 28 complete days for the half hour from now on, out of the stored daily counts. `H` is 1 with `heard_near`, else 0.
-3. `logit(p) = c0 + a*ln(1+T) + b*ln(1+U) + H*(c - d*ln(1+T)) + region + band`.
+3. `logit(p) = c0 + a*ln(1+T) + b*ln(1+U) + H*max(0, c - d*ln(1+T)) + region + band`. Twelve home squares have their own values: JO32, IO91, JM19, KP20, FN31, CM87, PM95, QF22, RF80, KG33, GG66 and MK82. Every other square takes the shared values, and so does a neighbour of these twelve.
 4. Without usual counts a second set of values applies and the term with `U` is absent. This happens without Postgres, when the counts cover fewer than 3 days, while the first query of a day still runs (a request waits at most 300 ms for it), and for a place without a region. Such a place takes the average of the region values.
 5. `ft8` is `p` in percent, from 1 to 99. `cw` and `ssb` are `p` times the share of the path weights (in the ring that is used) whose best SNR is at or above the floor of the mode. Without paths they are 0.
 
-| Value | With usual counts | Without usual counts |
-|---|---|---|
-| c0 | -1.855 | -2.123 |
-| a | 0.610 | 0.940 |
-| b | 0.344 | none |
-| c | 2.765 | 2.906 |
-| d | 0.289 | 0.315 |
-
-The values per region and band are in `chase_figure_coef.go`.
+All values are in `chase_figure_coef.go`.
 
 There is no figure when the live reports are too old or too few. This is the case when the PSKReporter feed is more than 10 minutes late, when the newest report is older than 10 minutes, or when more than 10 minutes of the 30-minute window are missing. Such a hole comes from a restart of the server or from an outage of the feed, and it counts until it leaves the window. The answer still shows the evidence.
 
 The test and its limits:
 
-- The present values come from a separate replay of 12 areas on 22 to 25 December 2026, four winter days. One of them had a magnetic storm. The test of these values on days outside the fit is still open. `TestChaseReplay` does it and fits new values (`HORST_CHASE_REPLAY`, see the file).
-- In that replay, with the tested day left out, the figures for JO32 (22,018 cases) were 3 / 19 / 39 / 60 / 83 % on average in five groups, and 1 / 14 / 35 / 57 / 78 % came true. The Brier score was 0.108.
-- Only the area around JO32 counts as confirmed. In 9 of the 12 areas a group missed by more than 7 points, at worst by 26 points around CM87.
-- When only 1 to 4 reports show the DX station, the figure is far too high: around JO32 it stated 18 % on average and 2.5 % came true.
-- For stations 3000 km away or closer the figure is too low: around JO32 a stated 20 % came true in 47 % of the cases.
+- No area counts as confirmed yet. The first values were one shared pair, fitted on 22 to 25 December 2026. Their test on 26 and 27 December failed for JO32: in five groups they stated 3 / 18 / 39 / 60 / 83 % on average, and 1 / 10 / 30 / 53 / 79 % came true. Around CM87 the shared values stated too little instead.
+- The present values come from a fit of `TestChaseReplay` on all six days, 22 to 27 December 2026, with own values for each of the twelve areas. They were not tested on other days yet (`HORST_CHASE_REPLAY`, see the file).
+- To compare the forms, the values were fitted on three of the six days and graded on the other three, in all 20 combinations. The shared values missed 7.1 limits per area on average, and the own values 2.7. JO32 met all limits in 8 of the 20 combinations, IO91 in 17, and seven of the twelve areas in none.
+- All six days are winter days, and a magnetic storm falls into them.
+- When only 1 to 4 reports show the DX station, the figure is far too high: around JO32, on the days of the fit, it stated 16 % on average and 2 % came true.
+- For stations 3000 km away or closer the figure is too low: around JO32, on the days of the fit, a stated 20 % came true in 48 % of the cases.
 - All cases were FT8/FT4 stations placed by their own locator. Real DX spots, CW, SSB and a DX placed at the centre of its country (`dx.from` = `dxcc`) were not tested.
 
 No feed carries phone signals, so the `ssb` figure rests on FT8/FT4 SNR against the SSB floor. The endpoint scans one zero-copy view of the live history once for all entries. It reads the usual counts of the home area from Postgres with one query per area and UTC day, the same cached query that `/api/home_compare` and the from-here day curves use.

@@ -33,7 +33,7 @@ It covers the next 30 minutes and assumes that the station is active and well he
 It combines the live reports with the usual strength of the path to that world region at this hour.
 It also uses whether somebody in the area heard this very station in the last 30 minutes.
 The figures for CW and SSB follow it and are marked as estimates without a test.
-A figure counts as confirmed only where the test has passed. At this moment that is the area around JO32 only.
+A figure counts as confirmed only where the test has passed. No area has passed it yet.
 The logger logotter changes first, so that its marks fit the new figures from the first day.
 
 ### Problem Frame
@@ -136,7 +136,7 @@ Without a change, logotter loses most of its colored marks.
 
 - R12. A repeatable test runs the server's own calculation on saved raw reports and on the saved daily counts of the days before. It shows the stated and the real share for each group, for all bands together and for each band. It also shows the result for stations with 1 to 4 reports, and for stations with and without the sign from R18.
 - R17. The test runs for JO32 and for at least five other areas, among them areas with few receivers.
-- R13. The new figures go live only after this test meets the Success Criteria for JO32 on days that were not used for the correction. A figure counts as confirmed only for an area on the list of areas whose own test passed. At this moment the list holds only JO32.
+- R13. The new figures go live only after this test meets the Success Criteria for JO32 on days that were not used for the correction. A figure counts as confirmed only for an area on the list of areas whose own test passed. The list is empty until such a test passes.
 - R28. The answer shows every other figure too, but marks it as "not confirmed" and says why. This applies to:
   - all other areas,
   - stations closer than 3000 km,
@@ -217,7 +217,6 @@ The days from 22 to 25 December 2026 served to find the correction, so they do n
 - A daily test of this check on the server with stored results.
 - A separate CW test with the reports of the CW skimmers (RBN).
 - A public page with hit rates.
-- Own correction values for each area. In the replay they removed most of the misses: 1 of 200 band groups missed its limit, compared with 24 of 203. In 3 of 12 areas one group still missed, by at most 9 points.
 - An own form for stations closer than 3000 km. The best try for JO32 still missed by 12 points.
 
 **Not part of this work**
@@ -307,7 +306,7 @@ Product Contract preservation: changed with the decisions of 26 December 2026. E
 - KTD6. **Reports of the DX station go to the sign and never to the evidence.** The scan compares calls with `matchCall`, in both roles, before the reach test. A report with the DX station as sender and a receiver in the home area sets the sign. It works also when the locator in the report is far from the assumed place. Governed by R15, R18.
 - KTD7. **The late-feed rule reads the measured delay directly.** It uses `pskrFeedLag.estimate` and `noShowMaxLagSec`, as `noShowAt` does. `evalNowFor` returns a delay of 0 for a feed that is more than 30 minutes behind, so it cannot serve here. The feed also counts as broken when the newest PSKReporter report in the view is older than 10 minutes. The same applies when more than 10 minutes of the 30-minute window are missing after a restart. `liveHistoryCompleteSince`, `liveHistoryGapStart` and `liveHistoryGapEnd` give the missing part. This covers a server that measured no arrivals yet and a server that started a moment ago. Governed by R27.
 - KTD8. **New fields add to the answer, and `confidence_pct` becomes null without a figure.** The field is already null for an unknown station, so the shape stays the same. The table below lists the new fields. Governed by R2, R7, R8, R26.
-- KTD9. **The confirmed areas are a list of home squares.** The list belongs to the correction values and holds the center square of each area that passed. It holds only `JO32` now. A neighbor square is not confirmed, even when its area overlaps. Governed by R13, R28.
+- KTD9. **The confirmed areas are a list of home squares.** The list belongs to the correction values and holds the center square of each area that passed. It is empty until a test passes. A neighbor square is not confirmed, even when its area overlaps. Governed by R13, R28.
 - KTD10. **The calculation stays in its own files.** `dx_conditions.go` and `hot_bands.go` do not change. `CLAUDE.md` forbids path scoring in the shared conditions analytics, and U8 makes `chase_check` an explicit exception there.
 - KTD11. **An unknown region uses the second set and the average region value of the fit.** A region value of 0 is far above that of most regions, so it states too much. A band without its own value gets 0. Governed by R4, R28.
 - KTD12. **The FT8 figure lies between 1 and 99.** The formula never reaches 0 or 100, and rounding must not claim it. This keeps R5 true for very small chances. The CW and SSB figures can be 0 (R6).
@@ -345,7 +344,7 @@ With a late feed, the answer still shows the evidence. Only the figures are miss
 The formula in both forms:
 
 ```text
-logit(p) = c0 + a*ln(1+T) + b*ln(1+U) + H*(c - d*ln(1+T)) + region + band
+logit(p) = c0 + a*ln(1+T) + b*ln(1+U) + H*max(0, c - d*ln(1+T)) + region + band
 
 T  sum of the path weights over all rings inside the limit, last 30 minutes
 U  usual count of the area for band and region in the predicted half hour
@@ -547,7 +546,7 @@ This group stays separate because it belongs to another repository and must not 
   - Now is 12:40 UTC: the usual count weighs the slot of 12:30 with two thirds and the slot of 13:00 with one third.
   - Bouvet, a region without a name: basis `no_usual`, not confirmed, reason `region`.
   - Covers AE10. JO32 and a DX station at 1500 km on 20m: not confirmed, reason `distance`.
-  - JO32, 6000 km, 20m, usual values present: confirmed. The same from JO31: not confirmed, reason `area`.
+  - JO32 on the list, 6000 km, 20m, usual values present: confirmed. The same from JO31: not confirmed, reason `area`.
   - JO32 and 60m: not confirmed, reason `band`.
   - Both shipped sets: a figure never falls when the path sum or the usual count rises. The sign raises it for every path sum up to 1000.
 - **Verification:** No test needs a database. The files `dx_conditions.go` and `hot_bands.go` have no change.
@@ -596,7 +595,7 @@ This group stays separate because it belongs to another repository and must not 
   4. Without a fit request, it grades every saved day that is not a day of the fit. JO32 must meet all four criteria, or the test fails. Other areas only print their result.
   5. It prints the tables of R12, and for JO32 the share and the truth of figures of 30% or more.
   6. `HORST_CHASE_REPLAY_FIT` holds a list of days. With it, the test fits both sets on these days with all areas and prints them as Go constants.
-  7. Fit on 22 to 25 December, take over the constants, then grade on 26 and 27 December.
+  7. Fit on 22 to 25 December, take over the constants, then grade on 26 and 27 December. This test failed, see First Test and Second Fit.
   8. Add an area to the confirmed squares only when it meets all four criteria on unused days. Remove `no_usual` from the reasons only when the second set meets them too.
 - **Execution note:** Grade the unused days once with the final constants. A fit that includes them needs new unused days.
 - **Patterns to follow:** `TestNoShowReplay` in `no_show_replay_test.go`.
@@ -635,6 +634,36 @@ This group stays separate because it belongs to another repository and must not 
 
 ---
 
+## First Test and Second Fit
+
+The test on 26 and 27 December ran on 28 December 2026 and failed for JO32. Eight groups missed a limit, and all five groups for all bands stated too much:
+
+| Stated on average | Came true | Cases |
+|---|---|---|
+| 3% | 1% | 41,306 |
+| 18% | 10% | 15,610 |
+| 39% | 30% | 9,287 |
+| 60% | 53% | 7,753 |
+| 83% | 79% | 11,844 |
+
+The operator then chose own correction values for each area. The two tested days joined the fit, so they do not count as a test any more.
+
+The form was chosen before any new day was read. The values were fitted on three of the six days and graded on the other three, in all 20 combinations:
+
+| Form | Missed limits per area | Worst group, all bands | JO32 meets all limits |
+|---|---|---|---|
+| Shared values | 7.1 | 12.2 points | 0 of 20 |
+| Own offset only | 4.2 | 8.4 points | 0 of 20 |
+| Own offset and slopes | 3.6 | 6.7 points | 0 of 20 |
+| Own full set, pull 100 toward the shared one (chosen) | 2.7 | 6.6 points | 8 of 20 |
+| The same with own slopes for each band | 2.6 | 6.7 points | 9 of 20 |
+
+A pull between 10 and 300 gives almost the same result. Own slopes for each band need 16 more values per set and bring no clear gain, so they stay out.
+
+The next test uses 28, 29 and 30 December 2026. The values, the areas and the Success Criteria stay as they are until then. If JO32 fails again, the figures do not go live, and the operator decides. Another area joins the confirmed squares only when it meets all criteria on these days.
+
+---
+
 ## Verification Contract
 
 Commands for PR2, from the root of this repository:
@@ -645,7 +674,7 @@ Commands for PR2, from the root of this repository:
 | History views under load | `go test -race -run HubWindow ./cmd/horstreporter` and `go test -race -run Chase ./cmd/horstreporter` | tests run in both commands, no race, all tests pass |
 | Go coverage floor | `npm run test:go:coverage` | the floor in `.coverage-baseline.json` holds |
 | Page check | `npm run check` | it passes, although no page file changes |
-| Fit | `HORST_CHASE_REPLAY=<directory> HORST_CHASE_REPLAY_FIT=2026-12-22,2026-12-23,2026-12-24,2026-12-25 go test -v -count=1 -timeout 8h -run TestChaseReplay ./cmd/horstreporter` | it prints both sets |
+| Fit | `HORST_CHASE_REPLAY=<directory> HORST_CHASE_REPLAY_FIT=2026-12-22,2026-12-23,2026-12-24,2026-12-25,2026-12-26,2026-12-27 go test -v -count=1 -timeout 8h -run TestChaseReplay ./cmd/horstreporter` | it prints the shared pair and the pair of each area |
 | Grade | `HORST_CHASE_REPLAY=<directory> go test -v -count=1 -timeout 8h -run TestChaseReplay ./cmd/horstreporter` | JO32 meets all Success Criteria on unused days |
 | Concurrency | `node scripts/measure-concurrency.mjs` | no worse than before for the present endpoints |
 | Request time (R11) | a Go benchmark with 50 stations on 5 bands and 750,000 synthetic reports, before and after | at most 10% slower on the same computer |
