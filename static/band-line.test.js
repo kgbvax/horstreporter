@@ -92,7 +92,7 @@ describe('pickBandLine', () => {
         // He called an opening, so a quiet band is not what he said.
         expect(pick({ levels: { '30m': 'below' }, said: ['30m'] }).reason).toBe('quieter');
         expect(pick({ levels: { '40m': 'normal' }, said: ['40m'] }).reason).toBe('nothing_new');
-        // After a reload the episode starts again, but he did shout.
+        // After a reload the episode starts again, but he did speak.
         expect(facts({ why: { '12m': { code: 'confirming' } }, said: ['12m'] })).toEqual(['open', '12m', 'said']);
     });
 });
@@ -125,8 +125,8 @@ describe('the word from the reports per station', () => {
 
     it('keeps the texts of all reports', () => {
         const line = pick({ levels: bandLevels({ holding: [holding[0]], station_bands: [allReports('30m', 'learning')] }) });
-        expect(bandLineText(line, 'en')).toEqual({ fact: '30m is quieter than usual.', reason: 'At this hour it usually reaches Europe. Fewer reports can also mean fewer operators. I do not shout a guess.' });
-        expect(bandLineText(line, 'de')).toEqual({ fact: 'Auf 30m ist weniger los als sonst.', reason: 'Um diese Zeit geht es da meist nach Europa. Weniger Meldungen können auch weniger Funker heißen. Ich brülle keine Vermutung heraus.' });
+        expect(bandLineText(line, 'en')).toEqual({ fact: '30m is quieter than usual.', reason: 'At this hour it usually reaches Europe. Fewer reports can also mean fewer operators.' });
+        expect(bandLineText(line, 'de')).toEqual({ fact: 'Auf 30m ist weniger los als sonst.', reason: 'Um diese Zeit geht es da meist nach Europa. Weniger Meldungen können auch weniger Funker heißen.' });
     });
 
     it('ranks good news, then a weak band, then a worse one', () => {
