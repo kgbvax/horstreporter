@@ -372,7 +372,7 @@ broken do not count, and at least 10 days are necessary. A path is **missing** w
 last 30 minutes have at most 20% of that median.
 
 Response: `{qth, grid4?, generated_at, feed_lag_seconds, window_minutes, state,
-sign, not_your_radio, storm: {available, active, index?, value?, from?, to?,
+sign, not_your_radio, gap_until?, storm: {available, active, index?, value?, from?, to?,
 until?, source?}, recovery?: {region, value, ended, until, sign_until?, source},
 paths: {status, reason?, usual, looks_normal, area_quiet, missing:
 [{band, regions: [{region, live, usual, closed}]}]}, works_now?: {band, region,
@@ -382,11 +382,18 @@ live}, next_opening?: {band, region, start (UTC), starts_in_min, judgment?}, ope
 |---|---|---|
 | `no_show` | during a storm, 2 or more bands to one region are missing, or at any time the same paths on 3 or more bands were missing in the last three complete half hours and are missing now. During a recovery, 2 bands to `recovery.region` are sufficient for this second rule | true |
 | `storm` | a storm, and `no_show` does not apply or cannot be judged | true |
-| `recovery` | the days after a storm, and `no_show` does not apply or cannot be judged | true while `sign_until` is present |
-| `uncertain` | at least one path is missing | false |
-| `clear` | no usual path is missing | false |
+| `recovery` | the days after a storm, and `no_show` does not apply or cannot be judged | true while `sign_until` or `gap_until` is present |
+| `uncertain` | at least one path is missing | true while `gap_until` is present |
+| `clear` | no usual path is missing | true while `gap_until` is present |
 | `blind` | the feed is more than 10 minutes late or below 60% of its usual world total, or the history is not readable (`paths.reason`: `feed_late`, `feed_low`, `history`) | false |
 | `too_little` | the area has no usual path at this hour, or `paths.reason` is `short_history` (less than 10 days of records) or `no_square` (the exact square is not known) | false |
+
+The live window slides, so a path near the limit can end `no_show` for a few
+minutes. The sign is therefore also on while the last three complete half hours alone
+meet the second `no_show` rule, for paths that are still usual at this hour.
+`gap_until` (unix seconds) is the end of the newest of them, and it is present only when
+the sign has this reason. The sign goes at once when `looks_normal` or `area_quiet` is
+true. `not_your_radio` is false in this case.
 
 `paths.status` is `ok`, `blind` or `too_little` in every state, so a `storm`
 or `recovery` answer also tells whether the paths could be judged. `closed` is true only when
@@ -1330,6 +1337,19 @@ off):
 With `-record-copy-status`, a top-level `record_copy` block reports the last
 good copy of the permanent tables (`docs/runbooks/permanent-record-copies.md`):
 `last_good_unix` (0 = none yet), `age_seconds` (-1 = none yet) and `bytes`.
+
+With `-report-archive-dir`, a top-level `report_archive` block reports the daily
+files of all PSKReporter reports (`docs/runbooks/report-archive.md`). It holds
+only dates and counts of days:
+
+| Field | Meaning |
+|---|---|
+| `last_written_day` | last UTC day with a good file (`""` = none yet) |
+| `last_home_day` | last day that arrived at the home machine (`""` = none yet, needs `-report-archive-arrived-file`) |
+| `days_not_home` | days with a file on the server that did not arrive at home |
+| `days_to_write` | finished days without a good file. Their raw reports are kept |
+| `days_lost` | days whose raw reports were deleted before the last count, because the volume was 90% full |
+| `days_with_holes` | days with a file that misses half hours, because the database held no report of them |
 
 #### Complete counts
 

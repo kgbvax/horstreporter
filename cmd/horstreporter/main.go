@@ -10,12 +10,14 @@ import (
 	_ "net/http/pprof"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"horstreporter"
@@ -274,6 +276,12 @@ func main() {
 		"Store the days that dx_region_baseline_daily still holds again with complete counts (needs -almanac-fold-enable and -almanac-disk-path; false: skip).")
 	flag.StringVar(&recordCopyStatusPath, "record-copy-status", "",
 		"File that scripts/record-export.sh writes after a good copy of the permanent tables; its age is shown in /api/stats. Empty = not shown.")
+	reportArchiveDirFlag := flag.String("report-archive-dir", "",
+		"Directory for one Parquet file per UTC day with all PSKReporter reports (docs/runbooks/report-archive.md). Raw reports are then deleted only after the file of their day is complete. Empty = no archive.")
+	reportArchiveDiskPathFlag := flag.String("report-archive-disk-path", "",
+		"A path on the volume of dx_raw_spots: when that volume is 90% full, raw reports are deleted at their normal age without a file. Empty = the volume of -report-archive-dir.")
+	reportArchiveArrivedFlag := flag.String("report-archive-arrived-file", "",
+		"File in which scripts/archive-export.sh lists the days that arrived at the home machine, for /api/stats.")
 	flag.Parse()
 	// hub.history starts empty; the startup backfill (if any) moves this back.
 	liveHistoryCompleteSince.Store(time.Now().Unix())
@@ -503,6 +511,8 @@ func main() {
 	} else {
 		liveHistoryCompleteSince.Store(ingestStart)
 	}
+	dxBaseline.ExpectSource("mqtt")
+	recordProgramStop()
 	go startMQTT()
 
 	// The callsign cache, fed from PSKReporter/WSPR history: /api/call_square
@@ -523,6 +533,7 @@ func main() {
 	// Optional RBN and WSPR ingests.
 	if *rbnEnable || *wsprEnable {
 		if *rbnEnable {
+			dxBaseline.ExpectSource("rbn")
 			rbnCall := strings.TrimSpace(*rbnCallsign)
 			if rbnCall == "" {
 				rbnCall = strings.TrimSpace(os.Getenv("RBN_CALLSIGN"))
@@ -560,6 +571,7 @@ func main() {
 		}
 
 		if *wsprEnable {
+			dxBaseline.ExpectSource("wspr")
 			go startWSPRIngest(wsprConfig{
 				Enabled:     true,
 				Endpoint:    strings.TrimSpace(*wsprEndpoint),
@@ -623,6 +635,18 @@ func main() {
 		logInfo("MCP endpoint enabled at /mcp (default qth %q)", *mcpDefaultQTHFlag)
 	}
 
+	// One file per day with all PSKReporter reports. With a wrong path the app
+	// still runs, but it keeps the raw reports and logs the error.
+	if *reportArchiveDirFlag != "" {
+		if st := dxBaseline.postgresStore(); st != nil {
+			reportArchiver = newReportArchive(st, *reportArchiveDirFlag, *reportArchiveDiskPathFlag, *reportArchiveArrivedFlag, *dxRawSpotRetentionDaysFlag)
+			go reportArchiver.run()
+			logInfo("Report archive enabled: %s", *reportArchiveDirFlag)
+		} else {
+			logError("Report archive: -report-archive-dir needs Postgres")
+		}
+	}
+
 	// dx_raw_spots retention loop: prune rows older than the configured
 	// window once an hour. Disabled when retention is set to 0 days.
 	if dxBaseline != nil && *dxRawSpotRetentionDaysFlag > 0 {
@@ -636,6 +660,13 @@ func main() {
 			for {
 				<-t.C
 				cutoff := time.Now().Unix() - int64(retentionDays)*24*60*60
+				if reportArchiver != nil {
+					limited, err := reportArchiver.pruneCutoff(context.Background(), cutoff)
+					if err != nil {
+						logError("Report archive: raw reports are kept: %v", err)
+					}
+					cutoff = limited
+				}
 				n, err := dxBaseline.PruneRawSpotsOlderThan(cutoff)
 				if err != nil {
 					logInfo("dx_raw_spots prune failed (cutoff=%d, retention=%dd): %v", cutoff, retentionDays, err)
@@ -703,6 +734,22 @@ func main() {
 			logFatal("HTTP server failed: %v", err)
 		}
 	}
+}
+
+// programStopLimit bounds the last flush: the next start waits for it.
+const programStopLimit = 20 * time.Second
+
+// recordProgramStop writes the queued reports and the time of the stop when
+// the service manager ends the program (SIGTERM) or on Ctrl-C.
+func recordProgramStop() {
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	go func() {
+		sig := <-stop
+		logInfo("Stopping on %s", sig)
+		dxBaseline.StopStore(programStopLimit)
+		os.Exit(0)
+	}()
 }
 
 // Read-side limits for the public listeners: they bound slow-header

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -673,13 +674,18 @@ func TestMCPBandMeaning(t *testing.T) {
 		t.Errorf("80m item: %v", it)
 	}
 
+	generatedAt := regexp.MustCompile(`"generated_at":\d+,?`)
 	for tool, off := range map[string]map[string]any{"rank_bands": offRank, "compare_areas": offCompare} {
 		args := qth
 		if tool == "compare_areas" {
 			args = places
 		}
 		on := call(tool, args)
-		if a, b := mustJSON(t, off), mustJSON(t, on); a != b {
+		// The clock can pass to the next second between the two answers.
+		noTime := func(answer map[string]any) string {
+			return generatedAt.ReplaceAllString(mustJSON(t, answer), "")
+		}
+		if a, b := noTime(off), noTime(on); a != b {
 			t.Errorf("%s changed with the switch:\n%s\n%s", tool, a, b)
 		}
 		if !strings.Contains(on["summary"].(string), "all reports") {
@@ -704,5 +710,13 @@ func TestNoShowItemsNeverSayClosed(t *testing.T) {
 	}
 	if strings.Contains(got, "closed") {
 		t.Errorf("calls a usual path closed: %q", got)
+	}
+}
+
+// A sign with no path missing at the moment still needs a reason in the list.
+func TestNoShowItemsNameTheGapOfAHeldSign(t *testing.T) {
+	items := noShowItems(&noShowResponse{State: noShowClear, Sign: true, GapUntil: unixAt(noShowTestDay, 18, 0)})
+	if len(items) != 1 || items[0].Kind != "path_missing" || !strings.Contains(items[0].Reason, "until 18:00 UTC") {
+		t.Errorf("items: %+v", items)
 	}
 }

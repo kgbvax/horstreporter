@@ -1,4 +1,4 @@
-import { WSPR_REGION_NAMES, getSolarZenithAngle, greatCircleDistanceKm, regionForLatLng } from './utils.js';
+import { getSolarZenithAngle } from './utils.js';
 
 // home-compare.js — the rules of the "vs Home" view, without DOM access and
 // without a clock of its own. Input is the /api/home_compare payload: the
@@ -121,56 +121,29 @@ export function todayMark(cell) {
     return null;
 }
 
-// --- Likely reason ------------------------------------------------------------
+// --- Facts about the two places -----------------------------------------------
 
-// One representative point per region (latitude, longitude). A region is large,
-// so this is rough; the sentence says "likely".
-const REGION_POINTS = {
-    EU: [50, 10], NA: [40, -95], SA: [-15, -58], AF: [0, 20], AS: [45, 90], JA: [36, 138],
-    OC: [-5, 160], VK: [-25, 134], KH6: [21, -157], CAR: [18, -72], AN: [-80, 0],
-};
-const DAYLIGHT_BANDS = new Set(['20m', '17m', '15m', '12m', '10m']);
-const DARKNESS_BANDS = new Set(['160m', '80m', '60m', '40m']);
-const LATITUDE_BANDS = new Set(['30m', ...DAYLIGHT_BANDS]);
-const MIN_DISTANCE_KM = 1000;
 const MIN_LATITUDE_DEG = 5;
 const DAY_MS = 86_400_000;
 
-// A one-sentence likely reason for a 'more' / 'less' reading, or '' when no
-// rule predicts the observed direction. `here` / `home` are the payload's
+// Sentences on how the sun and the latitude of the two places differ, or ''.
+// Facts only, never a cause: nothing here tests why a path differs. They do not
+// depend on the band or the reading, because a fact that appears only when it
+// fits the reading would suggest a cause. `here` / `home` are the payload's
 // places, `nowMs` the current time.
-export function likelyReason(here, home, band, region, slot, kind, nowMs) {
-    if (kind !== 'more' && kind !== 'less') return '';
-    // The place where the path is stronger, and the other one.
-    const [strong, weak] = kind === 'more' ? [here, home] : [home, here];
-
+export function placeFacts(here, home, slot, nowMs) {
+    const facts = [];
     // The middle of the 28-day reference period, in the middle of the slot.
     const date = new Date(Math.floor(nowMs / DAY_MS) * DAY_MS - 14 * DAY_MS + (slot * 30 + 15) * 60_000);
     const sunUp = (p) => getSolarZenithAngle(p.lat, p.lng, date) < 90;
-    const up = sunUp(strong);
-    if (up !== sunUp(weak)) {
-        if (up && DAYLIGHT_BANDS.has(band)) {
-            return `Likely because the sun is up at ${strong.grid4} but down at ${weak.grid4}, and ${band} depends on daylight.`;
-        }
-        if (!up && DARKNESS_BANDS.has(band)) {
-            return `Likely because it is dark at ${strong.grid4} but light at ${weak.grid4}, and ${band} reaches far in the dark.`;
-        }
+    if (sunUp(here) !== sunUp(home)) {
+        const [day, night] = sunUp(here) ? [here, home] : [home, here];
+        facts.push(`In the middle of the 28 days, the sun is up at ${day.grid4} and down at ${night.grid4} at this time.`);
     }
-
-    const point = REGION_POINTS[region];
-    const local = [here, home].some((p) => regionForLatLng(p.lat, p.lng) === region);
-    if (point && !local) {
-        const km = (p) => greatCircleDistanceKm(p.lat, p.lng, point[0], point[1]);
-        const nearer = km(weak) - km(strong);
-        if (nearer >= MIN_DISTANCE_KM) {
-            const rounded = (Math.round(nearer / 10) * 10).toLocaleString('en-US');
-            return `Likely because ${WSPR_REGION_NAMES[region]} is about ${rounded} km nearer to ${strong.grid4} than to ${weak.grid4}.`;
-        }
+    const degrees = Math.abs(home.lat) - Math.abs(here.lat);
+    if (Math.abs(degrees) >= MIN_LATITUDE_DEG) {
+        const nearer = degrees > 0 ? here : home;
+        facts.push(`${nearer.grid4} is about ${Math.round(Math.abs(degrees))}° nearer to the equator.`);
     }
-
-    const degrees = Math.abs(weak.lat) - Math.abs(strong.lat);
-    if (LATITUDE_BANDS.has(band) && degrees >= MIN_LATITUDE_DEG) {
-        return `Likely because ${strong.grid4} is about ${Math.round(degrees)}° nearer to the equator, where ${band} usually stays open longer.`;
-    }
-    return '';
+    return facts.join(' ');
 }

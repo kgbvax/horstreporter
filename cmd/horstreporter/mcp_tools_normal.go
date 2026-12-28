@@ -784,6 +784,10 @@ func noShowItems(n *noShowResponse) []mcpUnusualItem {
 			"a magnetic storm (up to Kp %.1f) ended at %s UTC; paths to %s on 40m and 80m can still be weak until %s UTC; a possible reason, not a proven cause (%s)",
 			r.Value, time.Unix(r.Ended, 0).UTC().Format(layout), names[r.Region], time.Unix(r.Until, 0).UTC().Format(layout), r.Source)})
 	}
+	if n.GapUntil > 0 {
+		items = append(items, mcpUnusualItem{Kind: "path_missing", Reason: fmt.Sprintf(
+			"usual paths were missing on several lower bands for at least 90 minutes until %s UTC; they look better now, but not normal", time.Unix(n.GapUntil, 0).UTC().Format("15:04"))})
+	}
 	if len(n.Paths.Missing) == 0 {
 		return items
 	}

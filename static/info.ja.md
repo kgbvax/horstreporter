@@ -56,6 +56,8 @@ horstreporter は中核として pskreporter の firehose を *一度だけ* 購
 
 このプロジェクトは Affero GPL のもとでオープンソースです。
 
+データは Philip Gladstone の <a href="https://www.pskreporter.info" target="_blank">PSK Reporter</a>、ライブスポットは Tom Fanning M0LTE の <a href="http://mqtt.pskreporter.info/" target="_blank">mqtt.pskreporter.info</a> によるものです。
+
 都市名のデータは <a href="https://www.geonames.org" target="_blank">GeoNames</a>（ライセンス <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>）を短縮・変換したものです。
 
 地磁気指数 Kp は <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>（ライセンス <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>）のデータです。

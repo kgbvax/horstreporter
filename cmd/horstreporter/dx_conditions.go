@@ -560,6 +560,8 @@ func (e *DxBaselineEngine) Observe(m MQTTMessage) {
 			if st != nil {
 				st.observeRawOnly(m, band)
 			}
+		} else if st := e.postgresStore(); st != nil {
+			st.skipReport(m.T)
 		}
 		return
 	}

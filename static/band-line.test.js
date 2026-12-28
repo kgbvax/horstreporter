@@ -21,6 +21,10 @@ describe('pickBandLine', () => {
         expect(facts({ levels: { '80m': 'above' }, usual: {} })).toEqual(['above', '80m', 'no_opening']);
     });
 
+    it('treats a held sign as bad news, also when no path is missing', () => {
+        expect(facts({ noShow: { ...clear, sign: true, gap_until: 1798100000 }, levels: { '80m': 'normal' } })).toEqual(['', '', 'bad_news']);
+    });
+
     it('says nothing about a band without live reports or a band that is off', () => {
         expect(pick({ levels: { '40m': 'normal' } }).band).toBe('40m'); // 30m is absent, not silent
         expect(facts({ bands: ['20m'], levels: { '30m': 'below', '20m': 'normal' } })).toEqual(['nothing', '', 'quiet']);
@@ -88,7 +92,7 @@ describe('pickBandLine', () => {
         // He called an opening, so a quiet band is not what he said.
         expect(pick({ levels: { '30m': 'below' }, said: ['30m'] }).reason).toBe('quieter');
         expect(pick({ levels: { '40m': 'normal' }, said: ['40m'] }).reason).toBe('nothing_new');
-        // After a reload the episode starts again, but he did shout.
+        // After a reload the episode starts again, but he did speak.
         expect(facts({ why: { '12m': { code: 'confirming' } }, said: ['12m'] })).toEqual(['open', '12m', 'said']);
     });
 });
@@ -121,8 +125,8 @@ describe('the word from the reports per station', () => {
 
     it('keeps the texts of all reports', () => {
         const line = pick({ levels: bandLevels({ holding: [holding[0]], station_bands: [allReports('30m', 'learning')] }) });
-        expect(bandLineText(line, 'en')).toEqual({ fact: '30m is quieter than usual.', reason: 'At this hour it usually reaches Europe. Fewer reports can also mean fewer operators. I do not shout a guess.' });
-        expect(bandLineText(line, 'de')).toEqual({ fact: 'Auf 30m ist weniger los als sonst.', reason: 'Um diese Zeit geht es da meist nach Europa. Weniger Meldungen können auch weniger Funker heißen. Ich brülle keine Vermutung heraus.' });
+        expect(bandLineText(line, 'en')).toEqual({ fact: '30m is quieter than usual.', reason: 'At this hour it usually reaches Europe. Fewer reports can also mean fewer operators.' });
+        expect(bandLineText(line, 'de')).toEqual({ fact: 'Auf 30m ist weniger los als sonst.', reason: 'Um diese Zeit geht es da meist nach Europa. Weniger Meldungen können auch weniger Funker heißen.' });
     });
 
     it('ranks good news, then a weak band, then a worse one', () => {
@@ -159,13 +163,14 @@ describe('bandLineText', () => {
             for (const lang of ['en', 'de']) {
                 const t = bandLineText({ fact, reason, band: '20m', regions: [], until: Date.UTC(2026, 11, 25, 18) }, lang);
                 expect(t.fact, `${lang} ${fact}`).toMatch(/\w.*\.$/);
-                expect(t.reason, `${lang} ${reason}`).toMatch(/\w.*\.$/);
+                expect(t.reason, `${lang} ${reason}`).toMatch(reason === 'bad_news' ? /^$/ : /\w.*\.$/);
                 expect(t.fact + t.reason).not.toMatch(/undefined|Invalid/);
                 seen[lang].add(t.fact);
             }
         }
         expect([...seen.de].some((x) => seen.en.has(x))).toBe(false);
-        expect(bandLineText({ fact: '', reason: 'bad_news', band: '', regions: [], until: 0 }, 'en').fact).toBe('');
+        expect(bandLineText({ fact: '', reason: 'bad_news', band: '', regions: [], until: 0 }, 'en')).toEqual({ fact: '', reason: '' });
+        expect(bandLineText({ fact: 'weak', reason: 'bad_news', band: '80m', regions: ['EU'], until: 0 }, 'en').reason).toBe('At this hour it usually reaches Europe.');
     });
 
     it('names the usual regions', () => {

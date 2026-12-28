@@ -1393,10 +1393,11 @@ export function initHorstKevin({ getQth, getSurroundings, getCurrentBand, getEna
         const paths = currentNoShow(noShow.data, noShow.receivedAt, Date.now())?.paths;
         if (paths?.status === 'blind' && (line.fact === 'feed' || (line.fact === 'no_answer' && paths.reason === 'stale'))) return '';
         const { fact, reason } = bandLineText(line, lang);
+        if (!fact && !reason) return '';
         return `
             <section class="hk-section hk-line">
                 ${fact ? `<p class="hk-line-fact">${escapeHtml(fact)}</p>` : ''}
-                <p class="hk-line-reason">${escapeHtml(reason)}</p>
+                ${reason ? `<p class="hk-line-reason">${escapeHtml(reason)}</p>` : ''}
             </section>`;
     }
 

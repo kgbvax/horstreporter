@@ -43,7 +43,7 @@ const TEXT = {
             station_normal: (b) => `Stations on ${b} get out as usual.`,
             weak: (b) => `${b} is weak. Hardly anybody around you is heard there.`,
             closed_hour: 'Usually none of your bands is open at this hour.',
-            nothing: 'Nothing worth shouting about on your bands.',
+            nothing: 'Nothing special on your bands.',
             too_few: 'Too few reports around you to compare.',
         },
         reason: {
@@ -52,16 +52,15 @@ const TEXT = {
             no_answer: 'The server does not answer me.',
             feed: 'The report feed is late or broken.',
             bands_off: 'So I keep my mouth shut.',
-            bad_news: 'Bad news stays in here. I do not shout it.',
             answered: 'You already went there, so I say no more.',
             said: 'I said that already.',
-            confirming: 'I want to see it again before I shout.',
+            confirming: 'I want to see it again before I call it.',
             cooldown: (at) => `I called it a short time ago. I stay quiet about it until ${at}.`,
             cap: 'I used up my calls for today.',
             min_gap: (at) => `I only just spoke. The next one can come at ${at}.`,
             usual: 'That is not news, that is Tuesday.',
             no_opening: 'I do not see a clear opening yet.',
-            quieter: 'Fewer reports can also mean fewer operators. I do not shout a guess.',
+            quieter: 'Fewer reports can also mean fewer operators.',
             nothing_new: 'Nothing new, so I keep quiet.',
             quiet: 'So I keep quiet.',
             no_guess: 'I do not guess.',
@@ -89,7 +88,7 @@ const TEXT = {
             station_normal: (b) => `Auf ${b} kommen die Stationen raus wie immer.`,
             weak: (b) => `${b} ist schwach. Aus deiner Gegend wird dort kaum jemand gehört.`,
             closed_hour: 'Um diese Zeit ist meist keins deiner Bänder offen.',
-            nothing: 'Auf deinen Bändern ist nichts, wofür ich brüllen würde.',
+            nothing: 'Auf deinen Bändern ist nichts Besonderes los.',
             too_few: 'Aus deiner Gegend kommen zu wenige Meldungen für einen Vergleich.',
         },
         reason: {
@@ -98,16 +97,15 @@ const TEXT = {
             no_answer: 'Der Server antwortet mir nicht.',
             feed: 'Die Meldungen kommen zu spät oder gar nicht.',
             bands_off: 'Also halte ich die Klappe.',
-            bad_news: 'Schlechte Nachrichten bleiben hier drin. Die brülle ich nicht heraus.',
             answered: 'Da warst du schon, also sage ich nichts mehr.',
             said: 'Das habe ich schon gesagt.',
-            confirming: 'Ich will es noch mal sehen, bevor ich brülle.',
+            confirming: 'Ich will es noch mal sehen, bevor ich es ansage.',
             cooldown: (at) => `Das habe ich vor Kurzem angesagt. Bis ${at} sage ich dazu nichts mehr.`,
             cap: 'Meine Ansagen für heute sind aufgebraucht.',
             min_gap: (at) => `Ich habe gerade erst geredet. Um ${at} darf ich wieder.`,
             usual: 'Das ist keine Nachricht, das ist Dienstag.',
             no_opening: 'Eine klare Öffnung sehe ich noch nicht.',
-            quieter: 'Weniger Meldungen können auch weniger Funker heißen. Ich brülle keine Vermutung heraus.',
+            quieter: 'Weniger Meldungen können auch weniger Funker heißen.',
             nothing_new: 'Nichts Neues, also bin ich still.',
             quiet: 'Also bin ich still.',
             no_guess: 'Ich rate nicht.',
@@ -159,8 +157,9 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
     // For a callsign without a square the server names that reason first, so the lag counts too.
     if (['feed_late', 'feed_low'].includes(paths?.reason) || (fresh && noShow.feed_lag_seconds > MAX_FEED_LAG_S)) return line('feed', 'feed');
 
+    // Bad news needs no reason for his silence, so this reason has no text.
     const badNews = line('', 'bad_news');
-    const signState = ['storm', 'no_show'].includes(noShow?.state) || (noShow?.state === 'recovery' && noShow.sign);
+    const signState = ['storm', 'no_show'].includes(noShow?.state) || (noShow?.state === 'recovery' && noShow.sign) || Boolean(noShow?.gap_until);
     if (!bands.length) return signState ? badNews : line('bands_off', 'bands_off');
 
     const regionsOf = (b) => usual[b] || [];
@@ -205,11 +204,11 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
     return line('too_few', 'no_guess');
 }
 
-/** The line in his words. `fact` is '' when the section above it is the fact. */
+/** The line in his words. Both parts are '' when the section above says it all. */
 export function bandLineText(line, lang) {
     const t = TEXT[lang] || TEXT.en;
     const say = (entry, arg) => (typeof entry === 'function' ? entry(arg) : entry || '');
     const clock = new Date(line.until).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit' });
     const reaches = line.regions.length ? t.reaches(t.list(regionPhrases(line.regions, lang))) : '';
-    return { fact: say(t.fact[line.fact], line.band), reason: reaches + say(t.reason[line.reason], clock) };
+    return { fact: say(t.fact[line.fact], line.band), reason: (reaches + say(t.reason[line.reason], clock)).trim() };
 }

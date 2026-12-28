@@ -29,7 +29,7 @@ execution: code
 
 HorstReporter gets a "Compared with home" portrait of the current place.
 A matrix of bands and regions shows where the place has more or less than home at any hour of a normal day.
-Each path opens into its daily curve at both places, with a likely reason and a mark for an unusual day.
+Each path opens into its daily curve at both places, with facts about the two places and a mark for an unusual day.
 
 ### Problem Frame
 
@@ -81,7 +81,7 @@ Activity at 21:00 UTC is about 2% of the daily peak.
 
 - R11. A selected path shows the normal daily curves of both places together, with the chosen time marked. Each curve is a percentage of its own daily peak.
 - R12. If today is clearly above or below the normal of the current place, the path has a mark at the current time.
-- R13. If a reason follows from daylight, latitude or distance, a selected path shows it in one sentence. The sentence says that the reason is likely. Without such a basis, no reason appears.
+- R13. If the sun or the latitude differs between the two places, a selected path states that as a fact. The view never claims a cause.
 
 **Honesty**
 
@@ -91,7 +91,7 @@ Activity at 21:00 UTC is about 2% of the daily peak.
 
 - F1. At the radio in a new place
   - **Trigger:** The operator changes the current place, for example to JM19. Home is JO32.
-  - **Steps:** The operator opens the comparison. The matrix shows the current half hour. The operator sees what is more and less than at home, and which paths are unusual today. The operator selects one path and reads its two curves and the likely reason.
+  - **Steps:** The operator opens the comparison. The matrix shows the current half hour. The operator sees what is more and less than at home, and which paths are unusual today. The operator selects one path and reads its two curves and the facts about the places.
   - **Covered by:** R1, R2, R4, R6, R7, R10, R11, R12, R13
 - F2. Learn the place
   - **Trigger:** The operator wants to know how a day at this place differs from home.
@@ -180,7 +180,7 @@ Planning resolved the six questions that this section held:
 - KTD8. **One arrow is the main sign of a cell.** The arrow points up or down, and a double arrow marks a strong difference. An equal sign means about the same, an empty cell means nearly closed at both places, and a question mark means unknown. A small plus or minus in the corner shows the whole-day mark. A small dot above or below the arrow shows the today mark. Color repeats the arrow and never stands alone. Implements R9.
 - KTD9. **A slow first load reports `pending`.** The day query can take about 20 seconds on a cold database. The handler waits a short time, returns `pending: true`, and the view asks again every 3 seconds. A pending answer carries `Cache-Control: no-store`, so that the browser does not repeat it from its cache. The existing server cache holds one entry per area and UTC day.
 - KTD10. **The today mark uses the existing from-here view.** The view requests `prop_intel/v2` with `from_here=true`, `sources=pskr`, `rings=2`, `minutes=30` and `silent=1`. Its `qth` is the resolved square from the `home_compare` response, because the live view has no normal values for a callsign. That response already corrects for a late feed. Implements R12.
-- KTD11. **Reasons follow three fixed rules.** (session-settled: user-approved, chosen over free text: a rule stays silent when it does not fit.) The reason table below holds the rules. Implements R13.
+- KTD11. **The view states facts and no reasons.** (session-settled: user-directed on 2026-12-26, in place of likely reasons: nothing tests the cause.) The facts table below holds the rules. Implements R13.
 - KTD12. **Home is one value in the browser storage under `homeQth`.** The key is separate from `qth`, so a change of the current place cannot touch it. No server account exists. Implements R1.
 - KTD13. **A slot with fewer than 3 covered days reads as unknown.** The curve code returns 0 for a slot without ingest, and that 0 looks like silence. The response therefore carries the covered days per slot. The value 3 is the existing `propIntelMinSampleDays`.
 
@@ -208,34 +208,16 @@ The today mark compares live with expected reports. It appears at a ratio of at 
 
 These rules gave the correct reading for AE1, AE2, AE3 and AE8 on the test data. In that data, 34% of the half hours at JM19 and 32% at JO69 show a difference. An exchange of the places gave the mirrored reading in every slot.
 
-### Reasons
+### Facts
 
-The rules apply in this order. A rule gives a reason only when the observed difference has the direction that the rule predicts. Distances and solar angles use the center of the two areas and one representative point per region. The solar angle uses the date 14 days before today, which is the middle of the reference period.
+The view shows each fact that applies, for every selected path. A fact does not depend on the band or on the reading, because a fact that appears only when it fits would suggest a cause. Solar angles use the center of the two areas and the date 14 days before today, which is the middle of the reference period.
 
-| Order | Rule | Bands | Predicts more here |
-|---|---|---|---|
-| 1 | Daylight: the sun is up at only one of the two places | 20m to 10m | The sun is up here |
-| 1 | Darkness: the sun is up at only one of the two places | 160m to 40m | The sun is down here |
-| 2 | Distance: the region is at least 1000 km nearer to one place | All | The region is nearer to here |
-| 3 | Latitude: the places are at least 5 degrees of latitude apart | 30m to 10m | Here is nearer to the equator |
+| Fact | Appears when |
+|---|---|
+| The sun is up at one place and down at the other | The sun is up at only one of the two places |
+| One place is nearer to the equator, in degrees | The places are at least 5 degrees of latitude apart |
 
-The representative points are a simplification, because a region is large. The word "likely" covers that.
-
-| Region | Latitude | Longitude |
-|---|---|---|
-| EU | 50 | 10 |
-| NA | 40 | -95 |
-| SA | -15 | -58 |
-| AF | 0 | 20 |
-| AS | 45 | 90 |
-| JA | 36 | 138 |
-| OC | -5 | 160 |
-| VK | -25 | 134 |
-| KH6 | 21 | -157 |
-| CAR | 18 | -72 |
-| AN | -80 | 0 |
-
-The distance rule does not apply to the region that contains either place. The opposite case predicts less here. Cells that read as about the same or unknown get no reason.
+The first version gave likely reasons from distance, daylight and latitude. On 2026-12-26, the user removed the distance reason and changed the other two to facts, because nothing tests the cause. In the data of four pairs of places, the distance rule matched the direction in only about 69% of the half hours with a difference.
 
 ### High-Level Technical Design
 
@@ -247,11 +229,11 @@ flowchart TB
   V -->|every 3 s while pending| E[GET /api/home_compare]
   E --> C[Day curve cache, one entry per area and UTC day]
   C --> D[(dx_region_baseline_daily)]
-  E -->|curves of both places| M[Compare module: scale, limits, reasons]
+  E -->|curves of both places| M[Compare module: scale, limits, facts]
   V -->|current slot only| T[GET /api/prop_intel/v2]
   M --> X[Matrix]
   T --> X
-  X -->|selected path| P[Two curves and the likely reason]
+  X -->|selected path| P[Two curves and the facts]
 ```
 
 The view has these states:
@@ -288,7 +270,7 @@ U1 and U2 are independent. U3 needs U1. U4 needs U2 and U3. U5 and U6 need U4. U
 ### Risks
 
 - **Two cold queries at the same time.** A first request reads two areas. The cache shares one query per area between all users, and `prop_intel/v2` already allows the same query for any locator. This plan adds no new limit.
-- **Operator habits look like propagation.** A local evening with many operators raises the count. The statement from R14 and the word "likely" from R13 cover this limit.
+- **Operator habits look like propagation.** A local evening with many operators raises the count. The statement from R14 covers this limit, and R13 claims no cause.
 - **A narrow dock.** The matrix has 11 region columns and the dock can be 360 pixels wide. If the matrix does not fit, it scrolls inside its own container.
 
 ---
@@ -327,13 +309,13 @@ U1 and U2 are independent. U3 needs U1. U4 needs U2 and U3. U5 and U6 need U4. U
 
 ### U2. Compare rules as a pure module
 
-- **Goal:** Two sets of curves become a reading, a whole-day mark and a likely reason for each path and slot.
+- **Goal:** Two sets of curves become a reading, a whole-day mark for each path and slot, with facts about the two places.
 - **Requirements:** R4, R7, R8, R10, R13, R15, KTD2, KTD5, KTD6, KTD7, KTD11, KTD13
 - **Dependencies:** None
 - **Files:** `static/home-compare.js` (new), `test/home-compare.test.js` (new)
-- **Approach:** The module takes the endpoint response and returns plain objects. It has no DOM access and no clock of its own. The Limits and Reasons tables are the only source of the values.
+- **Approach:** The module takes the endpoint response and returns plain objects. It has no DOM access and no clock of its own. The Limits and Facts tables are the only source of the values.
 - **Execution note:** Write the acceptance examples as failing tests first. The Appendix holds their numbers.
-- **Patterns to follow:** The exported pure functions of `static/cond-now.js`, and the solar and distance helpers in `static/utils.js`.
+- **Patterns to follow:** The exported pure functions of `static/cond-now.js`, and the solar helpers in `static/utils.js`.
 - **Test scenarios:**
   - Covers AE1. 20m to North America from JM19 in slot 42 reads as more than home, strong.
   - Covers AE2. The same path from JO69 in slot 42 reads as about the same.
@@ -349,11 +331,9 @@ U1 and U2 are independent. U3 needs U1. U4 needs U2 and U3. U5 and U6 need U4. U
   - A slot with 2 covered days reads as unknown, and a slot with 3 does not.
   - Home or current place with a total of 0 gives unknown for each path, no whole-day mark and no division by zero.
   - The scale includes a path that is silent in the chosen slot.
-  - 20m to North America from JM19 in slot 42 gets the latitude reason with a December date.
-  - Africa from JM19 gets the distance reason, because it is about 1240 km nearer than from JO32. South America on 20m in slot 42 is about 990 km nearer and gets the latitude reason.
-  - A path that is weaker here although the place is further south gets no latitude reason.
-  - A 30m path never gets the daylight reason.
-  - A cell that reads as about the same gets no reason.
+  - JM19 against JO32 gets the latitude fact, and an exchange of the places gives the same text.
+  - JO69 against JO32 at 14:45 UTC in December gets the sun fact and the latitude fact.
+  - No text contains a cause.
 - **Verification:** All acceptance examples about readings pass without a browser.
 
 ### U3. Home setting and the third horizon
@@ -420,7 +400,7 @@ U1 and U2 are independent. U3 needs U1. U4 needs U2 and U3. U5 and U6 need U4. U
 
 ### U5. Detail of one path
 
-- **Goal:** A selected path shows its two daily curves and a likely reason.
+- **Goal:** A selected path shows its two daily curves and facts about the two places.
 - **Requirements:** R11, R13, KTD11
 - **Dependencies:** U4
 - **Files:** `static/home-compare-view.js`, `static/style.css`, `test/home-compare-view.test.js`
@@ -429,7 +409,7 @@ U1 and U2 are independent. U3 needs U1. U4 needs U2 and U3. U5 and U6 need U4. U
   - A selected path draws two curves with a legend that names both places.
   - The slider moves the time marker in the curves. In a zone other than UTC, the first step puts the marker at the left edge.
   - A place without reports on the path shows a flat curve and the text "almost no reports".
-  - A path with a matching rule shows one sentence with the word "likely". A path without a match shows no reason.
+  - Every path shows the same facts for a time slot, and no text claims a cause.
   - A second activation of the same cell closes the detail.
   - A change of the current place keeps the selected path and redraws it from the new data.
 - **Verification:** For 40m to North America from JM19 in slot 1, the detail explains why a lower percentage is still more than home.
