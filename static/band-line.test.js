@@ -163,13 +163,14 @@ describe('bandLineText', () => {
             for (const lang of ['en', 'de']) {
                 const t = bandLineText({ fact, reason, band: '20m', regions: [], until: Date.UTC(2026, 11, 25, 18) }, lang);
                 expect(t.fact, `${lang} ${fact}`).toMatch(/\w.*\.$/);
-                expect(t.reason, `${lang} ${reason}`).toMatch(/\w.*\.$/);
+                expect(t.reason, `${lang} ${reason}`).toMatch(reason === 'bad_news' ? /^$/ : /\w.*\.$/);
                 expect(t.fact + t.reason).not.toMatch(/undefined|Invalid/);
                 seen[lang].add(t.fact);
             }
         }
         expect([...seen.de].some((x) => seen.en.has(x))).toBe(false);
-        expect(bandLineText({ fact: '', reason: 'bad_news', band: '', regions: [], until: 0 }, 'en').fact).toBe('');
+        expect(bandLineText({ fact: '', reason: 'bad_news', band: '', regions: [], until: 0 }, 'en')).toEqual({ fact: '', reason: '' });
+        expect(bandLineText({ fact: 'weak', reason: 'bad_news', band: '80m', regions: ['EU'], until: 0 }, 'en').reason).toBe('At this hour it usually reaches Europe.');
     });
 
     it('names the usual regions', () => {

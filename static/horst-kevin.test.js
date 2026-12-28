@@ -734,7 +734,7 @@ describe('initHorstKevin', () => {
         expect(document.querySelector('.hk-panel').hidden).toBe(false);
         expect(document.querySelector('.hk-panel-body').firstElementChild.className).toContain('hk-no-show');
         expect(document.querySelector('.hk-no-show').textContent).toMatch(/look normal/);
-        expect(document.querySelector('.hk-line').textContent.trim()).toBe('Bad news stays in here. I do not shout it.');
+        expect(document.querySelector('.hk-line')).toBeNull(); // the section says it all
         expect(button.hidden).toBe(true);
         expect(document.activeElement).toBe(document.querySelector('.hk-panel'));
         expect(document.querySelector('[role="status"]').textContent).toMatch(/magnetic storm/);

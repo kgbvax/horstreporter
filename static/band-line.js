@@ -52,7 +52,6 @@ const TEXT = {
             no_answer: 'The server does not answer me.',
             feed: 'The report feed is late or broken.',
             bands_off: 'So I keep my mouth shut.',
-            bad_news: 'Bad news stays in here. I do not shout it.',
             answered: 'You already went there, so I say no more.',
             said: 'I said that already.',
             confirming: 'I want to see it again before I shout.',
@@ -98,7 +97,6 @@ const TEXT = {
             no_answer: 'Der Server antwortet mir nicht.',
             feed: 'Die Meldungen kommen zu spät oder gar nicht.',
             bands_off: 'Also halte ich die Klappe.',
-            bad_news: 'Schlechte Nachrichten bleiben hier drin. Die brülle ich nicht heraus.',
             answered: 'Da warst du schon, also sage ich nichts mehr.',
             said: 'Das habe ich schon gesagt.',
             confirming: 'Ich will es noch mal sehen, bevor ich brülle.',
@@ -159,6 +157,7 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
     // For a callsign without a square the server names that reason first, so the lag counts too.
     if (['feed_late', 'feed_low'].includes(paths?.reason) || (fresh && noShow.feed_lag_seconds > MAX_FEED_LAG_S)) return line('feed', 'feed');
 
+    // Bad news needs no reason for his silence, so this reason has no text.
     const badNews = line('', 'bad_news');
     const signState = ['storm', 'no_show'].includes(noShow?.state) || (noShow?.state === 'recovery' && noShow.sign) || Boolean(noShow?.gap_until);
     if (!bands.length) return signState ? badNews : line('bands_off', 'bands_off');
@@ -205,11 +204,11 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
     return line('too_few', 'no_guess');
 }
 
-/** The line in his words. `fact` is '' when the section above it is the fact. */
+/** The line in his words. Both parts are '' when the section above says it all. */
 export function bandLineText(line, lang) {
     const t = TEXT[lang] || TEXT.en;
     const say = (entry, arg) => (typeof entry === 'function' ? entry(arg) : entry || '');
     const clock = new Date(line.until).toLocaleTimeString(t.locale, { hour: '2-digit', minute: '2-digit' });
     const reaches = line.regions.length ? t.reaches(t.list(regionPhrases(line.regions, lang))) : '';
-    return { fact: say(t.fact[line.fact], line.band), reason: reaches + say(t.reason[line.reason], clock) };
+    return { fact: say(t.fact[line.fact], line.band), reason: (reaches + say(t.reason[line.reason], clock)).trim() };
 }
