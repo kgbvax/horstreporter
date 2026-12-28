@@ -31,6 +31,7 @@ const TEXT = {
             storm: 'Magnetic storm. Do not blame your radio yet',
             recovery: 'The storm is over. The bands can still feel it',
             uncertain: 'Something is missing',
+            held: 'The bands are not back yet',
             blind: 'I cannot see right now',
             too_little: 'I cannot judge your paths',
         },
@@ -41,6 +42,7 @@ const TEXT = {
         recoveryWarns: (r, until) => `40m and 80m to ${r} can still be weak until ${until}.`,
         looksNormal: 'So far the usual paths from your area look normal.',
         severalMissing: 'Paths that are here almost every day are missing on several bands.',
+        held: (at) => `Until ${at}, paths that are here almost every day were missing on several bands for at least 90 minutes. One better moment proves nothing, so I still warn you.`,
         notCertain: 'Not certain yet. A gap like this can be chance.',
         areaQuiet: 'Nearly everything from your area is gone, short paths too. That can be the bands. It can also be one busy station that stopped. Make sure that it is not yours.',
         less: (r, live, usual) => `${r}: ${live} ${live === 1 ? 'report' : 'reports'}, usually ${usual}`,
@@ -60,7 +62,7 @@ const TEXT = {
         noSquare: 'I do not know exactly where you are. Enter a locator, then I can look at your paths.',
         shortHistory: 'I have less than ten days of records. That is too short to judge single paths.',
         source: 'Magnetic index:',
-        sign: { storm: 'Horst-Kevin warns: magnetic storm. Open his panel', recovery: 'Horst-Kevin warns: the magnetic storm is over, but the bands can still feel it. Open his panel', no_show: 'Horst-Kevin says: it is probably not your radio. Open his panel' },
+        sign: { storm: 'Horst-Kevin warns: magnetic storm. Open his panel', recovery: 'Horst-Kevin warns: the magnetic storm is over, but the bands can still feel it. Open his panel', no_show: 'Horst-Kevin says: it is probably not your radio. Open his panel', held: 'Horst-Kevin says: the bands are not back yet. Open his panel' },
     },
     de: {
         locale: 'de-DE',
@@ -70,6 +72,7 @@ const TEXT = {
             storm: 'Magnetsturm. Schimpf noch nicht auf dein Funkgerät',
             recovery: 'Der Sturm ist vorbei. Die Bänder merken ihn vielleicht noch',
             uncertain: 'Da fehlt etwas',
+            held: 'Die Bänder sind noch nicht wieder da',
             blind: 'Ich sehe gerade nichts',
             too_little: 'Über deine Wege kann ich nichts sagen',
         },
@@ -80,6 +83,7 @@ const TEXT = {
         recoveryWarns: (r, until) => `40m und 80m ${r} können noch bis ${until} schwach sein.`,
         looksNormal: 'Bisher sehen die üblichen Wege aus deiner Gegend normal aus.',
         severalMissing: 'Wege, die sonst fast jeden Tag da sind, fehlen auf mehreren Bändern.',
+        held: (at) => `Bis ${at} fehlten mindestens 90 Minuten lang auf mehreren Bändern Wege, die sonst fast jeden Tag da sind. Ein besserer Moment beweist nichts, also warne ich noch.`,
         notCertain: 'Noch nicht sicher. So eine Lücke kann Zufall sein.',
         areaQuiet: 'Aus deiner Gegend fehlt fast alles, auch die kurzen Wege. Das können die Bänder sein. Es kann aber auch eine fleißige Station sein, die gerade aus ist. Schau nach, ob es deine ist.',
         less: (r, live, usual) => `${r}: ${live} ${live === 1 ? 'Meldung' : 'Meldungen'}, sonst ${usual}`,
@@ -99,7 +103,7 @@ const TEXT = {
         noSquare: 'Ich weiß nicht genau, wo du bist. Gib einen Locator ein, dann sehe ich mir deine Wege an.',
         shortHistory: 'Ich habe erst Aufzeichnungen von weniger als zehn Tagen. Das ist zu kurz, um einzelne Wege zu beurteilen.',
         source: 'Magnetindex:',
-        sign: { storm: 'Horst-Kevin warnt: Magnetsturm. Öffne sein Fenster', recovery: 'Horst-Kevin warnt: Der Magnetsturm ist vorbei, aber die Bänder merken ihn vielleicht noch. Öffne sein Fenster', no_show: 'Horst-Kevin sagt: Es liegt wohl nicht an deinem Funkgerät. Öffne sein Fenster' },
+        sign: { storm: 'Horst-Kevin warnt: Magnetsturm. Öffne sein Fenster', recovery: 'Horst-Kevin warnt: Der Magnetsturm ist vorbei, aber die Bänder merken ihn vielleicht noch. Öffne sein Fenster', no_show: 'Horst-Kevin sagt: Es liegt wohl nicht an deinem Funkgerät. Öffne sein Fenster', held: 'Horst-Kevin sagt: Die Bänder sind noch nicht wieder da. Öffne sein Fenster' },
     },
 };
 
@@ -123,6 +127,7 @@ export function currentNoShow(data, receivedAt, now) {
         state: active ? 'storm' : recovery ? 'recovery' : 'blind',
         sign: active || now < (recovery?.sign_until || 0) * 1000,
         not_your_radio: false,
+        gap_until: 0,
         storm: active ? data.storm : { ...data.storm, active: false },
         recovery,
         paths: { status: 'blind', reason: 'stale', usual: 0, looks_normal: false, missing: [] },
@@ -131,6 +136,11 @@ export function currentNoShow(data, receivedAt, now) {
     };
 }
 
+// gap_until: the gap of the last 90 minutes keeps the sign on, although a path
+// is back for the moment. A storm or its
+// recovery stays the headline; else the hold has its own texts.
+const textKey = (data) => (data.gap_until && data.state !== 'recovery' ? 'held' : data.state);
+
 /**
  * The panel section for one answer, or null when there is nothing to explain.
  * `bandNamed`: the line below names a band with activity, so "I know no path
@@ -138,9 +148,10 @@ export function currentNoShow(data, receivedAt, now) {
  * @returns {null | {title: string, lines: string[], missing: {band: string, regions: string[]}[], outro: string[], source: string, sourceName: string}}
  */
 export function noShowSection(data, lang, bandNamed = false) {
-    if (!data || data.state === 'clear' || !data.paths) return null;
+    if (!data || !data.paths) return null;
     const t = TEXT[lang] || TEXT.en;
-    if (!t.titles[data.state]) return null;
+    const title = t.titles[textKey(data)];
+    if (!title) return null; // clear
     const { storm, recovery, paths } = data;
     const date = (sec) => new Date(sec * 1000).toLocaleDateString(t.locale, { day: 'numeric', month: 'short' });
     const active = Boolean(storm?.active);
@@ -148,6 +159,7 @@ export function noShowSection(data, lang, bandNamed = false) {
     const outro = [];
 
     if (data.state === 'no_show') lines.push(t.severalMissing);
+    if (data.gap_until) lines.push(t.held(clock(data.gap_until, t)));
     if (active) {
         lines.push(t.storm(storm, `${date(storm.from)} ${clock(storm.from, t)}–${clock(storm.to, t)}`));
         lines.push(data.state === 'no_show' ? t.stormContext : t.stormWarns);
@@ -168,7 +180,7 @@ export function noShowSection(data, lang, bandNamed = false) {
         }),
     }));
     if (missing.length) {
-        if (data.state !== 'no_show') outro.push(paths.area_quiet ? t.areaQuiet : t.notCertain);
+        if (data.state !== 'no_show' && !data.gap_until) outro.push(paths.area_quiet ? t.areaQuiet : t.notCertain);
         const w = data.works_now;
         const n = data.next_opening;
         if (w) outro.push(t.works(w.band, t.to(w.region), w.live));
@@ -178,13 +190,13 @@ export function noShowSection(data, lang, bandNamed = false) {
         }
         else if (!bandNamed) outro.push(data.openings_unknown ? t.noAlmanac : t.nothing);
     }
-    return { title: t.titles[data.state], lines, missing, outro, source: active || recovery ? t.source : '', sourceName: (active ? storm.source : recovery?.source) || '' };
+    return { title, lines, missing, outro, source: active || recovery ? t.source : '', sourceName: (active ? storm.source : recovery?.source) || '' };
 }
 
 /** Title and screen-reader label of the sign, '' without a sign. */
 export function noShowSignLabel(data, lang) {
     if (!data?.sign) return '';
-    return (TEXT[lang] || TEXT.en).sign[data.state] || '';
+    return (TEXT[lang] || TEXT.en).sign[textKey(data)] || '';
 }
 
 /** Region names as they follow "reaches" (English) or "geht es" (German). */

@@ -702,3 +702,11 @@ func TestNoShowItemsNeverSayClosed(t *testing.T) {
 		t.Errorf("calls a usual path closed: %q", got)
 	}
 }
+
+// A sign with no path missing at the moment still needs a reason in the list.
+func TestNoShowItemsNameTheGapOfAHeldSign(t *testing.T) {
+	items := noShowItems(&noShowResponse{State: noShowClear, Sign: true, GapUntil: unixAt(noShowTestDay, 18, 0)})
+	if len(items) != 1 || items[0].Kind != "path_missing" || !strings.Contains(items[0].Reason, "until 18:00 UTC") {
+		t.Errorf("items: %+v", items)
+	}
+}
