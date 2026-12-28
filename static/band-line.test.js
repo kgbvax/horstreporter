@@ -92,7 +92,7 @@ describe('pickBandLine', () => {
         // He called an opening, so a quiet band is not what he said.
         expect(pick({ levels: { '30m': 'below' }, said: ['30m'] }).reason).toBe('quieter');
         expect(pick({ levels: { '40m': 'normal' }, said: ['40m'] }).reason).toBe('nothing_new');
-        // After a reload the episode starts again, but he did shout.
+        // After a reload the episode starts again, but he did speak.
         expect(facts({ why: { '12m': { code: 'confirming' } }, said: ['12m'] })).toEqual(['open', '12m', 'said']);
     });
 });
