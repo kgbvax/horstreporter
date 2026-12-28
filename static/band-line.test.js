@@ -125,8 +125,8 @@ describe('the word from the reports per station', () => {
 
     it('keeps the texts of all reports', () => {
         const line = pick({ levels: bandLevels({ holding: [holding[0]], station_bands: [allReports('30m', 'learning')] }) });
-        expect(bandLineText(line, 'en')).toEqual({ fact: '30m is quieter than usual.', reason: 'At this hour it usually reaches Europe. Fewer reports can also mean fewer operators. I do not shout a guess.' });
-        expect(bandLineText(line, 'de')).toEqual({ fact: 'Auf 30m ist weniger los als sonst.', reason: 'Um diese Zeit geht es da meist nach Europa. Weniger Meldungen können auch weniger Funker heißen. Ich brülle keine Vermutung heraus.' });
+        expect(bandLineText(line, 'en')).toEqual({ fact: '30m is quieter than usual.', reason: 'At this hour it usually reaches Europe. Fewer reports can also mean fewer operators.' });
+        expect(bandLineText(line, 'de')).toEqual({ fact: 'Auf 30m ist weniger los als sonst.', reason: 'Um diese Zeit geht es da meist nach Europa. Weniger Meldungen können auch weniger Funker heißen.' });
     });
 
     it('ranks good news, then a weak band, then a worse one', () => {
