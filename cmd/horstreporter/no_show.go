@@ -100,15 +100,19 @@ type noShowOpening struct {
 }
 
 type noShowResponse struct {
-	QTH            string      `json:"qth"`
-	Grid4          string      `json:"grid4,omitempty"`
-	GeneratedAt    int64       `json:"generated_at"`
-	FeedLagSeconds int64       `json:"feed_lag_seconds"`
-	WindowMinutes  int         `json:"window_minutes"`
-	State          string      `json:"state"`
-	Sign           bool        `json:"sign"`
-	NotYourRadio   bool        `json:"not_your_radio"`
-	Storm          geomagStorm `json:"storm"`
+	QTH            string `json:"qth"`
+	Grid4          string `json:"grid4,omitempty"`
+	GeneratedAt    int64  `json:"generated_at"`
+	FeedLagSeconds int64  `json:"feed_lag_seconds"`
+	WindowMinutes  int    `json:"window_minutes"`
+	State          string `json:"state"`
+	Sign           bool   `json:"sign"`
+	NotYourRadio   bool   `json:"not_your_radio"`
+	// GapUntil is set only when the sign is on for the past alone: the live
+	// window does not meet the no_show rule, but the complete half hours up to
+	// then do.
+	GapUntil int64       `json:"gap_until,omitempty"`
+	Storm    geomagStorm `json:"storm"`
 	// Recovery is the time after a storm, nil during one, without one and at
 	// places where no lasting effect was measured.
 	Recovery    *geomagRecovery `json:"recovery,omitempty"`
@@ -247,20 +251,25 @@ func slotSegments(abs int64) (segs []windowSegment, day int64) {
 }
 
 // missingInSlot returns the paths missing in one complete half hour, nil when
-// its feed was down or the history is too short.
-func (h *noShowHistory) missingInSlot(abs int64) map[propIntelCellKey]bool {
+// its feed was down or the history is too short, and whether the whole area was
+// quiet then (see AreaQuiet).
+func (h *noShowHistory) missingInSlot(abs int64) (missing map[propIntelCellKey]bool, areaQuiet bool) {
 	segs, day := slotSegments(abs)
 	b := h.baseline(segs, day)
 	if len(b.days) < noShowMinHistoryDays || weighted(h.World, segs, day) < noShowFeedMinShare*b.world {
-		return nil
+		return nil, false
 	}
-	out := map[propIntelCellKey]bool{}
+	missing = map[propIntelCellKey]bool{}
+	reports, usual := 0.0, 0.0
 	for k := range b.usual {
-		if weighted(h.Counts[k], segs, day) <= noShowMissingShare*b.median[k] {
-			out[k] = true
+		n := weighted(h.Counts[k], segs, day)
+		reports += n
+		usual += b.median[k]
+		if n <= noShowMissingShare*b.median[k] {
+			missing[k] = true
 		}
 	}
-	return out
+	return missing, reports < noShowAreaMinShare*usual
 }
 
 // noShowNewestSlot is the newest complete half hour at feed time now.
@@ -352,21 +361,21 @@ func evaluateNoShow(in noShowInput) noShowResponse {
 	for _, n := range perRegion {
 		stormNoShow = stormNoShow || (in.Storm.Active && n >= noShowStormBands)
 	}
-	recoveryNoShow := func() bool {
-		if in.Recovery == nil {
-			return false
-		}
-		atlantic := maps.Clone(missing)
-		maps.DeleteFunc(atlantic, func(k propIntelCellKey, _ bool) bool { return k.region != in.Recovery.Region })
-		return in.History.sustained(atlantic, in.Now, noShowRecoveryBands)
-	}
 	switch {
-	case !out.Paths.AreaQuiet && (stormNoShow || in.History.sustained(missing, in.Now, noShowSustainedBands) || recoveryNoShow()):
+	case !out.Paths.AreaQuiet && (stormNoShow || in.History.lastingNoShow(missing, noShowNewestSlot(in.Now), in.Recovery)):
 		out.State, out.Sign, out.NotYourRadio = noShowActive, true, true
 	case len(missing) > 0:
 		unlessStorm(noShowUncertain)
 	default:
 		unlessStorm(noShowClear)
+	}
+	// The live window slides, so one path near the limit switches the rule every
+	// few minutes. The sign waits for the next complete half hour, or until the
+	// paths look normal. In the storm of December 2026 one half hour was enough:
+	// longer waits mostly added sign time.
+	if !out.Sign && !out.Paths.AreaQuiet && !out.Paths.LooksNormal {
+		out.GapUntil = in.History.gapUntil(in.Now, base.usual, in.Recovery)
+		out.Sign = out.GapUntil > 0
 	}
 	if len(missing) == 0 {
 		return out
@@ -405,9 +414,37 @@ func evaluateNoShow(in noShowInput) noShowResponse {
 	return out
 }
 
-// sustained reports whether the same paths are missing now and were missing in
-// the newest complete half hours, on at least minBands lower bands.
-func (h *noShowHistory) sustained(missing map[propIntelCellKey]bool, now int64, minBands int) bool {
+// lastingNoShow is the no_show rule that needs no storm: the same of these
+// paths are also missing in the complete half hours up to newest.
+func (h *noShowHistory) lastingNoShow(missing map[propIntelCellKey]bool, newest int64, recovery *geomagRecovery) bool {
+	if h.sustained(missing, newest, noShowSustainedBands) {
+		return true
+	}
+	if recovery == nil {
+		return false
+	}
+	atlantic := maps.Clone(missing)
+	maps.DeleteFunc(atlantic, func(k propIntelCellKey, _ bool) bool { return k.region != recovery.Region })
+	return h.sustained(atlantic, newest, noShowRecoveryBands)
+}
+
+// gapUntil is the end of the newest complete half hour when the complete half
+// hours alone meet the no_show rule, else 0. Only paths that are usual now count:
+// one that closes at this hour is not a gap. It reads the history, so the held
+// sign needs no memory of earlier answers.
+func (h *noShowHistory) gapUntil(now int64, usual map[propIntelCellKey]bool, recovery *geomagRecovery) int64 {
+	newest := noShowNewestSlot(now)
+	missing, areaQuiet := h.missingInSlot(newest)
+	maps.DeleteFunc(missing, func(k propIntelCellKey, _ bool) bool { return !usual[k] })
+	if areaQuiet || !h.lastingNoShow(missing, newest, recovery) {
+		return 0
+	}
+	return (newest + 1) * 1800
+}
+
+// sustained reports whether the same paths were also missing in the complete
+// half hours up to newest, on at least minBands lower bands.
+func (h *noShowHistory) sustained(missing map[propIntelCellKey]bool, newest int64, minBands int) bool {
 	enough := func(keep map[propIntelCellKey]bool) bool {
 		bands := map[string]bool{}
 		for k := range keep {
@@ -417,7 +454,7 @@ func (h *noShowHistory) sustained(missing map[propIntelCellKey]bool, now int64, 
 	}
 	keep := missing
 	for i := int64(0); enough(keep) && i < noShowSustainedSlots; i++ {
-		slot := h.missingInSlot(noShowNewestSlot(now) - i)
+		slot, _ := h.missingInSlot(newest - i)
 		next := map[propIntelCellKey]bool{}
 		for k := range keep {
 			if slot[k] {

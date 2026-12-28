@@ -174,6 +174,73 @@ func TestEvaluateNoShowRecovery(t *testing.T) {
 	}
 }
 
+// The live window slides, so one path that is back for a moment ends the state,
+// but the sign waits for the next complete half hour.
+func TestNoShowSignHold(t *testing.T) {
+	calm := geomagStorm{Available: true}
+	na20, na30, na40 := cellKey("20m", "NA"), cellKey("30m", "NA"), cellKey("40m", "NA")
+	three := []propIntelCellKey{na20, na30, na40}
+	var all []propIntelCellKey
+	for k := range noShowTestPaths() {
+		all = append(all, k)
+	}
+	with := func(in noShowInput, f func(*noShowInput)) noShowInput { f(&in); return in }
+	recovery := func(signUntil int64) func(*noShowInput) {
+		return func(in *noShowInput) {
+			in.Recovery = &geomagRecovery{Region: "NA", Value: 5.3, Ended: in.Now - 3600, Until: in.Now + 86400, SignUntil: signUntil}
+		}
+	}
+	weak := func(in *noShowInput) {
+		for k := range in.Live {
+			in.Live[k] = 45
+		}
+	}
+	const until = 18 // UTC, the end of the newest complete half hour at 18:07
+
+	cases := []struct {
+		name  string
+		in    noShowInput
+		state string
+		sign  bool
+		held  bool
+	}{
+		{"one of three bands is back now", noShowScene(calm, na20, na30).gone(3, three...), noShowUncertain, true, true},
+		{"nothing is missing now, but the paths are weak", with(noShowScene(calm).gone(3, three...), weak), noShowClear, true, true},
+		{"the paths look normal now", noShowScene(calm).gone(3, three...), noShowClear, false, false},
+		{"three bands for only two half hours", noShowScene(calm, na20, na30).gone(2, three...), noShowUncertain, false, false},
+		{"back in the newest complete half hour too", with(noShowScene(calm, na20, na30).gone(4, three...), func(in *noShowInput) {
+			abs := noShowNewestSlot(in.Now)
+			in.History.Counts[na40][fromHereDaySlot{Day: abs / 48, Slot: int(abs % 48)}] = 100
+		}), noShowUncertain, false, false},
+		{"the rule still applies: no hold", noShowScene(calm, three...).gone(3, three...), noShowActive, true, false},
+		{"the paths are not usual at this hour any more", with(noShowScene(calm).gone(3, three...), func(in *noShowInput) {
+			weak(in)
+			for _, k := range three {
+				for d := noShowTestDay - 16; d <= noShowTestDay; d++ {
+					in.History.Counts[k][fromHereDaySlot{Day: d, Slot: 36}] = 0
+					in.History.Counts[k][fromHereDaySlot{Day: d, Slot: 37}] = 0
+				}
+			}
+			in.Now = unixAt(noShowTestDay, 18, 34)
+		}), noShowClear, false, false},
+		{"the area is quiet now", with(noShowScene(calm).gone(3, three...), func(in *noShowInput) { clear(in.Live) }), noShowUncertain, false, false},
+		{"the area was quiet in the half hours before", noShowScene(calm, na20, na30).gone(3, all...), noShowUncertain, false, false},
+		{"feed low", with(noShowScene(calm).gone(3, three...), func(in *noShowInput) { in.LiveWorld = 0 }), noShowBlind, false, false},
+		{"after a storm, one of two Atlantic bands is back", with(noShowScene(calm, na30).gone(3, na30, na40), recovery(0)), noShowRecovering, true, true},
+		{"the same without a storm before", noShowScene(calm, na30).gone(3, na30, na40), noShowUncertain, false, false},
+		{"the same after a strong storm, which has a sign anyway", with(noShowScene(calm, na30).gone(3, na30, na40), recovery(1<<40)), noShowRecovering, true, false},
+	}
+	for _, c := range cases {
+		got, gap := evaluateNoShow(c.in), int64(0)
+		if c.held {
+			gap = unixAt(noShowTestDay, until, 0)
+		}
+		if got.State != c.state || got.Sign != c.sign || got.GapUntil != gap || got.NotYourRadio != (c.state == noShowActive) {
+			t.Errorf("%s: state %s sign %v gap until %d, want %s %v %d", c.name, got.State, got.Sign, got.GapUntil, c.state, c.sign, gap)
+		}
+	}
+}
+
 func TestNoShowRecoveryAtCoveredPlaces(t *testing.T) {
 	for grid4, far := range map[string]string{
 		"JO32": "NA", "JO30": "NA", "IO91": "NA", "FN31": "EU", "FN20": "EU", "CN87": "EU",

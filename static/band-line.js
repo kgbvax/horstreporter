@@ -160,7 +160,7 @@ export function pickBandLine({ status = '', bands, levels = {}, usual = {}, why 
     if (['feed_late', 'feed_low'].includes(paths?.reason) || (fresh && noShow.feed_lag_seconds > MAX_FEED_LAG_S)) return line('feed', 'feed');
 
     const badNews = line('', 'bad_news');
-    const signState = ['storm', 'no_show'].includes(noShow?.state) || (noShow?.state === 'recovery' && noShow.sign);
+    const signState = ['storm', 'no_show'].includes(noShow?.state) || (noShow?.state === 'recovery' && noShow.sign) || Boolean(noShow?.gap_until);
     if (!bands.length) return signState ? badNews : line('bands_off', 'bands_off');
 
     const regionsOf = (b) => usual[b] || [];

@@ -191,6 +191,37 @@ describe('sign and age of the answer', () => {
         expect(noShowSignLabel(answer({ state: 'no_show', sign: true }), 'de')).toMatch(/Funkgerät/);
     });
 
+    it('explains a held sign, also when no path is missing any more', () => {
+        const gap_until = 1798100000;
+        const clear = answer({ sign: true, gap_until, paths: paths({}) });
+        const some = answer({ state: 'uncertain', sign: true, gap_until, paths: paths({ missing: missing() }) });
+        for (const lang of ['en', 'de']) {
+            for (const data of [clear, some]) {
+                const s = noShowSection(data, lang);
+                expect(s.title).toMatch(/not back yet|noch nicht wieder da/);
+                expect(allText(s)).toMatch(/at least 90 minutes\. One better moment|mindestens 90 Minuten .*Ein besserer Moment/);
+                expect(allText(s)).not.toMatch(/Not certain|Noch nicht sicher|undefined/);
+                expect(noShowSignLabel(data, lang)).toMatch(/not back yet|noch nicht wieder da/);
+            }
+        }
+        expect(noShowSection(answer(), 'en')).toBeNull();
+    });
+
+    it('keeps the storm as the headline of a held sign after a storm', () => {
+        const recovery = { region: 'NA', value: 5.3, ended: 1798096400, until: 1798272800, source: 'GFZ Potsdam' };
+        const data = answer({ state: 'recovery', sign: true, gap_until: 1798100000, recovery, paths: paths({}) });
+        expect(noShowSection(data, 'en').title).toMatch(/storm is over/);
+        expect(allText(noShowSection(data, 'en'))).toMatch(/One better moment/);
+        expect(noShowSignLabel(data, 'en')).toMatch(/storm is over/);
+    });
+
+    it('drops a held sign with an old answer', () => {
+        const at = 1798100000_000;
+        const old = currentNoShow(answer({ state: 'uncertain', sign: true, gap_until: 1798100000 }), at, at + NO_SHOW_STALE_MS + 1);
+        expect(old.sign).toBe(false);
+        expect(allText(noShowSection(old, 'en'))).not.toMatch(/One better moment/);
+    });
+
     it('drops path statements after five minutes and keeps the storm until its end', () => {
         const data = answer({ state: 'no_show', sign: true, storm, paths: paths({ missing: missing() }), works_now: { band: '40m', region: 'EU', live: 9 } });
         const at = 1798100000_000;

@@ -21,6 +21,10 @@ describe('pickBandLine', () => {
         expect(facts({ levels: { '80m': 'above' }, usual: {} })).toEqual(['above', '80m', 'no_opening']);
     });
 
+    it('treats a held sign as bad news, also when no path is missing', () => {
+        expect(facts({ noShow: { ...clear, sign: true, gap_until: 1798100000 }, levels: { '80m': 'normal' } })).toEqual(['', '', 'bad_news']);
+    });
+
     it('says nothing about a band without live reports or a band that is off', () => {
         expect(pick({ levels: { '40m': 'normal' } }).band).toBe('40m'); // 30m is absent, not silent
         expect(facts({ bands: ['20m'], levels: { '30m': 'below', '20m': 'normal' } })).toEqual(['nothing', '', 'quiet']);
