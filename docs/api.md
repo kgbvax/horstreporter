@@ -1144,6 +1144,43 @@ Response:
   an older server and must keep the row.
 - Rows are sorted by band (as a string), then call, then mode.
 
+### `GET /api/heard_squares`: reports per far-end square and band
+
+Read-only, public (CORS `*`). Counts the PSKReporter reports of an area per
+far-end grid square and band. It has the data of the map styles Grid and Active
+area without the single reports, for a client that draws its own map (logotter
+polls it once a minute).
+
+Params: `qth` (QTH resolution as above, but it must be a Maidenhead locator,
+else `400`), and with the meaning and defaults of `/api/stream`:
+`surroundings`, `rings`, `minutes` (default 15, max 60), `enabled_bands`,
+`min_snr_mode`, `ssb_min_db`, `cw_min_db`. RBN and WSPR reports never count,
+because they use other SNR scales. A late PSKReporter feed moves the window
+back.
+
+Response (shortened):
+
+```json
+{"generated_at":1798556000,"qth":"JO31","now":1798556000,"feed_lag_seconds":0,"window_minutes":15,
+ "area":{"centre":"JO31","base_radius":1,"radius":1,"widened":false},"reports":49982,
+ "squares":[{"square":"FN42","score":9.5,"bands":[
+   {"band":"20m","reports":38,"heard_us":29,"best_snr":11,"weight":12.41},
+   {"band":"15m","reports":4,"heard_us":0,"best_snr":-3,"weight":2}]}]}
+```
+
+- The reports are those that `/api/stream` sends for the same parameters.
+- `now` is the end of the window: `generated_at` minus `feed_lag_seconds`.
+- `area` is present only with `rings`.
+- `score` is the mean SNR of the strongest quarter of all counted reports of the
+  square (`topQuartileMean` in `static/utils.js`).
+- `bands` has the band with the most reports first.
+- `heard_us` counts the reports from the square about a station in the area. The
+  other reports come from the area about the square.
+- `weight` is the sum of `sqrt(reports)` over the exact far-end locations in the
+  square, the kernel weight of `static/active-area.js`.
+- `squares` is sorted by square. It is `[]` without reports.
+- The server keeps an answer for 10 seconds per set of parameters.
+
 ### `GET /api/chase_check`: is the DX area reachable from here now?
 
 Read-only, public (CORS `*`). For DX cluster spots (a call on one band), the endpoint answers: is there evidence that the general area of the DX is reachable from the operator's general area now, and with what SNR? The evidence is live PSKReporter FT8/FT4 reports only. Reports of the DX station itself play no role. The MCP tool `chase_check` wraps this endpoint and adds a `summary` sentence.
