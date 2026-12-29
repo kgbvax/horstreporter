@@ -627,6 +627,8 @@ func main() {
 	appMux.HandleFunc("/api/square_details", squareDetailsHandler)
 	// Stations that PSKReporter receivers in an area heard (75auto band survey).
 	appMux.HandleFunc("/api/area_heard", areaHeardHandler)
+	// The reports of an area per far-end square and band (the map of logotter).
+	appMux.HandleFunc("/api/heard_squares", heardSquaresHandler)
 	appMux.HandleFunc("/api/chase_check", chaseCheckHandler)
 	appMux.HandleFunc("/api/history", historyHandler)
 	// Read-only MCP endpoint (mcp.go); the tools call the handlers above in-process.
