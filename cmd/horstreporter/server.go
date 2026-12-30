@@ -569,6 +569,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 		RbnForwarded         int64                 `json:"rbn_live_forwarded"`
 		RbnDroppedLoc        int64                 `json:"rbn_dropped_no_locator"`
 		RbnLocators          *rbnLocatorStatsBlock `json:"rbn_locators"`
+		RbnHeard             rbnHeardStatsBlock    `json:"rbn_heard"`
 		WsprPollAttempts     int64                 `json:"wspr_poll_attempts"`
 		WsprPollFailures     int64                 `json:"wspr_poll_failures"`
 		WsprRowsSeen         int64                 `json:"wspr_rows_seen"`
@@ -611,6 +612,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 		RbnForwarded:         rbnForwarded,
 		RbnDroppedLoc:        rbnDroppedNoLoc,
 		RbnLocators:          rbnLocatorStats(),
+		RbnHeard:             rbnHeard.stats(time.Now().Unix()),
 		WsprPollAttempts:     wsprAttempts,
 		WsprPollFailures:     wsprFailures,
 		WsprRowsSeen:         wsprRowsSeen,

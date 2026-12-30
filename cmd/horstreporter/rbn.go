@@ -26,7 +26,8 @@ import (
 // that PSKReporter / WSPR reports and QRZ lookups fill (call_locators.go, qrz_worker.go).
 // A spot reaches the live stream only with both locators; one without the DX locator is
 // still persisted (it counts at the skimmer's end) and its call is queued for QRZ, so the
-// station's next spot resolves. RBN's dB is on a different SNR scale
+// station's next spot resolves. The index of who hears a CW station takes it too
+// (rbn_heard.go). RBN's dB is on a different SNR scale
 // than PSKReporter FT8 SNR (0–40 dB in a ~500 Hz CW filter vs −24..+5 in 2500 Hz), so RBN is
 // deliberately NOT fed to DxBaselineEngine.Observe and is excluded from the FT8
 // conditions accumulator (isNonConditionsMode in dx_conditions.go) until calibration
@@ -172,6 +173,7 @@ func runRBNSession(endpoint string, cfg rbnConfig) error {
 	scanner.Buffer(buf, 2*1024*1024)
 	linesSeen := 0
 	spotsParsed := 0
+	defer rbnHeard.linkDown()
 
 	for scanner.Scan() {
 		linesSeen++
@@ -197,6 +199,7 @@ func runRBNSession(endpoint string, cfg rbnConfig) error {
 		}
 		spotsParsed++
 		rbnAccounting.parsedSpots.Add(1)
+		rbnHeard.linkUp(spot.ObservedAt)
 		handleRBNSpot(spot)
 	}
 	if err := scanner.Err(); err != nil {
@@ -286,6 +289,7 @@ func handleRBNSpot(spot rbnSpot) {
 	}
 
 	resolveRBNLocators(&m, spot)
+	rbnHeard.observe(m)
 
 	// Persist unconditionally with full fidelity (real frequency, mode, dB, skimmer) and
 	// whichever locators resolved, so the activity chart counts the spot at the skimmer's
@@ -351,6 +355,18 @@ func isRBNSpotUsableForLive(m MQTTMessage) bool {
 	}
 	return maidenhead.IsLocator(strings.ToUpper(strings.TrimSpace(m.RL))) &&
 		maidenhead.IsLocator(strings.ToUpper(strings.TrimSpace(m.SL)))
+}
+
+// keepStoredSpot reports whether the startup backfill puts a stored spot into
+// the live history. RBN rows are stored with whatever locators resolved, but the
+// live path only admits spots with both. The index of who hears a CW station
+// takes the RBN rows without a DX locator too.
+func keepStoredSpot(m MQTTMessage) bool {
+	if m.Source != "rbn" {
+		return true
+	}
+	rbnHeard.observe(m)
+	return isRBNSpotUsableForLive(m)
 }
 
 // bandFromFrequencyKHz maps a spot frequency in kHz to its amateur band name, or ""

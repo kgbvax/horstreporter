@@ -1222,6 +1222,73 @@ Confidence rule:
 
 No feed carries phone signals, so the `ssb` figure is derived from FT8/FT4 SNR against the SSB floor. The endpoint scans one zero-copy view of the live history once for all entries. It reads no Postgres data.
 
+### `GET /api/cw_heard`: who hears a CW station?
+
+Read-only, public (CORS `*`). For each asked CW station, the endpoint says if an RBN receiver near the operator reports the station, or only receivers far away. The answer comes from the CW reports of the Reverse Beacon Network in the last 30 minutes, and it needs `-rbn-enable`. It includes the reports about a station whose own location is not known, which `/api/stream` does not show. RTTY reports do not count. logotter asks once a minute. There is no MCP tool for it.
+
+Params:
+
+- `qth` (required): the operator's Maidenhead locator with four or six characters. The distances start at the centre of this square. A callsign or another length gives `400`, because the centre of a country is too rough for an area of 500 km.
+- `calls` (required): comma-separated entries `CALL:band`, for example `K1ABC:20m,DL1ABC:40m`. The parameter can repeat. The bands are those of the other endpoints and `70cm`. Empty entries are skipped and duplicates are dropped. More than 200 entries, an entry without a call or band, or an unknown band gives `400` with a text that names the problem.
+
+A server without this endpoint answers `404`.
+
+Response:
+
+```json
+{"version":1,"generated_at":1798600000,"qth":"JO32KL","window_minutes":30,"data_complete":true,
+ "bands":[{"band":"20m","radius_km":500,"active_receivers":14},
+          {"band":"10m","radius_km":1000,"active_receivers":2}],
+ "stations":[
+   {"call":"DL1ABC","band":"20m","audibility":"near","reason":"","heard_calls":["DL1ABC","DL1ABC/P"],"age_s":40,
+    "near":{"receivers":3,"median_snr_db":14,"best_snr_db":22,"nearest_km":111}},
+   {"call":"K1ABC","band":"20m","audibility":"far_only","reason":"","heard_calls":["K1ABC"],"age_s":95,"near":null},
+   {"call":"W1AW","band":"10m","audibility":"unknown","reason":"too_few_receivers","heard_calls":["W1AW"],"age_s":310,"near":null},
+   {"call":"ZD7BG","band":"20m","audibility":"unknown","reason":"no_report","heard_calls":[],"age_s":null,"near":null}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | rises when the meaning of a field changes |
+| `generated_at` | Unix time of the answer |
+| `qth` | the locator of the request in upper case |
+| `window_minutes` | how long a report counts, always 30 |
+| `data_complete` | `false` while a report of the last 30 minutes can be missing: in the first 30 minutes after a start of the server or after a loss of the RBN link, while the link is down, without `-rbn-enable`, and when the index was full |
+| `bands` | one entry for each band of the request, in the order in which they first occur |
+| `bands[].radius_km` | the size of the near area on this band: 500, 750 or 1000 |
+| `bands[].active_receivers` | receiver stations in this area that are active on the band. Below 3, their silence says nothing |
+| `stations` | one entry for each different entry of the request, in request order |
+| `stations[].call`, `band` | the entry of the request, the call in upper case and the band in lower case |
+| `stations[].audibility` | `near`, `far_only` or `unknown`, see below |
+| `stations[].reason` | why the audibility is `unknown`, else `""` |
+| `stations[].heard_calls` | the forms of the call that receivers reported, near or far. `[]` without a report |
+| `stations[].age_s` | age of the newest near report in seconds. Without a near report it is the age of the newest report, and `null` without any report |
+| `stations[].near` | what the receivers in the near area report. `null` without a near report |
+| `near.receivers` | receiver stations in the area that reported the station |
+| `near.median_snr_db`, `near.best_snr_db` | median and best signal strength in dB, over the best report of each of these stations. The RBN scale is not the FT8 scale |
+| `near.nearest_km` | distance from the operator to the nearest of these stations |
+
+Audibility:
+
+- `near`: a receiver in the near area reported the station.
+- `far_only`: the near area has at least three active receiver stations, none of them reported the station, and a receiver outside the area reported it. The data is complete.
+- `unknown`: all other cases. The first reason that applies counts:
+  1. `data_incomplete`: `data_complete` is `false`. A near report does not need complete data, so it still gives `near`.
+  2. `no_report`: no receiver reported the station.
+  3. `too_few_receivers`: only receivers outside the area reported the station, and fewer than three receiver stations are active within 1000 km.
+
+Rules:
+
+- The near area is the smallest of 500, 750 and 1000 km that has at least three active receiver stations on the band. Without such an area it is 1000 km.
+- A receiver is active on a band when it is online and covers the band, also when it hears nothing there now. On a closed band, a station can thus be `far_only`.
+- A receiver is online when the RBN status page says so, or when it reported on any band in the last 15 minutes. The server reads the page every 15 minutes. The online states of a page that is older than one hour do not count.
+- A receiver covers a band when it reported a CW station there in the last four days. The server learns this from `dx_raw_spots` after a start, one hour of reports in each query, and then from the live reports. The band list of the status page is not used, because it names only the bands of the last reports.
+- Receivers with several numbers behind one call (`ON6URE-1`, `ON6URE-2`) count as one station.
+- A report of a receiver without a known location does not count.
+- The reports of a call and of its forms with `/P`, `/M`, `/MM`, `/QRP` and `/A` count together. A form with a prefix (`DL/W1AW` for `W1AW`) counts only when these forms have no report.
+
+The answer comes from an index in memory. It reads neither the live history nor Postgres.
+
 ### `POST /mcp`: Model Context Protocol endpoint (opt-in)
 
 A read-only MCP server over streamable HTTP, in stateless mode with JSON responses. The endpoint exists only when the server runs with `-mcp-enable`. LLM clients (Claude Code, Claude Desktop) use it to ask about conditions in plain terms. The code is in `mcp.go` and `mcp_tools_*.go`.
@@ -1285,7 +1352,7 @@ block shows where the locators came from:
 
 | Field | Meaning |
 |---|---|
-| `skimmer_list_size` / `skimmer_list_fetched_unix` | skimmers with a grid in the RBN status page (fetched every 6 h) and the time of the last good fetch (0 = never) |
+| `skimmer_list_size` / `skimmer_list_fetched_unix` | skimmers with a grid in the RBN status page (fetched every 15 min) and the time of the last good fetch (0 = never) |
 | `skimmer_from_list` / `skimmer_from_cache` / `skimmer_missing` | spots whose skimmer locator came from the list, from the callsign cache, or stayed unknown |
 | `dx_from_feed` / `dx_from_qrz` | spots whose DX locator came from a PSKReporter / WSPR report or from QRZ |
 | `dx_no_grid` | spots whose DX call QRZ has no grid for (not asked again for 7 days) |
@@ -1296,6 +1363,16 @@ block shows where the locators came from:
 | `qrz_queue` / `qrz_dropped` | calls waiting for a lookup (at most 5,000), and calls dropped because the queue was full |
 | `qrz_lookups` / `qrz_found` / `qrz_no_grid` / `qrz_errors` | lookups made (at most 2 a second), answers with a grid, answers without a grid or record, and failures |
 | `qrz_loaded_from_db` | QRZ answers loaded from the `callsign_locators` table at startup |
+
+The `rbn_heard` block is the index behind `/api/cw_heard`:
+
+| Field | Meaning |
+|---|---|
+| `reports` / `report_limit` | CW reports in the index, one for each station, band and receiver, and the most that it keeps |
+| `dropped_at_limit` | reports younger than 30 minutes that left the index because it was full. Each one makes `data_complete` false until it would be 30 minutes old |
+| `receivers` | receivers with a report in the last four days |
+| `learned_hours` | hours of stored reports from which the server learned the bands of the receivers. 96 when all of them are read, 0 without Postgres |
+| `complete` | `data_complete` of `/api/cw_heard` |
 
 When Postgres is configured, a `postgres` block carries persistence health:
 `raw_flush_last_ok_unix`, `raw_flush_fail_streak`,

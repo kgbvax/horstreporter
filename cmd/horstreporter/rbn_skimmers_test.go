@@ -13,20 +13,23 @@ func TestParseRBNSkimmerList(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := parseRBNSkimmerList(string(page) + `<tr><td>N0GRID</td><td></td><td></td></tr>`)
-	want := map[string]string{"VE6WZ-4": "DO21ST", "IK4VET": "JN54MM", "JI1HFJ": "PM95SS", "YO5LD-U": "KN05NR"}
+	want := map[string]rbnSkimmer{
+		"VE6WZ-4": {"DO21ST", true}, "IK4VET": {"JN54MM", true}, "JI1HFJ": {"PM95SS", true}, "YO5LD-U": {"KN05NR", true},
+		"XX1AAA": {"JO32", false}, // "11 minutes ago"
+	}
 	if len(got) != len(want) {
 		t.Fatalf("parsed %v, want %v", got, want)
 	}
-	for call, loc := range want {
-		if got[call] != loc {
-			t.Errorf("%s = %q, want %q", call, got[call], loc)
+	for call, s := range want {
+		if got[call] != s {
+			t.Errorf("%s = %+v, want %+v", call, got[call], s)
 		}
 	}
 }
 
 func TestRBNSkimmerLookup(t *testing.T) {
 	l := &rbnSkimmerList{}
-	l.set(map[string]string{"VE6WZ-4": "DO21ST", "W3LPL": "FM19LG"}, 1)
+	l.set(map[string]rbnSkimmer{"VE6WZ-4": {loc: "DO21ST"}, "W3LPL": {loc: "FM19LG"}}, 1)
 	for skimmer, want := range map[string]string{
 		"VE6WZ-4-#": "DO21ST", // telnet form of a numbered receiver
 		"W3LPL-#":   "FM19LG",
@@ -57,11 +60,11 @@ func TestRBNSkimmerFetchKeepsListOnBadPage(t *testing.T) {
 	defer srv.Close()
 
 	l := &rbnSkimmerList{}
-	if err := l.fetch(srv.Client(), srv.URL); err != nil || l.size() != 4 || l.fetchedAt.Load() == 0 {
+	if err := l.fetch(srv.Client(), srv.URL); err != nil || l.size() != 5 || l.fetchedAt.Load() == 0 {
 		t.Fatalf("fetch: err %v size %d", err, l.size())
 	}
 	body = "<html>maintenance</html>"
-	if err := l.fetch(srv.Client(), srv.URL); err == nil || l.size() != 4 {
+	if err := l.fetch(srv.Client(), srv.URL); err == nil || l.size() != 5 {
 		t.Fatalf("a page without rows must fail and keep the list: err %v size %d", err, l.size())
 	}
 }

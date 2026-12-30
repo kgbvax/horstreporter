@@ -236,7 +236,7 @@ func main() {
 	rbnCallsign := flag.String("rbn-callsign", "", "Callsign sent at the RBN relay's \"enter your call\" prompt (required-in-practice to get a spot stream; no password/auth). Falls back to env RBN_CALLSIGN")
 	rbnReconnectSeconds := flag.Int("rbn-reconnect-seconds", 15, "Delay before reconnecting to RBN after disconnect")
 	rbnVerbose := flag.Bool("rbn-verbose", false, "Enable verbose RBN connection logging")
-	rbnSkimmerURL := flag.String("rbn-skimmer-list-url", rbnSkimmerListURL, "RBN skimmer status page that lists each skimmer's grid (fetched every 6 h while -rbn-enable)")
+	rbnSkimmerURL := flag.String("rbn-skimmer-list-url", rbnSkimmerListURL, "RBN skimmer status page that lists each skimmer's grid and online state (fetched every 15 min while -rbn-enable)")
 	qrzUsername := flag.String("qrz-username", "", "QRZ.com XML username for RBN callsign locator lookups (needs an XML subscription). Falls back to env QRZ_USERNAME")
 	qrzPassword := flag.String("qrz-password", "", "QRZ.com XML password. Falls back to env QRZ_PASSWORD (prefer the env var: flags show in ps)")
 	geomagEnable := flag.Bool("geomag-enable", true, "Poll the planetary magnetic index (Kp and Hp30, GFZ Potsdam) every 10 minutes for /api/geomag and the storm part of /api/no_show, and keep the Kp history in Postgres.")
@@ -466,9 +466,7 @@ func main() {
 				if cached[i].T > backfilledThrough {
 					backfilledThrough = cached[i].T
 				}
-				// RBN rows are persisted with whatever locators resolved; the
-				// live path only admits spots with both (isRBNSpotUsableForLive).
-				if cached[i].Source == "rbn" && !isRBNSpotUsableForLive(cached[i]) {
+				if !keepStoredSpot(cached[i]) {
 					continue
 				}
 				merged = append(merged, cached[i])
@@ -549,6 +547,10 @@ func main() {
 			// callsign cache (its walker runs always, see above) and, with
 			// credentials, QRZ lookups (call_locators.go).
 			go startRBNSkimmerList(strings.TrimSpace(*rbnSkimmerURL))
+			// Which receiver listens on which band, for /api/cw_heard.
+			if st := dxBaseline.Store(); st != nil {
+				go rbnHeard.learnBands(time.Now().Unix(), st.loadRBNReceiverBands, time.Sleep)
+			}
 			if client := qrzlookup.NewClient(firstNonEmpty(*qrzUsername, os.Getenv("QRZ_USERNAME")), firstNonEmpty(*qrzPassword, os.Getenv("QRZ_PASSWORD"))); client != nil {
 				w := newQRZWorker(client, callLocators, dxBaseline.callLocatorStore())
 				qrzLookups = w
@@ -584,6 +586,7 @@ func main() {
 	go func() {
 		for range time.Tick(5 * time.Minute) {
 			pruneLiveHistory(time.Now().Unix(), liveHistoryRetentionMinutes)
+			rbnHeard.prune(time.Now().Unix())
 		}
 	}()
 
@@ -630,6 +633,8 @@ func main() {
 	// The reports of an area per far-end square and band (the map of logotter).
 	appMux.HandleFunc("/api/heard_squares", heardSquaresHandler)
 	appMux.HandleFunc("/api/chase_check", chaseCheckHandler)
+	// Who hears a CW station, near the operator or far away (logotter).
+	appMux.HandleFunc("/api/cw_heard", cwHeardHandler)
 	appMux.HandleFunc("/api/history", historyHandler)
 	// Read-only MCP endpoint (mcp.go); the tools call the handlers above in-process.
 	if *mcpEnable {
