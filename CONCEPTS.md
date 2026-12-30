@@ -17,6 +17,9 @@ The transmitting station in a Spot — the one whose signal was received.
 The receiving, reporting station in a Spot — the one that heard the Sender and filed the report.
 *Avoid:* RX, reporter (used in code only).
 
+### Active receiver
+An RBN receiver that is online and covers a band, also when it hears nothing there now. It covers a band when it reported a CW station on it in the last four days. Several receivers behind one call count as one station. The silence of an active receiver says something, the silence of any other receiver does not.
+
 ### SNR
 The reported signal-to-noise ratio of a Spot, in dB. Used both as a strength filter (a viability floor below which a report is too weak to act on) and as a quality input to DX scoring. Higher is stronger; FT8/FT4 routinely decode well below 0 dB.
 
@@ -49,6 +52,9 @@ Precision varies by length: a 2-char field, a 4-char square, a 6-char subsquare.
 An option that expands a Locator QTH to also include its eight neighbouring grid squares, widening coverage when a single square is too sparse. Applies only when the QTH is a valid Locator.
 *Avoid:* adjacent squares (UI label only).
 
+### Near area
+The circle around the **QTH** in which the reports of RBN receivers say what the operator can probably hear. It has a radius of 500, 750 or 1000 km: the smallest one with at least three **Active receivers** on the band. It is not the **Area of interest**, which is a block of grid squares.
+
 ### Area of interest
 A configurable-size region around a home square (a ring radius in grid-square space) that matches any Spot whose Sender or Receiver falls inside it. Additive to QTH matching, it backs region-wide feeds rather than single-station tracking.
 
@@ -56,6 +62,14 @@ A configurable-size region around a home square (a ring radius in grid-square sp
 
 ### DX
 A long-distance contact or station — the distant end of a path worth chasing. The whole product orients around surfacing DX opportunity; a path counts as DX-grade once it is long enough to be intercontinental rather than local or regional.
+
+### Audibility
+Who hears a CW station now, seen from the **QTH**.
+- **Near**: an RBN receiver in the **Near area** reported it.
+- **Only far away**: receivers near the operator are active on the band, but only receivers outside the Near area reported it.
+- **Unknown**: all other cases, for example no report, too few active receivers, or a gap in the reports.
+
+Audibility describes reports and is no promise. A near receiver can have a better antenna than the operator.
 
 ### WSPR
 A Weak Signal Propagation Reporter spot — a one-way beacon transmission (a low-power transmitter heard by a receiver) ingested from the wspr.live ClickHouse feed. WSPR is a **propagation reference**: beacons run continuously at low power, so WSPR shows whether a path is open at all even when nobody is actively operating (the gap FT8 leaves on dead bands, off-peak hours, and during contests). WSPR SNR is on the same 2500 Hz scale as FT8 but stations transmit at wildly varying power (0.1–100 W+), so raw SNR conflates station capability with propagation — WSPR is therefore kept **out** of the FT8-calibrated conditions baseline (like RBN) and feeds the live stream, activity chart, and a per-band "path open" viability floor instead.

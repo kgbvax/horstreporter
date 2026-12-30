@@ -14,22 +14,33 @@ import (
 	"horstreporter/internal/maidenhead"
 )
 
-// RBN skimmer locators. The telnet spot line names the skimmer by call only;
-// RBN publishes every skimmer with its grid on the status page (an HTML table:
-// call, bands, grid, prefix, continent, ...). The list is a few hundred rows
-// and changes rarely, so it is fetched at startup and every few hours.
+// RBN skimmer locators and online states. The telnet spot line names the
+// skimmer by call only; RBN publishes every skimmer with its grid on the status
+// page (an HTML table: call, bands, grid, prefix, continent, zones, first and
+// last contact). The grids change rarely, but the online state needs a fresh
+// page. The bands column is not read: it names the bands of the last reports,
+// not the bands on which the skimmer listens (rbn_heard.go learns those).
 
 const (
 	rbnSkimmerListURL      = "https://www.reversebeacon.net/cont_includes/status.php?t=skt"
-	rbnSkimmerListInterval = 6 * time.Hour
+	rbnSkimmerListInterval = 15 * time.Minute
 	rbnSkimmerRetryDelay   = 10 * time.Minute
 	rbnSkimmerFetchTimeout = 15 * time.Second
 	rbnSkimmerMaxBody      = 4 << 20
+	// rbnSkimmerOnlineMaxAge is how long the online states of a page count.
+	// The locators of an old page stay in use.
+	rbnSkimmerOnlineMaxAge = 3600
 )
+
+// rbnSkimmer is one row of the status page.
+type rbnSkimmer struct {
+	loc    string // upper-case locator
+	online bool
+}
 
 type rbnSkimmerList struct {
 	mu   sync.RWMutex
-	locs map[string]string // normalized skimmer call -> upper-case locator
+	list map[string]rbnSkimmer // normalized skimmer call -> row
 	// fetchedAt is the unix second of the last successful fetch (0: never).
 	fetchedAt atomic.Int64
 	failures  atomic.Int64
@@ -44,11 +55,12 @@ var (
 )
 
 // parseRBNSkimmerList reads the status table: cell 0 is the skimmer call,
-// cell 2 its grid. Rows without a valid grid are skipped.
-func parseRBNSkimmerList(page string) map[string]string {
-	out := make(map[string]string, 512)
+// cell 2 its grid, cell 8 "online" or the time since the last contact. Rows
+// without a valid grid are skipped.
+func parseRBNSkimmerList(page string) map[string]rbnSkimmer {
+	out := make(map[string]rbnSkimmer, 512)
 	for _, row := range rbnRowPattern.FindAllStringSubmatch(page, -1) {
-		cells := rbnCellPattern.FindAllStringSubmatch(row[1], 4)
+		cells := rbnCellPattern.FindAllStringSubmatch(row[1], 9)
 		if len(cells) < 3 {
 			continue
 		}
@@ -57,7 +69,9 @@ func parseRBNSkimmerList(page string) map[string]string {
 		if call == "" || loc == "" {
 			continue
 		}
-		out[call] = loc
+		// Cell 8 starts with a hidden number for the sort order of the page.
+		online := len(cells) > 8 && strings.HasSuffix(cellText(cells[8][1]), " online")
+		out[call] = rbnSkimmer{loc: loc, online: online}
 	}
 	return out
 }
@@ -82,33 +96,49 @@ func skimmerBaseCall(call string) string {
 	return call
 }
 
-// lookup returns the grid for a skimmer call as it appears in the telnet line
+// find returns the row of a skimmer call as it appears in the telnet line
 // (already upper case): the exact entry, else the same station without its
 // receiver number. It allocates nothing for the common "-#" forms.
-func (l *rbnSkimmerList) lookup(skimmer string) (string, bool) {
+func (l *rbnSkimmerList) find(skimmer string) (rbnSkimmer, bool) {
 	call := strings.TrimSuffix(skimmer, "-#")
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if loc, ok := l.locs[call]; ok {
-		return loc, true
+	if s, ok := l.list[call]; ok {
+		return s, true
 	}
 	if base := skimmerBaseCall(call); base != call {
-		if loc, ok := l.locs[base]; ok {
-			return loc, true
+		if s, ok := l.list[base]; ok {
+			return s, true
 		}
 	}
-	return "", false
+	return rbnSkimmer{}, false
+}
+
+// lookup returns the grid of a skimmer call.
+func (l *rbnSkimmerList) lookup(skimmer string) (string, bool) {
+	s, ok := l.find(skimmer)
+	return s.loc, ok
+}
+
+// online reports whether the page says that a skimmer is online. A page that is
+// older than one hour says nothing.
+func (l *rbnSkimmerList) online(skimmer string, now int64) bool {
+	if now-l.fetchedAt.Load() > rbnSkimmerOnlineMaxAge {
+		return false
+	}
+	s, _ := l.find(skimmer)
+	return s.online
 }
 
 func (l *rbnSkimmerList) size() int {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	return len(l.locs)
+	return len(l.list)
 }
 
-func (l *rbnSkimmerList) set(locs map[string]string, now int64) {
+func (l *rbnSkimmerList) set(list map[string]rbnSkimmer, now int64) {
 	l.mu.Lock()
-	l.locs = locs
+	l.list = list
 	l.mu.Unlock()
 	l.fetchedAt.Store(now)
 }
@@ -133,11 +163,11 @@ func (l *rbnSkimmerList) fetch(client *http.Client, url string) error {
 	if err != nil {
 		return err
 	}
-	locs := parseRBNSkimmerList(string(body))
-	if len(locs) == 0 {
+	list := parseRBNSkimmerList(string(body))
+	if len(list) == 0 {
 		return fmt.Errorf("no skimmer rows with a grid")
 	}
-	l.set(locs, time.Now().Unix())
+	l.set(list, time.Now().Unix())
 	return nil
 }
 

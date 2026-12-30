@@ -92,9 +92,10 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `station_reading.go` — `station_bands`: the band word from the reports per station (state table, usual values, live window). Off until `stationWordLive` is true; the clients then keep the word from all reports. `TestStationReplay` checks it on saved days outside the repo (`HORST_STATION_REPLAY`)
 - `cell_reasons.go` — `reasons=1` of `/api/prop_intel/v2`: why a matrix cell is empty (`closed` or `nobody`), with one walk per 20 s and one log of the crossings per square, both shared by all requests. Do not walk the reports of an area per request: in a busy region that is a quarter of the feed. The database reads never hold back the matrix. `TestCellReasonsReplay` measures the share of wrong `closed` cells on the same saved days
 - `rbn.go` — optional RBN (Reverse Beacon Network) CW/RTTY raw telnet ingest; `source_type='rbn'`, activity + live + prop_intel v2 (kept out of the FT8-SNR baseline). Spots carry calls only; locators come from:
-  - `rbn_skimmers.go` — RBN's published skimmer list (grid per skimmer, refetched every 6 h)
+  - `rbn_skimmers.go` — RBN's published skimmer list (grid and online state per skimmer, refetched every 15 min)
   - `call_locators.go` — callsign → locator cache, filled from PSKReporter / WSPR history by a background walker (never on the ingest hot path). The walker also runs without RBN, for `call_square.go`
   - `qrz_worker.go` + `internal/qrzlookup/` — rate-limited QRZ.com lookups for calls the feeds never showed (`QRZ_USERNAME` / `QRZ_PASSWORD`), persisted in `callsign_locators`
+- `rbn_heard.go` / `cw_heard.go`: who hears a CW station: an index of the CW reports of the last 30 minutes per call, band and receiver, and the bands that each receiver covers (learned from four days of `dx_raw_spots`, one hour per query). It takes each RBN report before the test that drops the ones without a DX locator, so do not read these facts from `hub.history`. `/api/cw_heard` answers from it, and `cwAudibility` is the only place that says `near`, `far_only` or `unknown`. A client hides rows after `far_only`, so any doubt about the data must give `unknown`. A new way to lose reports must call `linkDown` or move `completeSince`
 - `wspr.go` — optional WSPR ingest (wspr.live ClickHouse HTTP poller); `source_type='wspr'`, reference-only (kept out of the FT8-SNR baseline, like RBN)
 - `places.go` — `/api/places`: city search in the embedded `cities.tsv` (GeoNames, CC BY 4.0, credited in `static/info*.md`). To refresh the list, unpack GeoNames `cities5000.zip` and run `node scripts/build-cities.mjs <cities5000.txt>`. The script and `foldPlaceName` must use the same fold rules
 - `home_compare.go` — `/api/home_compare`: normal day curves of the current place and of home (5x5 squares each, from the from-here day-curve cache) for the dock's vs Home view
@@ -142,6 +143,7 @@ Canonical reference: `docs/api.md` (includes response shapes, caches, and explic
 - `GET /api/home_compare` — normal day (48 slots) of two places per band × region; params: `qth`, `home`; answers `pending: true` while a cold query runs
 - `GET /api/geomag` — Kp now, the last 24 hours and the storm state; `days` (max 400) adds daily values from Postgres. No `qth`
 - `GET /api/call_square` — square of a callsign from reports only (never QRZ or the country centre); params: `call`. The page writes it into its address
+- `GET /api/cw_heard`: do RBN receivers near the operator hear these CW stations? Params: `qth` (locator with 4 or 6 characters), `calls` (`CALL:band`, at most 200)
 - `GET /api/stats` — active connections, history size/minutes
 
 ## Related repositories

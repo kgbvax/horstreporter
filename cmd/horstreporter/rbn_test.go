@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -266,6 +267,16 @@ func TestRunRBNSessionHandshakeAndSpots(t *testing.T) {
 				"DX de OH2X-#: 7035.0 W1XYZ CW broken\r\n")); err != nil {
 			return err
 		}
+		// The first report ends the gap of the index of CW reports.
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			st := rbnHeard.stats(time.Now().Unix() + rbnHeardWindowSec)
+			if st.Complete && st.Reports == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				return &testScriptError{step: "index during the session", got: fmt.Sprintf("%+v", st), want: "complete with 1 report"}
+			}
+		}
 		return conn.Close()
 	}
 	addr, serverDone := startTestTCPServer(t, script)
@@ -287,6 +298,9 @@ func TestRunRBNSessionHandshakeAndSpots(t *testing.T) {
 		t.Fatal("server script did not finish")
 	}
 
+	if rbnHeard.stats(time.Now().Unix() + rbnHeardWindowSec).Complete {
+		t.Error("the index of CW reports is complete without a link")
+	}
 	_, _, _, parsed, _, _, dropped := rbnAccounting.snapshot()
 	if got := parsed - parsedBefore; got != 1 {
 		t.Errorf("parsedSpots delta = %d, want 1", got)
@@ -421,7 +435,7 @@ func TestHandleRBNSpotResolvesLocators(t *testing.T) {
 	worker := newQRZWorker(&fakeQRZClient{}, nil, nil)
 	skimmers, cache := withRBNLocatorGlobals(t, worker)
 	const now = int64(1_794_400_000)
-	skimmers.set(map[string]string{"W3LPL": "FM19LG"}, now)
+	skimmers.set(map[string]rbnSkimmer{"W3LPL": {loc: "FM19LG"}}, now)
 	cache.observeFeed("DL1ABC", "JO62qm", now)
 	cache.observeFeed("K1TTT", "FN32", now)
 
@@ -484,7 +498,7 @@ func TestBandFromFrequencyKHz(t *testing.T) {
 
 // isolateHubForIngest replaces hub.clients/history with fresh empties for the
 // duration of fn (and restores them), mirroring the withHubSnapshot pattern.
-// It also nils dxBaseline unless the caller wants one, since handle*Spot
+// It also swaps in an empty rbnHeard, and nils dxBaseline unless the caller wants one, since handle*Spot
 // persist through it.
 func isolateHubForIngest(t *testing.T, withBaseline bool) (engine *DxBaselineEngine) {
 	t.Helper()
@@ -494,7 +508,8 @@ func isolateHubForIngest(t *testing.T, withBaseline bool) (engine *DxBaselineEng
 	hub.clients = make(map[*Client]bool)
 	hub.history = nil
 	hub.Unlock()
-	savedBaseline := dxBaseline
+	savedBaseline, savedHeard := dxBaseline, rbnHeard
+	rbnHeard = newRBNHeardIndex()
 	if withBaseline {
 		dxBaseline = newDxBaselineEngine("")
 		engine = dxBaseline
@@ -506,7 +521,7 @@ func isolateHubForIngest(t *testing.T, withBaseline bool) (engine *DxBaselineEng
 		hub.clients = savedClients
 		hub.history = savedHistory
 		hub.Unlock()
-		dxBaseline = savedBaseline
+		dxBaseline, rbnHeard = savedBaseline, savedHeard
 	})
 	return engine
 }

@@ -2475,6 +2475,36 @@ func (s *dxPostgresStore) loadSpotsBetweenWithSourceFilter(start, end int64) ([]
 	return out, rows.Err()
 }
 
+// loadRBNReceiverBands returns the last CW report of each RBN receiver on each
+// band in [start,end). The skimmer is the sender of an RBN row. The caller asks
+// for one hour at a time, which reads only its part of the (source_type,
+// spot_time) index.
+func (s *dxPostgresStore) loadRBNReceiverBands(start, end int64) ([]rbnBandSeen, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), rbnLearnQueryTimeout)
+	defer cancel()
+	rows, err := s.pool.Query(ctx, `
+		SELECT sender_callsign, band, max(spot_time)
+		FROM dx_raw_spots
+		WHERE source_type = 'rbn'
+		  AND spot_time >= $1 AND spot_time < $2
+		  AND mode = 'CW'
+		GROUP BY sender_callsign, band
+	`, start, end)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []rbnBandSeen
+	for rows.Next() {
+		var r rbnBandSeen
+		if err := rows.Scan(&r.skimmer, &r.band, &r.seen); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // historyQueryTimeout caps one /api/history range query. Generous enough for
 // a 24h locator-pushdown scan on the prod box's slowest window, short enough
 // that an abusive request can't pin a pool connection for minutes.
