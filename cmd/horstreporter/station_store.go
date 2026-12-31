@@ -231,6 +231,20 @@ func (q *stationHalfHourQueue) store(h stationHalfHour) error {
 	return q.write(ctx, h)
 }
 
+// oldest returns the start of the oldest half hour that is not in the database
+// yet.
+func (q *stationHalfHourQueue) oldest() (start int64, ok bool) {
+	if q == nil {
+		return 0, false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.items) == 0 {
+		return 0, false
+	}
+	return q.items[0].Start, true
+}
+
 func (q *stationHalfHourQueue) run() {
 	for {
 		q.drain()

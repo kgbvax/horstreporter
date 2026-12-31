@@ -19,6 +19,7 @@ STATUS="$STATE_DIR/last-good.json" # read by horstreporter (-record-copy-status)
 TABLES=(
     almanac_season_counts almanac_area_activity almanac_ingest_slots
     almanac_lost_days almanac_complete_days
+    station_record_counts station_record_slots station_record_months
     dx_baseline_cluster dx_baseline_global
     wspr_region_baseline_daily prop_region_baseline_daily
     callsign_locators dx_meta
