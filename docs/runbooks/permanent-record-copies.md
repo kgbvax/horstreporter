@@ -37,6 +37,8 @@ An older version does not know format 3. It stores no new day for a month that h
 1. Fetch a copy (section 3).
 2. Set `-dx-region-baseline-retention-days=0`, so that nothing is deleted.
 
+A version without the station record deletes the daily station counts at 35 days, also when their month is not stored. Before you go back to such a version, read `station_record` in `/api/stats`. If `months_waiting` is `null`, wait until the first run, 5 minutes after the start. If it is not 0, the counts of these months are lost after 35 days. The same is true for the present month if the old version runs for longer than that.
+
 ## 2. Prepare the server
 
 Do this after the first deploy, because the deploy creates the table `almanac_complete_days`.
@@ -58,6 +60,7 @@ Do this after the first deploy, because the deploy creates the table `almanac_co
    GRANT SELECT ON almanac_season_counts, almanac_area_activity, almanac_ingest_slots,
      almanac_lost_days, almanac_complete_days, dx_baseline_cluster, dx_baseline_global,
      wspr_region_baseline_daily, prop_region_baseline_daily, callsign_locators, dx_meta,
+     station_record_counts, station_record_slots, station_record_months,
      proplab_sw_series TO horstrecord;
    ```
 
@@ -71,6 +74,19 @@ Do this after the first deploy, because the deploy creates the table `almanac_co
 
    Then run `sudo chmod 644 /var/lib/horstrecord/.ssh/authorized_keys`. The file belongs to root, so the user cannot change it. This key can only start the export script. It gives no shell.
 5. Add `-record-copy-status=/var/lib/horstrecord/last-good.json` to the flags of the service. `record_copy` in `/api/stats` then shows the age of the last good copy.
+
+### Add the station record to an existing setup
+
+The export stops if a table is missing or if the role cannot read it. If you did the steps above before the station record existed, keep this order:
+
+1. Deploy the version with the station record. The start creates its three tables.
+2. As `postgres`, run this in the database:
+
+   ```sql
+   GRANT SELECT ON station_record_counts, station_record_slots, station_record_months TO horstrecord;
+   ```
+
+3. Install the new script: `sudo install -m 755 scripts/record-export.sh /usr/local/bin/horstreporter-record-export`.
 
 ## 3. Fetch copies at home
 
@@ -125,6 +141,7 @@ The commands use `dxuser`, the database user of the app. If the server is new, c
    SELECT 'season' AS t, count(*), sum(length(counts)) FROM almanac_season_counts
    UNION ALL SELECT 'complete days', count(*), sum(spot_total) FROM almanac_complete_days
    UNION ALL SELECT 'ingest', count(*), sum(spot_total) FROM almanac_ingest_slots
+   UNION ALL SELECT 'stations', count(*), sum(length(counts)) FROM station_record_counts
    UNION ALL SELECT 'locators', count(*), NULL FROM callsign_locators;
    ```
 

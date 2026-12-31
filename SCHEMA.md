@@ -208,8 +208,114 @@ Primary key:
 
 - `(day_index, slot_of_day)`
 
-A missing row means that nothing is known about the half hour. Both tables are
-pruned after `-dx-region-baseline-retention-days` and hold no callsigns.
+A missing row means that nothing is known about the half hour. Both tables hold
+no callsigns. They are pruned after `-dx-region-baseline-retention-days`, but a
+day stays until its month is in `station_record_months`.
+
+---
+
+### `station_record_counts`
+
+The permanent record of `dx_station_halfhour`: one packed value per block, band
+and UTC month. Written once by `station_record.go`, three days after the end of
+the month. Never pruned. It holds counts and no callsigns. The first month is
+December 2026 and starts on 26 December.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `year_month` | `INTEGER` | NOT NULL | UTC month as `YYYYMM` |
+| `cluster_anchor` | `TEXT` | NOT NULL | 6×6 grid-cluster anchor locator, as in `dx_station_halfhour` |
+| `band` | `TEXT` | NOT NULL | Band token |
+| `counts` | `BYTEA` | NOT NULL | The half hours of the month with a station, see below |
+
+Primary key:
+
+- `(cluster_anchor, band, year_month)`
+
+Format of `counts` (`station_record_format.go`): the first byte is the version,
+`01`. Then each half hour with a station follows in ascending order, as five
+numbers. Each number is an unsigned LEB128 varint: seven bits per byte, the
+lowest bits first, and the high bit is set when another byte follows.
+
+1. The gap: how many half hours without a station lie before this one.
+2. Stations that reported others (`reporting_stations`).
+3. Stations that were heard (`stations`).
+4. Of these, stations with exactly one report (`stations_once`).
+5. Reports of the stations that were heard (`sent_reports`).
+
+The first half hour of the month has position 0. The position is
+`(day of month - 1) * 48 + slot_of_day`.
+
+Example: `01 10 02 03 01 08 00 04 00 00 00`. The gap `10` is 16, so the first
+half hour starts at 08:00 UTC on day 1. It has 2 reporting stations, 3 stations
+heard, 1 of them heard once, and 8 reports. The next gap is 0, so the second
+half hour starts at 08:30 UTC. It has 4 reporting stations and no station heard.
+
+#### Open, closed or unknown
+
+This record tells if stations were active. The reports of a path are in
+`almanac_season_counts`. Together they give one of three answers for a half
+hour, a band, a near block and a far region:
+
+| Reports on the path | `covered_minutes` is 30 | 5 or more active stations at both ends | Usually less than one report | Answer |
+|---|---|---|---|---|
+| yes | any | any | any | open |
+| no | yes | yes | yes | closed |
+| no | yes | yes | no | unknown |
+| no | yes | no | any | unknown |
+| no | no, or no row in `station_record_slots` | any | any | unknown |
+
+Before you read "no reports" from `almanac_season_counts`, make sure that the
+seasonal record has the day. The answer is unknown in two more cases: the day is
+in `almanac_lost_days`, or it is after `almanac_fold_watermark_day` in
+`dx_meta`. Use only the rows with `layer = 'pskr'`, because the station counts
+do not hold WSPR stations.
+
+The two limits come from the live rule (`decideCellReason` in
+`cell_reasons.go`). They were measured on live data, so a display that uses this
+record must measure them again. The live rule also refuses "closed" when a
+report crosses from the squares around the area.
+
+- `almanac_season_counts` has one row per 4-character square. Add the reports of
+  all 36 squares of the block, and take the usual number from the same squares.
+  `maidenhead.ClusterAnchorXY` gives the block of a square.
+- The active stations of a block are at least the higher one of `stations` and
+  `reporting_stations`. One station can be in both, so do not add the two.
+- The counts of several blocks can be added for one half hour. They cannot be
+  added across half hours, because the same station counts again.
+- A block at the border of two regions belongs to neither alone, so the sum for
+  a region is an approximation.
+- A receiver that hears nothing sends no report. It looks like a receiver that
+  is switched off, so this record never proves that nobody was there.
+- The counts hold PSKReporter FT8 and FT4 reports only.
+
+---
+
+### `station_record_slots`
+
+The permanent copy of `dx_station_halfhour_coverage`, with the same columns and
+the same primary key. Written together with the month. Without a row here, a
+half hour is unknown, and a missing entry in `station_record_counts` does not
+mean zero stations.
+
+---
+
+### `station_record_months`
+
+One row per stored month. The month is written in one transaction that reads
+its own rows again and compares each half hour with the daily rows. A row here
+proves the month, and only then the daily rows can be pruned.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `year_month` | `INTEGER` | NOT NULL | UTC month as `YYYYMM` (primary key) |
+| `half_hours` | `INTEGER` | NOT NULL | Rows of the month in `station_record_slots` |
+| `entries` | `BIGINT` | NOT NULL | Half hours with a station, over all blocks and bands |
+| `stations` | `BIGINT` | NOT NULL | Sum over all entries |
+| `stations_once` | `BIGINT` | NOT NULL | Sum over all entries |
+| `sent_reports` | `BIGINT` | NOT NULL | Sum over all entries |
+| `reporting_stations` | `BIGINT` | NOT NULL | Sum over all entries |
+| `stored_at` | `TIMESTAMPTZ` | NOT NULL | Time of the transaction |
 
 ---
 

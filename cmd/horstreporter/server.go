@@ -542,6 +542,7 @@ func statsHandler(w http.ResponseWriter, r *http.Request) {
 			AlmanacSNRBackfill:      almanacSNRBackfillState.stats(),
 			AlmanacRecord:           almanacRecordRepairState.stats(),
 			StationHalfHours:        stationHalfHours.stats(),
+			StationRecord:           stationRecord.stats(),
 		}
 	}
 
@@ -720,6 +721,8 @@ type postgresStatsBlock struct {
 	AlmanacRecord *almanacRecordStats `json:"almanac_record"`
 	// StationHalfHours is the health of the station counts per half hour.
 	StationHalfHours *stationHalfHourStatsBlock `json:"station_halfhours"`
+	// StationRecord is the permanent monthly record of these counts.
+	StationRecord *stationRecordStatsBlock `json:"station_record"`
 }
 
 // almanacFoldStatsBlock is postgres.almanac_fold in /api/stats. A watermark

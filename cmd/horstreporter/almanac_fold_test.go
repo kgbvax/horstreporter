@@ -1130,9 +1130,10 @@ func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 		return 1, nil
 	}
 	gateErr := func() (int64, error) { return 0, errors.New("injected gate failure") }
+	at := func(day int64) func() (int64, error) { return func() (int64, error) { return day, nil } }
 	for i := 1; i <= 3; i++ {
 		pruned = map[string]int64{}
-		n, err := pruneRegionBaselinesGated(100, gateErr, prune, &streak)
+		n, err := pruneRegionBaselinesGated(gateErr, at(100), prune, &streak)
 		if err != nil || n != 2 {
 			t.Fatalf("run %d: n=%d err=%v, want 2 nil", i, n, err)
 		}
@@ -1148,15 +1149,24 @@ func TestPruneRegionBaselinesGateFailure(t *testing.T) {
 	}
 
 	pruned = map[string]int64{}
-	n, err := pruneRegionBaselinesGated(100, func() (int64, error) { return 93, nil }, prune, &streak)
+	n, err := pruneRegionBaselinesGated(at(93), at(80), prune, &streak)
 	if err != nil || n != 3 || len(pruned) != 3 { // the wspr_ and prop_ tables are kept for good
 		t.Fatalf("gate ok: n=%d err=%v", n, err)
 	}
 	if pruned["dx_region_baseline_daily"] != 93 {
 		t.Fatalf("dx cutoff = %d, want gated 93", pruned["dx_region_baseline_daily"])
 	}
+	if pruned["dx_station_halfhour"] != 80 || pruned["dx_station_halfhour_coverage"] != 80 {
+		t.Fatalf("station count tables = %v, want the cutoff of their own gate", pruned)
+	}
 	if streak.Load() != 0 {
 		t.Fatalf("streak = %d after success, want 0", streak.Load())
+	}
+
+	pruned = map[string]int64{}
+	n, err = pruneRegionBaselinesGated(at(93), gateErr, prune, &streak)
+	if err != nil || n != 1 || pruned["dx_region_baseline_daily"] != 93 || len(pruned) != 1 {
+		t.Fatalf("station gate failure: n=%d err=%v pruned=%v, want the dx table only", n, err, pruned)
 	}
 
 	for n, want := range map[int64]bool{1: false, 2: false, 3: true, 4: false, 26: false, 27: true, 51: true, 50: false} {

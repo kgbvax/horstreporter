@@ -1463,6 +1463,17 @@ collection has stopped, before the readers miss the days:
 | `queued` | half hours that wait for the database. Healthy: 0. At most 48; each failure is logged once per half hour |
 | `dropped` | half hours lost since the start because the queue was full. Healthy: 0 |
 
+A sibling `station_record` sub-object reports the permanent monthly record of
+these counts (tables `station_record_*`, see `SCHEMA.md`). The first run is 5
+minutes after the start, then one run per hour. The daily counts of a month stay
+until the month is stored:
+
+| Field | Meaning |
+|---|---|
+| `last_stored_month` | last month in the record as `YYYY-MM` (`""` = none, or no run yet). A month is stored on day 3 of the next month, if the daily tables have counts of that next month |
+| `months_waiting` | finished months that are not stored. Healthy: 0. `null` = not known, because no run could read the tables since the start |
+| `last_error_unix` | last failed run since the start (0 = none). A failure is logged once and then once a day |
+
 #### Almanac fold flags
 
 - `-almanac-fold-enable` (default `true`): fold every final day of

@@ -2687,15 +2687,21 @@ func (s *dxPostgresStore) pruneDayIndexedBaselineOlderThan(table string, cutoffD
 //
 // The cutoff is gated by the Almanac fold (dxRegionPruneCutoff): unfolded and
 // unrepaired days are kept past it for a grace period. If the gate cannot be
-// evaluated that table is not pruned this round. The station count tables
-// always keep the plain cutoff.
+// evaluated that table is not pruned this round. The station count tables wait
+// in the same way for the permanent record of their month
+// (stationRecordCutoff).
 func (s *dxPostgresStore) pruneRegionBaselinesOlderThan(cutoffDayIndex int64) (int64, error) {
 	gate := func() (int64, error) {
 		gateCtx, cancel := context.WithTimeout(context.Background(), almanacFoldDayTimeout)
 		defer cancel()
 		return s.dxRegionPruneCutoff(gateCtx, cutoffDayIndex)
 	}
-	return pruneRegionBaselinesGated(cutoffDayIndex, gate, s.pruneDayIndexedBaselineOlderThan, &s.pruneGateFailStreak)
+	stationGate := func() (int64, error) {
+		gateCtx, cancel := context.WithTimeout(context.Background(), pruneDayIndexBatchTimeout)
+		defer cancel()
+		return s.stationRecordCutoff(gateCtx, cutoffDayIndex)
+	}
+	return pruneRegionBaselinesGated(gate, stationGate, s.pruneDayIndexedBaselineOlderThan, &s.pruneGateFailStreak)
 }
 
 // PruneGateFailStreak is the number of consecutive region-baseline prunes
@@ -2717,10 +2723,10 @@ func pruneGateEscalate(n int64) bool {
 // dependencies injected. A gate error skips the dx table (never prune it
 // ungated: that would drop unfolded days without recording them as lost),
 // bumps streak and escalates to ERROR on a persistent failure; a gate
-// success resets streak. The station count tables are always pruned.
+// success resets streak. An error of stationGate skips the station count
+// tables.
 func pruneRegionBaselinesGated(
-	cutoffDayIndex int64,
-	gate func() (int64, error),
+	gate, stationGate func() (int64, error),
 	prune func(table string, cutoffDayIndex int64) (int64, error),
 	streak *atomic.Int64,
 ) (int64, error) {
@@ -2740,10 +2746,15 @@ func pruneRegionBaselinesGated(
 		}
 		total = n
 	}
+	stationCutoff, err := stationGate()
+	if err != nil {
+		logError("station count prune skipped: the state of the permanent record is unknown: %v", err)
+		return total, nil
+	}
 	// Coverage first: a coverage row without block rows would read as a half
 	// hour without stations.
 	for _, table := range []string{"dx_station_halfhour_coverage", "dx_station_halfhour"} {
-		n, err := prune(table, cutoffDayIndex)
+		n, err := prune(table, stationCutoff)
 		total += n
 		if err != nil {
 			return total, fmt.Errorf("%s: %w", table, err)
