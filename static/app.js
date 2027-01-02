@@ -15,6 +15,9 @@ import { initCondDock } from './cond-dock.js';
 import { addPlaceSearch, isCity, takePlace } from './place-search.js';
 import { initHorstKevin } from './horst-kevin.js';
 import { initSettingsPanels } from './settings-panels.js';
+import { dropChosenHour, initForecast } from './forecast.js';
+import { forecastHidesSpots, initForecastMap, syncForecastMap } from './forecast-map.js';
+import { initForecastView } from './forecast-view.js';
 import { updateMapVisualization, updateBandLabels, refreshBandLabels, setBandNormalRateProvider, clearWsprMarkers, resetRenderFingerprint, visibleMapSpots, setRailSpanOverride } from './renderers.js';
 import { latLngToLocator, locatorToBounds, normalizeLongitude, setFaviconColor, getMinSnrMode, getEnabledBands, getSelectedBand, formatNumber, bandColors, getCountryColoringEnabled, pillTextColor, setSubmitMode, isStreaming, icon } from './utils.js';
 import { endPerfTimer, incrementPerfCounter, installPerfDebugApi, perfNow, startPerfTimer } from './perf.js';
@@ -1160,6 +1163,13 @@ initUI();
     initWsprMatrix();
     initAlmanac();
     initHomeCompare();
+    initForecast({ isReplay: isTimelineActive });
+    initForecastView();
+    initForecastMap({
+        isAzimuth: isAzimuthEnabled,
+        render: scheduleRender,
+        onTime: () => { if (!isAzimuthEnabled()) void syncMercatorGraylineLayer(); },
+    });
     setBandNormalRateProvider(getBandNormalRate);
     initCondNow({ onRailChange: refreshBandLabels });
     initCondDock({
@@ -1261,6 +1271,7 @@ export function scheduleRender() {
             // theme/projection toggle, band pill). Instead the
             // retained moment is re-rendered with the current styles.
             if (isTimelineActive()) {
+                syncForecastMap();
                 renderTimelineMomentFrame();
                 lastRenderTime = Date.now();
                 state.renderPending = false;
@@ -1270,14 +1281,16 @@ export function scheduleRender() {
 
             const minutes = document.getElementById('minutes')?.value || 15;
             const renderSpots = getRenderableMapSpots(state.liveSpots);
+            const hideSpots = forecastHidesSpots();
+            syncForecastMap();
             if (isAzimuthEnabled()) {
                 updateBandLabels(renderSpots);
-                renderAzimuthScene({ spots: renderSpots }); // grayline clock defaults to dataNow() (U6, KTD-9)
+                renderAzimuthScene({ spots: hideSpots ? [] : renderSpots }); // grayline clock defaults to dataNow() (U6, KTD-9)
                 syncAzimuthZoomOutHint();
                 endPerfTimer('render.azimuth.frame_ms', rafStart);
             } else {
                 const mercatorTimer = startPerfTimer();
-                updateMapVisualization(renderSpots, parseInt(minutes));
+                updateMapVisualization(renderSpots, parseInt(minutes), { hideSpots });
                 endPerfTimer('render.mercator.frame_ms', mercatorTimer);
             }
 
@@ -2292,6 +2305,7 @@ onTimelineMoment((spots, playhead) => {
     // Pin the shared grayline clock (KTD-9) to the playhead so map.js's
     // bucket/key derivation (and azimuth's in U6) follows data time.
     setDataNowMs(playhead * 1000);
+    syncForecastMap();
     renderTimelineMomentFrame(true);
     updateBandLab();
     updateWsprMatrix();
@@ -2346,6 +2360,7 @@ async function startTimelineMode(rangeSeconds) {
     // and the age-prune interval keeps bounding liveSpots memory. Only the
     // timeline-incompatible overlays are cleared.
     streamRestartedDuringTimeline = false;
+    dropChosenHour();
     if (state.heatLayer) { map.removeLayer(state.heatLayer); state.heatLayer = null; }
     clearWsprMarkers();
     resetRenderFingerprint();

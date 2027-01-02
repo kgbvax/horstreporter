@@ -60,6 +60,8 @@ City names come from <a href="https://www.geonames.org" target="_blank">GeoNames
 
 The magnetic index Kp comes from <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>, license <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>.
 
+The forecast uses <a href="https://github.com/WU6P/VOA" target="_blank">VOA</a> by Nianfeng Li WU6P (MIT license), a JavaScript port of VOACAP by NTIA/ITS. The effective sunspot number of the day comes from <a href="https://prop.kc2g.com/" target="_blank">KC2G</a>, based on ionosondes of the <a href="https://giro.uml.edu/" target="_blank">GIRO</a> network, and the number of the month from <a href="https://www.swpc.noaa.gov/products/predicted-sunspot-number-and-radio-flux" target="_blank">NOAA SWPC</a>.
+
 ## Imprint and privacy
 
 Ingomar Otter DL9ET, Vortlager Damm 6, Lengerich, Germany

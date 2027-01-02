@@ -1766,7 +1766,8 @@ td.hc-less.is-strong { background: var(--hc-less-strong-bg); }
     border-top: 2px solid var(--hc-more);
 }
 .hc-key-home { border-top: 2px dashed var(--hc-less); }
-#home-compare-now[aria-pressed="true"] {
+#home-compare-now[aria-pressed="true"],
+#forecast-now[aria-pressed="true"] {
     background: var(--selected-bg);
     color: var(--selected-text);
     box-shadow: inset 1px 1px 0 var(--selected-edge);
@@ -1775,6 +1776,113 @@ td.hc-less.is-strong { background: var(--hc-less-strong-bg); }
 @media (forced-colors: active) {
     .hc-today { forced-color-adjust: none; background: CanvasText; }
     .hc-cell[aria-selected="true"]:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+/* Forecast horizon (forecast-view.js): the table, marks and curves of vs Home,
+   with one tint in two strengths for the level. */
+.home-compare {
+    --fc-level-1: #dce9f9;
+    --fc-level-2: #86b3e8;
+    --fc-level-text: #14213a;
+}
+body[data-theme="dark"] .home-compare {
+    --fc-level-1: #1a3256;
+    --fc-level-2: #3d74b8;
+    --fc-level-text: #ffffff;
+}
+td.is-level-1,
+.fc-cell-key.is-level-1 { background: var(--fc-level-1); }
+td.is-level-2,
+.fc-cell-key.is-level-2 { background: var(--fc-level-2); }
+.fc-cell-key {
+    display: inline-block;
+    width: 18px;
+    height: 12px;
+    vertical-align: -1px;
+    border: 1px solid var(--border-color);
+}
+.hc-cell .fc-sign-as,
+.hc-cell .fc-sign-better,
+.hc-cell .fc-sign-missing {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--fc-level-text);
+}
+td.is-level-0 .fc-sign-better,
+td.is-level-1 .fc-sign-as { color: var(--text-color); }
+#forecast-body:not(.is-now) .fc-now-only { display: none; }
+.fc-limit { stroke-dasharray: 2 4; }
+.fc-on-map {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+.fc-on-map > span { flex: none; font-weight: 700; }
+.fc-on-map .btn-group { flex: 1 1 auto; }
+
+/* What the VOACAP layer shows, at the lower left of the map. The open dock can
+   leave a thin strip of map: there the label moves above the credits and the
+   zoom buttons. */
+.forecast-label-area {
+    position: absolute;
+    inset: 0;
+    z-index: 1000;
+    pointer-events: none;
+    container-type: inline-size;
+}
+.forecast-label {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    max-width: min(430px, calc(100% - 72px));
+    pointer-events: auto;
+    padding: 5px 8px;
+    border: 1px solid var(--control-border);
+    background: var(--bg-color);
+    color: var(--text-color);
+    font-size: 13px;
+}
+@container (max-width: 750px) {
+    .forecast-label { bottom: 30px; }
+}
+@container (max-width: 300px) {
+    .forecast-label {
+        left: 6px;
+        bottom: 132px;
+        max-width: calc(100% - 12px);
+        font-size: 12px;
+    }
+}
+.forecast-label[hidden],
+.forecast-label [hidden] { display: none; }
+.fc-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+}
+.fc-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+}
+.fc-legend:empty { display: none; }
+.fc-key {
+    display: inline-block;
+    width: 18px;
+    height: 11px;
+    margin-right: 5px;
+    vertical-align: -1px;
+    border: 1px solid var(--border-color);
+}
+.fc-key.is-likely { background: color-mix(in srgb, var(--fc-color) 60%, var(--map-water)); }
+.fc-key.is-possible { background: color-mix(in srgb, var(--fc-color) 25%, var(--map-water)); }
+.setting-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
 }
 
 .cond-collapsed {

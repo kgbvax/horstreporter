@@ -3,24 +3,25 @@ import { setBandLabVisible } from './band-lab.js';
 import { setWsprMatrixVisible } from './wspr-matrix.js';
 import { setAlmanacVisible } from './almanac.js';
 import { setHomeCompareVisible } from './home-compare-view.js';
+import { setForecastViewVisible } from './forecast-view.js';
 import { setGeomagVisible } from './geomag.js';
 import { setPanelToggleState } from './panel-toggle.js';
 import { settings } from './settings-store.js';
 
 // cond-dock.js — the Conditions dock: one in-flow column right of the map that
 // replaces the Band stats, Propagation and Typical openings panels. Tabs:
-// Conditions (horizon Now / Typical / vs Home). The dock never overlays the map; closed,
+// Conditions (horizon Now / Typical / vs Home / Forecast). The dock never overlays the map; closed,
 // it collapses to the hot-band pills plus a Conditions toggle (#cond-collapsed).
 //
 // The dock owns visibility. It switches the data pipelines of the panels it
-// hosts (band-lab.js, wspr-matrix.js, almanac.js, home-compare-view.js, geomag.js) on
+// hosts (band-lab.js, wspr-matrix.js, almanac.js, home-compare-view.js, forecast-view.js, geomag.js) on
 // only while their view is showing, so a closed dock costs no polling.
 
 const OPEN_KEY = 'condDockOpen';
 const HORIZON_KEY = 'condHorizon';
 const WIDTH_KEY = 'condDockWidth';
 
-const HORIZONS = ['now', 'usual', 'home'];
+const HORIZONS = ['now', 'usual', 'home', 'forecast'];
 const MIN_W = 360;
 const TOGGLE_LABELS = { show: 'Show conditions', hide: 'Hide conditions' };
 
@@ -132,6 +133,7 @@ function apply() {
     document.getElementById('cond-now')?.classList.toggle('is-hidden', horizon !== 'now');
     document.getElementById('cond-typical')?.classList.toggle('is-hidden', horizon !== 'usual');
     document.getElementById('cond-home')?.classList.toggle('is-hidden', horizon !== 'home');
+    document.getElementById('cond-forecast')?.classList.toggle('is-hidden', horizon !== 'forecast');
 
     // The legend explains the Now view only.
     document.getElementById('band-lab-legend-help-toggle')?.classList.toggle('is-hidden', tab !== 'conditions' || horizon !== 'now');
@@ -142,6 +144,7 @@ function apply() {
     setWsprMatrixVisible(showConditions && horizon === 'now');
     setAlmanacVisible(showConditions && horizon === 'usual');
     setHomeCompareVisible(showConditions && horizon === 'home');
+    setForecastViewVisible(showConditions && horizon === 'forecast');
 
     // The dock is in-flow: the map's box changed, so Leaflet and the azimuth
     // canvas must re-fit.

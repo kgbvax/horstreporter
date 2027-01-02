@@ -370,18 +370,7 @@ export async function syncMercatorGraylineLayer(options = {}) {
 
     if (!dataUrl) return;
 
-    // Replicate the overlay across adjacent world copies so the terminator is
-    // continuous when panning east/west across the antimeridian (the single
-    // [-180,180] copy used to vanish in neighbouring worlds).
-    const graylineGroup = L.layerGroup([], { pane: 'grayline-pane' });
-    for (let copy = -GRAYLINE_WORLD_COPIES; copy <= GRAYLINE_WORLD_COPIES; copy += 1) {
-        const offset = copy * 360;
-        L.imageOverlay(dataUrl, [[-WEB_MERCATOR_MAX_LAT, -180 + offset], [WEB_MERCATOR_MAX_LAT, 180 + offset]], {
-            pane: 'grayline-pane',
-            interactive: false,
-            opacity: 1
-        }).addTo(graylineGroup);
-    }
+    const graylineGroup = worldImageLayer(dataUrl, 'grayline-pane');
     // Atomic swap: the previous overlay stays on the map until the
     // replacement's images have decoded, so a bucket crossing (every scrub
     // snap) never shows overlay-less frames — the remove→build→add sequence
@@ -391,16 +380,39 @@ export async function syncMercatorGraylineLayer(options = {}) {
     graylineGroup.addTo(map);
     currentGraylineLayer = graylineGroup;
     currentGraylineLayerKey = key;
-    const newImgs = (graylineGroup.getLayers?.() || [])
+    if (prevGroup) pendingGraylineRetirements.add(prevGroup);
+    afterDecode(graylineGroup, () => {
+        pendingGraylineRetirements.delete(prevGroup);
+        if (prevGroup && map) map.removeLayer(prevGroup);
+    });
+}
+
+/**
+ * An image of the whole Web Mercator world as a layer. It is replicated across
+ * adjacent world copies so that it is continuous when panning east/west across
+ * the antimeridian (a single [-180,180] copy would vanish in neighbouring worlds).
+ */
+export function worldImageLayer(dataUrl, pane) {
+    const group = L.layerGroup([], { pane });
+    for (let copy = -GRAYLINE_WORLD_COPIES; copy <= GRAYLINE_WORLD_COPIES; copy += 1) {
+        const offset = copy * 360;
+        L.imageOverlay(dataUrl, [[-WEB_MERCATOR_MAX_LAT, -180 + offset], [WEB_MERCATOR_MAX_LAT, 180 + offset]], {
+            pane,
+            interactive: false,
+            opacity: 1
+        }).addTo(group);
+    }
+    return group;
+}
+
+/** Call back when the images of a layer on the map can be painted. */
+export function afterDecode(group, done) {
+    const images = (group.getLayers?.() || [])
         .map((l) => l.getElement?.())
         .filter(Boolean);
-    if (prevGroup) pendingGraylineRetirements.add(prevGroup);
-    Promise.all(newImgs.map((el) => (el.decode ? el.decode().catch(() => {}) : Promise.resolve())))
-        .catch(() => { /* decode failure: retire anyway, opacity-1 img still paints */ })
-        .then(() => {
-            pendingGraylineRetirements.delete(prevGroup);
-            if (prevGroup && map) map.removeLayer(prevGroup);
-        });
+    Promise.all(images.map((el) => (el.decode ? el.decode().catch(() => {}) : Promise.resolve())))
+        .catch(() => { /* decode failure: go on, an opacity-1 img still paints */ })
+        .then(done);
 }
 
 function currentProjection() {

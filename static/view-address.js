@@ -17,7 +17,7 @@
  * }} Standard
  * @typedef {Standard & {
  *   qth: string, solo: string, filter: Path | null, detail: Path | null,
- *   home: string | null, at: number | null
+ *   home: string | null, at: number | null, voacap?: string | null
  * }} View  at is the number of a UTC half hour, 0 to 47
  * @typedef {Record<string, string | null>} Parts
  */
@@ -30,7 +30,9 @@ export const SOURCES = ['wspr', 'pskr', 'rbn'];
 // The page keeps this source on.
 const BASE_SOURCE = 'pskr';
 export const TIME_RANGES = [15, 30, 60];
-const PANELS = ['closed', 'now', 'typical', 'home'];
+const PANELS = ['closed', 'now', 'typical', 'home', 'forecast'];
+// The VOACAP layer on the map. An address without the part has no layer.
+const VOACAP_LAYERS = ['area'];
 const SLOTS = 48; // half hours of a UTC day
 
 // Values for parts that an address does not contain, for each version. A table
@@ -153,8 +155,8 @@ export function readSwitch(text) {
  *
  * square says how it starts: 'absent' (no qth: no view), 'invalid' or 'valid'.
  * view is null unless the square is valid. Parts that are missing or not
- * readable have the standard value of the version; filter, detail, home and at
- * are then null, and solo is ''.
+ * readable have the standard value of the version; filter, detail, home, at
+ * and voacap are then null, and solo is ''.
  * @param {string} search
  * @returns {{ square: 'absent' | 'invalid' | 'valid', view: View | null }}
  */
@@ -183,9 +185,11 @@ export function parseAddress(search) {
             range: TIME_RANGES.find((minutes) => minutes === range) ?? standard.range,
             src: SOURCES.filter((s) => s === BASE_SOURCE || src.includes(s)),
             filter: readPath(p.get('filter')),
-            detail: panel === 'typical' || panel === 'home' ? readPath(p.get('detail')) : null,
+            detail: ['typical', 'home', 'forecast'].includes(panel) ? readPath(p.get('detail')) : null,
             home: panel === 'home' ? readSquare(p.get('home')) || null : null,
-            at: panel === 'home' ? readSlot(p.get('at')) : null,
+            // Without an open Forecast panel, nothing on the page shows the hour.
+            at: panel === 'home' || panel === 'forecast' ? readSlot(p.get('at')) : null,
+            voacap: VOACAP_LAYERS.find((name) => name === p.get('voacap')) ?? null,
             rbn: readSwitch(p.get('include_rbn')) ?? standard.rbn,
             wspr: readSwitch(p.get('include_wspr')) ?? standard.wspr,
         },
@@ -226,16 +230,17 @@ export function viewParts(view) {
         range: on(String(view.range)),
         src: on(SOURCES.filter((s) => s === BASE_SOURCE || view.src.includes(s)).join('.')),
         filter: on(pathText(view.filter)),
-        detail: on(home || view.panel === 'typical' ? pathText(view.detail) : null),
+        detail: on(home || view.panel === 'typical' || view.panel === 'forecast' ? pathText(view.detail) : null),
         home: on(home ? squareOf(view.home) || null : null),
-        at: on(home ? slotText(view.at) : null),
+        at: on(home || view.panel === 'forecast' ? slotText(view.at) : null),
+        voacap: on(VOACAP_LAYERS.find((name) => name === view.voacap) ?? null),
         include_rbn: String(Boolean(view.rbn)),
         include_wspr: String(Boolean(view.wspr)),
     };
 }
 
 // All parts of a view, in the order of the address.
-export const VIEW_PARTS = ['v', 'qth', 'bands', 'solo', 'age', 'snr', 'adj', 'panel', 'range', 'src', 'filter', 'detail', 'home', 'at', 'include_rbn', 'include_wspr'];
+export const VIEW_PARTS = ['v', 'qth', 'bands', 'solo', 'age', 'snr', 'adj', 'panel', 'range', 'src', 'filter', 'detail', 'home', 'at', 'voacap', 'include_rbn', 'include_wspr'];
 
 /**
  * The only writer of the page address. `parts` maps names to values; null

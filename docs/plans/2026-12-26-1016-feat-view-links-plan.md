@@ -273,7 +273,7 @@ The order of the table is the order in the address. All values use only letters,
 | `age` | 1 to 60 minutes | 15 | always |
 | `snr` | `none`, or `ssb` or `cw` with a limit from -30 to 10 | `ssb0` | always |
 | `adj` | `0`, `1` | `0` | always |
-| `panel` | `closed`, `now`, `typical`, `home` | `closed` | always |
+| `panel` | `closed`, `now`, `typical`, `home`, `forecast` | `closed` | always |
 | `range` | 15, 30, 60 | 15 | always |
 | `src` | `wspr`, `pskr`, `rbn` with dots between them | all three | always |
 | `filter` | band and region, for example `20m.NA` | none | the Now detail filters the map |
@@ -286,7 +286,8 @@ An example is `/?v=1&qth=JO32&bands=80m.40m&age=15&snr=ssb-15&adj=0&panel=now&ra
 
 Rules for parts that do not fit together:
 
-- `home` and `at` count only with `panel=home`. `detail` counts only with `panel=typical` or `panel=home`.
+- `home` counts only with `panel=home`, and `at` only with `panel=home` or `panel=forecast`. `detail` counts only with `panel=typical`, `panel=home` or `panel=forecast`.
+- `voacap=area` is the VOACAP layer on the map (added in January 2027). An address without the part has no layer, so version 1 stays as it is.
 - A detail for a band that is not selected is valid, because the tables show all bands.
 - An unknown band or region makes only its own part missing. In `bands` and `src`, unknown names drop out. If no known name remains, the part counts as missing.
 - `src` always contains `pskr`, because the page keeps this source on.

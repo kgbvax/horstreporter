@@ -11,6 +11,8 @@ import { getBandLabLookbackMinutes } from './band-lab.js';
 import { matrixSources, setDrillDown } from './wspr-matrix.js';
 import { linkDetail, shownDetail } from './almanac.js';
 import { linkHomeCompare, shownHomeCompare } from './home-compare-view.js';
+import { forecastMode } from './forecast.js';
+import { linkForecast, shownForecast } from './forecast-view.js';
 import { dockPanel } from './cond-dock.js';
 import { NO_REPLAY } from './timeline.js';
 import {
@@ -89,6 +91,7 @@ function presentParts() {
 
     const panel = dockPanel();
     const compare = panel === 'home' ? shownHomeCompare() : null;
+    const forecast = panel === 'forecast' ? shownForecast() : null;
     const home = compare?.home || '';
     if (home !== shownHome) {
         shownHome = home;
@@ -106,9 +109,10 @@ function presentParts() {
         range: getBandLabLookbackMinutes(),
         src: matrixSources(),
         filter: state.drillDownBand ? { band: state.drillDownBand, region: state.drillDownRegion } : null,
-        detail: panel === 'typical' ? shownDetail() : compare?.detail ?? null,
+        detail: panel === 'typical' ? shownDetail() : (forecast ?? compare)?.detail ?? null,
         home: placeSquare(home),
-        at: compare?.at ?? null,
+        at: (forecast ?? compare)?.at ?? null,
+        voacap: forecastMode(),
         rbn: el('show-rbn-spots')?.checked !== false,
         wspr: el('show-wspr-spots')?.checked !== false,
     });
@@ -125,6 +129,7 @@ export function openLinkedDetails() {
     if (panel !== view.panel) return;
     if (panel === 'typical' && view.detail) linkDetail(view.detail);
     if (panel === 'home') linkHomeCompare(view);
+    if (panel === 'forecast') linkForecast(view);
 }
 
 // --- The visit line ------------------------------------------------------------------

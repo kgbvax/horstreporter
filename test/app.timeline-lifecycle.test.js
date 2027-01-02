@@ -35,6 +35,7 @@ vi.mock('../static/map.js', () => ({
 
 let azimuthEnabled = false;
 vi.mock('../static/azimuth-runtime.js', () => ({
+    setAzimuthUnderlay: vi.fn(),
     initAzimuthCanvas: vi.fn(),
     isAzimuthEnabled: () => azimuthEnabled,
     loadAzimuthWorldGeoJson: vi.fn(async () => ({})),

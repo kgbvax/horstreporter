@@ -137,6 +137,9 @@ Without proof there is no reason. In contrast to a **No-show**, an empty cell is
 ### Almanac
 The planned from-your-QTH view of *typical* propagation. For each region and band, it shows the Slot-of-day windows in which the path was usually open, expressed as "opened N of M days". It also shows how those windows shift month by month. It describes what is usual, not what is happening now, so it is distinct from the live DX Potential Score and the prop_intel nowcast. "P(open)" is not used for it, because that name belongs to the nowcast.
 
+### Forecast
+What the propagation model VOACAP expects for the next 24 hours, for each hour and band from 80m to 10m. Its input is the **effective sunspot number**: the number that fits what ionosondes around the world measured in the last 24 hours. So it describes the ionosphere of today, and later hours assume that this state stays. Without that number, the forecast is for a typical day of the month, and the page says so. A local surprise opening is never in it. The levels are **likely** (a chance of 70% or more), **possible** (30% or more) and **unlikely**. The page shows no percentages, because those of VOACAP are too high. In contrast, the **Almanac** shows what stations really reported on the last days.
+
 ### Opened N of M days
 The Almanac statistic. A slot is *open* on a day when it reaches a fixed spot floor between the QTH's area and the region. M counts the days on which the QTH's area was active on that band. A cell with too few active days reads as "not enough data", never as "closed". With an SNR floor (the Min SNR slider, snapped to a 5 dB tier from −20 to 0 dB) only spots at or above the floor count toward the spot floor, and days before SNR data was collected drop out of both N and M, so they read as unknown rather than closed.
 
