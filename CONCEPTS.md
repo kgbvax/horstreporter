@@ -140,6 +140,14 @@ The planned from-your-QTH view of *typical* propagation. For each region and ban
 ### Forecast
 What the propagation model VOACAP expects for the next 24 hours, for each hour and band from 80m to 10m. Its input is the **effective sunspot number**: the number that fits what ionosondes around the world measured in the last 24 hours. So it describes the ionosphere of today, and later hours assume that this state stays. Without that number, the forecast is for a typical day of the month, and the page says so. A local surprise opening is never in it. The levels are **likely** (a chance of 70% or more), **possible** (30% or more) and **unlikely**. The page shows no percentages, because those of VOACAP are too high. In contrast, the **Almanac** shows what stations really reported on the last days.
 
+### Difference from the forecast
+The reports of the last 30 minutes against the Forecast, for one band and per block of 6×6 squares.
+- **Heard as forecast**: there are reports, and the forecast is not "unlikely".
+- **Better than forecast**: there are at least two reports, and the forecast is "unlikely".
+- **Likely, but not heard**: the forecast is "likely" in the whole block, at least five stations are active at both ends, and no report connects them.
+
+All other blocks stay blank. An empty block mostly means that nobody is there.
+
 ### Opened N of M days
 The Almanac statistic. A slot is *open* on a day when it reaches a fixed spot floor between the QTH's area and the region. M counts the days on which the QTH's area was active on that band. A cell with too few active days reads as "not enough data", never as "closed". With an SNR floor (the Min SNR slider, snapped to a 5 dB tier from −20 to 0 dB) only spots at or above the floor count toward the spot floor, and days before SNR data was collected drop out of both N and M, so they read as unknown rather than closed.
 

@@ -16,7 +16,7 @@ const live = () => workers.filter((w) => !w.terminated);
 const PAGE = `<input id="qth" value="JO32"><div id="band-container" data-focus-band="20m"></div>
     <input type="checkbox" class="band-enable" value="20m" checked><input type="checkbox" class="band-enable" value="40m" checked><input type="checkbox" class="band-enable" value="6m" checked>
     <input type="radio" name="min-snr" value="none" checked>
-    <button data-voacap-mode="off"></button><button data-voacap-mode="area"></button>
+    <button data-voacap-mode="off"></button><button data-voacap-mode="area"></button><button data-voacap-mode="diff"></button>
     <div id="forecast-label" hidden><strong class="fc-title"></strong><span class="fc-text"></span><button class="fc-now"></button><div class="fc-legend"></div></div>
     <div id="forecast-bar"><input id="forecast-time" type="range" min="0" max="23" value="0"><output id="forecast-time-text"></output><button id="forecast-now"></button></div>
     <div id="forecast-body"></div>`;
@@ -39,6 +39,7 @@ beforeEach(async () => {
     answers = {
         '/api/solar': { available: true, month: '2027-01', sunspot_number: 40, basis: 'today', measured_at: NOW / 1000 - 600, source: 'KC2G' },
         '/api/call_square': { square: 'JN58' },
+        '/api/heard_squares': { squares: [], feed_lag_seconds: 0, activity: { known: true, near: { '20m': 9 }, blocks: {} } },
         '/api/prop_intel/v2': { cells: [], cell_reasons: [] },
         '/api/geomag': { storm: { active: true } },
         '/api/almanac': { m_min: 10, lanes: [{ band: '20m', region: 'NA', n: Array(48).fill(15), m: Array(48).fill(30) }] },
@@ -217,6 +218,18 @@ describe('the map layer', () => {
         document.getElementById('band-container').dataset.focusBand = '';
         mapLayer.syncForecastMap();
         expect(label().textContent).toContain('highest open band');
+    });
+    it('shows the difference for one band now', async () => {
+        await ready('diff');
+        expect(fetch.mock.calls.map((c) => c[0])).toContain('/api/heard_squares?qth=JO32&rings=auto&minutes=30&enabled_bands=20m&active=1');
+        expect(mapLayer.__test.runtime.picture).toMatchObject({ kind: 'diff', blocks: [], proof: true });
+        forecast.chooseHour(NOW + 3 * 3600_000);
+        expect(label().textContent).toContain('needs the present hour');
+        forecast.chooseHour(null);
+        document.getElementById('band-container').dataset.focusBand = '';
+        document.querySelectorAll('.band-enable').forEach((c) => { c.checked = true; });
+        mapLayer.syncForecastMap();
+        expect(label().textContent).toContain('Select one band');
     });
 });
 

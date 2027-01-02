@@ -110,8 +110,8 @@ describe('reading an address', () => {
     });
 
     it('reads the forecast panel with its hour and path, and the VOACAP layer with any panel', () => {
-        const link = '?v=1&qth=JO32&panel=forecast&detail=20m.NA&home=JN58&at=1500&voacap=area';
-        expect(view(link)).toEqual({ ...STANDARD_1, panel: 'forecast', detail: { band: '20m', region: 'NA' }, at: 30, voacap: 'area' });
+        const link = '?v=1&qth=JO32&panel=forecast&detail=20m.NA&home=JN58&at=1500&voacap=diff';
+        expect(view(link)).toEqual({ ...STANDARD_1, panel: 'forecast', detail: { band: '20m', region: 'NA' }, at: 30, voacap: 'diff' });
         expect(view('?v=1&qth=JO32&voacap=area').voacap).toBe('area');
         for (const v of ['off', '', 'x']) expect(view(`?v=1&qth=JO32&voacap=${v}`).voacap).toBeNull();
     });

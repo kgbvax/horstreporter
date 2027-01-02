@@ -174,7 +174,7 @@ The baseline now has three tiers: your own qth history, your **regional** baseli
 Add WSPR reception data as an additional propagation data source alongside PSK Reporter. WSPR runs at lower power and beacons continuously, providing a steady propagation reference even when no one is actively operating.
 
 **Propagation forecast overlay** ✅
-The map can show the VOACAP forecast below the live spots. The Forecast tab of the Conditions dock has a band × region table for each of the next 24 hours. The model uses the present state of the ionosphere, measured by ionosondes around the world.
+The map can show the VOACAP forecast below the live spots, or the difference between the forecast and the reports of the last 30 minutes. The Forecast tab of the Conditions dock has a band × region table for each of the next 24 hours. The model uses the present state of the ionosphere, measured by ionosondes around the world.
 
 **Multi-station / club view**
 Allow multiple callsigns or locators to be monitored simultaneously — useful for a club station or for comparing two antenna systems side by side on the same map.

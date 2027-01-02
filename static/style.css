@@ -1879,6 +1879,16 @@ td.is-level-1 .fc-sign-as { color: var(--text-color); }
 }
 .fc-key.is-likely { background: color-mix(in srgb, var(--fc-color) 60%, var(--map-water)); }
 .fc-key.is-possible { background: color-mix(in srgb, var(--fc-color) 25%, var(--map-water)); }
+/* The same colors and patterns as STATE_STYLE in forecast-layer.js. */
+.fc-key.is-as { border-color: #5b7fb5; background: rgba(91, 127, 181, 0.4); }
+.fc-key.is-better {
+    border-color: #1f9d55;
+    background: repeating-linear-gradient(135deg, #1f9d55 0 2px, rgba(31, 157, 85, 0.3) 2px 5px);
+}
+.fc-key.is-missing {
+    border-color: #d9480f;
+    background: radial-gradient(#d9480f 1.2px, rgba(217, 72, 15, 0.12) 1.4px) 0 0 / 5px 5px;
+}
 .setting-group {
     display: flex;
     flex-direction: column;

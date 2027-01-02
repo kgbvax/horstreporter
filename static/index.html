@@ -33,6 +33,7 @@
     <link rel="modulepreload" href="home-compare-view.js">
     <link rel="modulepreload" href="voacap-model.js">
     <link rel="modulepreload" href="forecast.js">
+    <link rel="modulepreload" href="forecast-diff.js">
     <link rel="modulepreload" href="forecast-layer.js">
     <link rel="modulepreload" href="forecast-map.js">
     <link rel="modulepreload" href="forecast-view.js">
@@ -404,6 +405,7 @@
                         <div class="btn-group segmented-equal" role="group" aria-labelledby="forecast-on-map">
                             <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="off" aria-pressed="true">Off</button>
                             <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="area" aria-pressed="false" title="Where the bands are open in the present state of the ionosphere, below the live spots">Forecast</button>
+                            <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="diff" aria-pressed="false" title="Where the reports of the last 30 minutes and the forecast disagree, for one band">Difference</button>
                         </div>
                     </div>
                 </div>
@@ -430,6 +432,7 @@
                 <div class="btn-group w-100 segmented-equal" role="group" aria-labelledby="voacap-mode-label">
                     <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="off" aria-pressed="true">Off</button>
                     <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="area" aria-pressed="false" title="Where the bands are open in the present state of the ionosphere, below the live spots">Forecast</button>
+                    <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="diff" aria-pressed="false" title="Where the reports of the last 30 minutes and the forecast disagree, for one band">Difference</button>
                 </div>
             </div>
             <!-- DXCC density — only shown when DXCC labels is on -->
