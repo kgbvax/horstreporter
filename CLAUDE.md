@@ -81,6 +81,7 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `feed_lag.go` — measures how late the PSKReporter MQTT feed runs; dx_conditions / hot_bands / prop_intel v2 end their "now" window at the feed head instead of the wall clock while it is late (capped to the hub retention and the restart gap; v2 moves PSKReporter spots only)
 - `no_show.go` / `no_show_handler.go` / `geomag.go` — `/api/no_show`: missing usual lower-band paths of one 3×3 area plus the magnetic storm state and the 2 or 5 days after a storm (GFZ Kp / Hp30 poller, `-geomag-enable`); Horst-Kevin's sign and MCP `whats_unusual` read it. Stateless per request; `TestNoShowReplay` replays saved days from a directory outside the repo (`HORST_NO_SHOW_REPLAY`)
 - `geomag_store.go` / `geomag_handler.go` — Kp history in Postgres (`geomag_kp`, synced from the oldest value that GFZ can still correct) and `/api/geomag` (Kp now, last 24 h, `days=N`); read by the dock's Kp line and MCP `geomagnetic_index`
+- `solar.go` — `/api/solar`: the sunspot number for the VOACAP forecast. It is the effective number of today (`prop.kc2g.com`, fitted to ionosondes, poll every 30 min), else the predicted number of the month (NOAA SWPC, embedded copy `solar_predicted.json`)
 - `almanac_today.go` / `almanac_judgment.go` — what the agenda of `/api/almanac` knows about today: the last days and the present of each opening at 3×3 squares, and `judgeOpening`, the only place that says "likely", "doubtful" or "may end early". Limits and the switches per band stand in `almanac_consts.go`; after a change run `TestAgendaTodayReplay` over saved days from a directory outside the repo (`HORST_AGENDA_REPLAY`)
 - `live_area.go` — adaptive live area (`rings=auto`): widens a sparse home square ring by ring, cached per grid4, shared by stream / dx_conditions / hot_bands / prop_intel v2
 - `dx_postgres.go` — Postgres persistence for raw spots and baseline
@@ -120,6 +121,8 @@ Single Go binary + plain-ES-modules frontend (no React/Vue build pipeline).
 - `cond-dock.js` — the Conditions dock: one in-flow right column (Now / Typical / vs Home horizons) that owns visibility and data polling of the panels it hosts; collapses to the hot-band pills plus a Conditions toggle
 - `place-search.js` — city suggestions for `#qth` and `#home-qth`. A text without a digit is a city name; the field gets the locator of the chosen city, so the rest of the app sees only locators
 - `geomag.js` — the Kp line at the top of the dock, in every horizon
+- `voacap-model.js` — the rules of the VOACAP forecast, pure and shared by the page, the worker and the check script: polar grid, engine input, chance, levels, regions. The limits for likely and possible come from `node scripts/check-voacap.mjs <server address>`, which compares the forecast with the real openings; run it after a change. `node scripts/check-voacap-days.mjs` tests if the sunspot number of the day tells good days from bad days
+- `static/vendor/voacap/` — the engine, a copy of github.com/WU6P/VOA. Only `scripts/update-voacap.mjs` writes it, together with `test/fixtures/voacap-golden.json` (Fortran results)
 - `home-compare.js` / `home-compare-view.js` — the vs Home horizon: pure comparison rules (scaling, limits, facts about the sun and latitude without a claimed cause; symmetric in both places) and the band × region matrix with a time slider. Check the limits on real data with `node scripts/check-home-compare.mjs <server address>`
 - `settings-panels.js` — the Layers / Display buttons below the band rail and the panels they open beside the sidebar
 - `cond-now.js` — the dock's Now rows: verdict, reports / normal and mini plot columns added to the Propagation matrix (`wspr-matrix.js` row-extras hook, numbers from `band-lab.js`)
@@ -143,6 +146,7 @@ Canonical reference: `docs/api.md` (includes response shapes, caches, and explic
 - `GET /api/places` — cities by name with their locator; param: `q` (2 to 60 characters)
 - `GET /api/home_compare` — normal day (48 slots) of two places per band × region; params: `qth`, `home`; answers `pending: true` while a cold query runs
 - `GET /api/geomag` — Kp now, the last 24 hours and the storm state; `days` (max 400) adds daily values from Postgres. No `qth`
+- `GET /api/solar` — sunspot number for the VOACAP forecast: measured today, or predicted for the month. No params
 - `GET /api/call_square` — square of a callsign from reports only (never QRZ or the country centre); params: `call`. The page writes it into its address
 - `GET /api/cw_heard`: do RBN receivers near the operator hear these CW stations? Params: `qth` (locator with 4 or 6 characters), `calls` (`CALL:band`, at most 200)
 - `GET /api/stats` — active connections, history size/minutes

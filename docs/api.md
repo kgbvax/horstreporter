@@ -462,6 +462,29 @@ come from the Postgres table `geomag_kp`, which starts on 1 January 2026. Every 
 hours the server reads Kp again from the oldest preliminary value on, so GFZ
 corrections and gaps after a downtime reach the table.
 
+### `GET /api/solar`: state of the sun for the forecast
+
+No params. The VOACAP forecast of the page reads this answer. VOACAP takes the
+sun as one sunspot number.
+
+Response: `{available, month, sunspot_number, basis?, measured_at?, source?}`.
+
+| Field | Meaning |
+|---|---|
+| `month` | the present UTC month, for example `2027-01` |
+| `sunspot_number` | the input for VOACAP, a whole number |
+| `basis` | `today`: the effective sunspot number, which fits what ionosondes measured in the last 24 hours. `month`: the number for a typical day of the month |
+| `measured_at` | time of the fit, only with `basis` `today` |
+| `source` | `KC2G, GIRO ionosondes` or `NOAA SWPC` |
+
+The server reads the effective number from `prop.kc2g.com` every 30 minutes. A
+failed poll keeps the last value for up to 36 hours. After that, or right after a
+start without an answer, the number that NOAA SWPC predicts for the month stands
+in, multiplied by 0.7. VOACAP uses the scale from before the revision of 2015. An
+embedded copy of the NOAA table covers an outage of NOAA.
+`-solar-enable=false` stops both polls, and the embedded table answers.
+`available` is false only for a month that is in no table.
+
 ### `GET /api/prop_intel`: propagation intelligence nowcast (v1, frozen)
 
 > **Deprecated.** Frozen for horstapp compatibility and superseded by
@@ -1157,6 +1180,19 @@ else `400`), and with the meaning and defaults of `/api/stream`:
 `min_snr_mode`, `ssb_min_db`, `cw_min_db`. RBN and WSPR reports never count,
 because they use other SNR scales. A late PSKReporter feed moves the window
 back.
+
+`active=1` adds the object `activity`. It says where stations were able to make a
+report: the stations that PSKReporter reports name in the newest 30 minutes, as
+sender or as receiver.
+
+| Field | Meaning |
+|---|---|
+| `known` | false while the feed is late or reports of the 30 minutes are missing. `near` and `blocks` are then empty |
+| `near` | stations in the area per band, `{"20m": 14}` |
+| `blocks` | stations per 6×6 block and band, `{"FN00": {"20m": 31}}`. The key is the anchor square of the block |
+
+`enabled_bands` also limits `near` and `blocks`. `minutes` and the signal filter do
+not change them.
 
 Response (shortened):
 

@@ -174,3 +174,68 @@ func TestHeardSquaresCacheKeepsParametersApart(t *testing.T) {
 		t.Errorf("the second read did not use the cache: %s", again)
 	}
 }
+
+// active=1 only adds a part: the rest of the answer stays as it was, and the
+// cache keeps both answers apart.
+func TestHeardSquaresActiveIsAnExtra(t *testing.T) {
+	now := time.Now().Unix()
+	withAreaHeardHistory(t, []MQTTMessage{
+		{T: now - 60, SC: "K1ABC", SL: "FN42AA", RC: "DL2BBB", RL: "JO31BB", B: "20m", MD: "FT8", RP: -10},
+	})
+	heardSquaresAnswers.reset()
+	t.Cleanup(heardSquaresAnswers.reset)
+	get := func(query string) (out map[string]json.RawMessage) {
+		rec := httptest.NewRecorder()
+		heardSquaresHandler(rec, httptest.NewRequest(http.MethodGet, "/api/heard_squares?"+query, nil))
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	plain, active := get("qth=JO31"), get("qth=JO31&active=1")
+	if _, ok := plain["activity"]; ok {
+		t.Error("activity without active=1")
+	}
+	// The history of a test does not cover 30 minutes: nothing is known.
+	if got := string(active["activity"]); got != `{"known":false,"near":{},"blocks":{}}` {
+		t.Errorf("activity = %s", got)
+	}
+	if string(plain["squares"]) != string(active["squares"]) || len(active) != len(plain)+1 {
+		t.Errorf("plain %v, active %v", plain, active)
+	}
+}
+
+func TestCountHeardActivity(t *testing.T) {
+	now := int64(1_798_000_000)
+	msg := func(age int64, sc, sl, rc, rl, band, source string) MQTTMessage {
+		return MQTTMessage{T: now - age, SC: sc, SL: sl, RC: rc, RL: rl, B: band, MD: "FT8", Source: source}
+	}
+	a := countRegionActivity(historyWindow{msgs: []MQTTMessage{
+		msg(60, "DL1AAA", "JO31AA", "K1ABC", "FN42AA", "20m", ""),
+		// The same stations again, one from another square of the same block.
+		msg(50, "dl1aaa", "JO32", "K1ABC", "FN43", "20m", ""),
+		msg(40, "DL1AAA", "JO31AA", "K1ABC", "FN42AA", "15m", ""),
+		msg(30, "W2XYZ", "FN42", "K1ABC", "FN42AA", "20m", ""),
+		// Not PSKReporter, too old, no square.
+		msg(20, "DL2BBB", "JO31", "W3RBN", "FN42", "20m", "rbn"),
+		msg(2000, "DL3CCC", "JO31", "W3OLD", "FN42", "20m", ""),
+		msg(20, "DL4DDD", "", "W3XX", "", "20m", ""),
+	}}, now, now)
+	area := cellReasonArea("JO31", true, nil)
+	block := func(loc string) string { return stationBlockAnchor(stationBlockIndex(loc)) }
+
+	got := countHeardActivity(a, area, streamClientFilter{})
+	if !got.Known || got.Near["20m"] != 1 || got.Near["15m"] != 1 || len(got.Near) != 2 {
+		t.Errorf("near = %+v", got)
+	}
+	if far := got.Blocks[block("FN42")]; far["20m"] != 2 || far["15m"] != 1 {
+		t.Errorf("FN42 block = %v of %v", far, got.Blocks)
+	}
+	only := countHeardActivity(a, area, streamClientFilter{enabledBands: map[string]struct{}{"15m": {}}})
+	if len(only.Near) != 1 || only.Blocks[block("FN42")]["20m"] != 0 || only.Blocks[block("FN42")]["15m"] != 1 {
+		t.Errorf("15m only = %+v", only)
+	}
+	if none := countHeardActivity(nil, area, streamClientFilter{}); none.Known {
+		t.Error("known without a walk")
+	}
+}
