@@ -75,6 +75,7 @@ type regionActivity struct {
 	now, from, head int64 // the active stations lie in [from, head], the feed's newest 30 minutes
 	stations        [clusterBandSlots][cellRegionCount]int
 	squares         map[uint16][]activeStationKey // the same stations by the square they were in
+	pskrSquares     map[uint16][]activeStationKey // of these, the ones with a PSKReporter report
 	world           float64                       // PSKReporter total of [from, head], unit of almanac_ingest_slots
 	minutes         [cellSilentMinutes]int        // PSKReporter reports per full minute up to the clock
 }
@@ -120,10 +121,10 @@ func activeStation(call, loc string, band, reg int, kb []byte) (k activeStationK
 // countRegionActivity walks the window once. A station counts with each source
 // and in each role.
 func countRegionActivity(win historyWindow, head, now int64) *regionActivity {
-	a := &regionActivity{now: now, from: head - cellActiveMinutes*60, head: head, squares: map[uint16][]activeStationKey{}}
+	a := &regionActivity{now: now, from: head - cellActiveMinutes*60, head: head, squares: map[uint16][]activeStationKey{}, pskrSquares: map[uint16][]activeStationKey{}}
 	firstMinute := now/60 - cellSilentMinutes
 	regions := newRawRegionMemo()
-	seen := make(map[activeStationKey]struct{}, 1<<15)
+	seen := make(map[activeStationKey]bool, 1<<15) // true with a PSKReporter report
 	var kb [32]byte
 	for i := range win.msgs {
 		m := &win.msgs[i]
@@ -148,13 +149,16 @@ func countRegionActivity(win historyWindow, head, now int64) *regionActivity {
 			reg       int
 		}{{m.SC, sl, sr}, {m.RC, rl, rr}} {
 			if k, ok := activeStation(end.call, end.loc, band, end.reg, kb[:0]); ok {
-				seen[k] = struct{}{}
+				seen[k] = seen[k] || pskr
 			}
 		}
 	}
 	inRegion := make(map[activeStationKey]struct{}, len(seen))
-	for k := range seen {
+	for k, pskr := range seen {
 		a.squares[k.square] = append(a.squares[k.square], k)
+		if pskr {
+			a.pskrSquares[k.square] = append(a.pskrSquares[k.square], k)
+		}
 		k.square = 0
 		if _, dup := inRegion[k]; !dup && k.region != cellNoRegion {
 			inRegion[k] = struct{}{}
@@ -404,6 +408,26 @@ type cellReasonsRequest struct {
 	usualWorld func(time.Duration) float64
 }
 
+// currentRegionActivity is the shared walk for now, with the history that it
+// read. nil when the feed is late or broken, or when reports of the last 30
+// minutes are missing: silence then proves nothing.
+func currentRegionActivity(wallNow int64) (*regionActivity, historyWindow) {
+	// evalNowFor reports a broken feed as on time, so ask the tracker.
+	lag, measured := pskrFeedLag.estimate(wallNow)
+	if !measured || lag > noShowMaxLagSec {
+		return nil, historyWindow{}
+	}
+	if lag < feedLagApplyMinSec {
+		lag = 0
+	}
+	win := snapshotHubHistoryWindowSeq(wallNow, cellSilentMinutes)
+	activity := sharedRegionActivity.get(win, wallNow-lag, wallNow)
+	if !activity.complete() {
+		return nil, win
+	}
+	return activity, win
+}
+
 // startCellReasons does what needs no database and starts the reads, only when
 // the request can get a reason. nil when the server cannot judge: the feed is
 // late or broken, reports of the last 30 minutes are missing, or the operator's
@@ -414,17 +438,8 @@ func startCellReasons(qth string, surroundings bool, requested *liveArea, wallNo
 	if area == nil {
 		return nil
 	}
-	// evalNowFor reports a broken feed as on time, so ask the tracker.
-	lag, measured := pskrFeedLag.estimate(wallNow)
-	if !measured || lag > noShowMaxLagSec {
-		return nil
-	}
-	if lag < feedLagApplyMinSec {
-		lag = 0
-	}
-	win := snapshotHubHistoryWindowSeq(wallNow, cellSilentMinutes)
-	activity := sharedRegionActivity.get(win, wallNow-lag, wallNow)
-	if !activity.complete() {
+	activity, win := currentRegionActivity(wallNow)
+	if activity == nil {
 		return nil
 	}
 	q := &cellReasonsRequest{activity: activity, here: newAreaActivity(win, area, activity, &sharedCrossings)}
@@ -433,7 +448,7 @@ func startCellReasons(qth string, surroundings bool, requested *liveArea, wallNo
 		squares, halfHour := area.squares(), wallNow-wallNow%1800
 		q.this = startFromHereNormals(squares, halfHour+1800, 30)
 		q.next = startFromHereNormals(squares, halfHour+3600, 30)
-		q.usualWorld = startUsualWorldTotal(wallNow-lag, cellActiveMinutes)
+		q.usualWorld = startUsualWorldTotal(activity.head, cellActiveMinutes)
 	}
 	return q
 }

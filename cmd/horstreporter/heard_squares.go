@@ -61,6 +61,21 @@ type heardSquaresResponse struct {
 	Area           *liveArea     `json:"area,omitempty"`
 	Reports        int           `json:"reports"`
 	Squares        []heardSquare `json:"squares"`
+	// Activity is present with active=1.
+	Activity *heardActivity `json:"activity,omitempty"`
+}
+
+// heardActivity says where stations could have made a report: the stations that
+// PSKReporter reports name in the newest 30 minutes, as sender or receiver.
+// A block without a report proves something only if both ends were active.
+type heardActivity struct {
+	// Known is false while the feed is late or reports are missing. Near and
+	// Blocks are then empty.
+	Known bool `json:"known"`
+	// Near counts the stations in the area, per band.
+	Near map[string]int `json:"near"`
+	// Blocks counts the stations per 6x6 block, named by its anchor square.
+	Blocks map[string]map[string]int `json:"blocks"`
 }
 
 // heardSquaresHandler serves GET /api/heard_squares. The parameters are those
@@ -80,7 +95,11 @@ func heardSquaresHandler(w http.ResponseWriter, r *http.Request) {
 	wall := time.Now().Unix()
 	area := liveAreaForRequest(r, qth, surroundings, wall)
 
+	active := r.URL.Query().Get("active") == "1"
 	key := heardSquaresKey(qth, surroundings, minutes, area, filter)
+	if active {
+		key += "|active"
+	}
 	body, ok := heardSquaresAnswers.get(key, wall)
 	if !ok {
 		now, lag, _ := evalNowFor(wall, minutes)
@@ -88,11 +107,16 @@ func heardSquaresHandler(w http.ResponseWriter, r *http.Request) {
 		hist, release := snapshotHubHistoryWindow(now, minutes)
 		squares, reports := countHeardSquares(hist, qth, surroundings, area, filter, now-int64(minutes)*60, now)
 		release()
-		var err error
-		body, err = json.Marshal(heardSquaresResponse{
+		resp := heardSquaresResponse{
 			GeneratedAt: wall, QTH: qth, Now: now, FeedLagSeconds: lag, WindowMinutes: minutes,
 			Area: area, Reports: reports, Squares: squares,
-		})
+		}
+		if active {
+			activity, _ := currentRegionActivity(wall)
+			resp.Activity = countHeardActivity(activity, cellReasonArea(qth, surroundings, area), filter)
+		}
+		var err error
+		body, err = json.Marshal(resp)
 		if err != nil {
 			http.Error(w, "encoding failed", http.StatusInternalServerError)
 			return
@@ -102,6 +126,56 @@ func heardSquaresHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Write(body)
+}
+
+// countHeardActivity counts the stations of the shared walk in the area and per
+// 6x6 block. A station with two locators counts once per place.
+func countHeardActivity(a *regionActivity, area *liveArea, filter streamClientFilter) *heardActivity {
+	out := &heardActivity{Near: map[string]int{}, Blocks: map[string]map[string]int{}}
+	if a == nil || area == nil {
+		return out
+	}
+	out.Known = true
+	wanted := func(band uint8) bool {
+		_, ok := filter.enabledBands[inScopeBandNames[band]]
+		return ok || len(filter.enabledBands) == 0
+	}
+	type stationIn struct {
+		hash  uint64
+		block int // -1 for the area
+		band  uint8
+	}
+	seen := map[stationIn]struct{}{}
+	first := func(k activeStationKey, block int) bool {
+		s := stationIn{k.hash, block, k.band}
+		_, dup := seen[s]
+		seen[s] = struct{}{}
+		return !dup
+	}
+	area.eachSquare(area.Radius, func(sq uint16) {
+		for _, k := range a.pskrSquares[sq] {
+			if wanted(k.band) && first(k, -1) {
+				out.Near[inScopeBandNames[k.band]]++
+			}
+		}
+	})
+	for sq, stations := range a.pskrSquares {
+		ax, ay := maidenhead.ClusterAnchorXY(int(sq)/180, int(sq)%180)
+		anchor := ""
+		for _, k := range stations {
+			if !wanted(k.band) || !first(k, ax*180+ay) {
+				continue
+			}
+			if anchor == "" {
+				anchor = maidenhead.SquareXYToLocator(ax, ay)
+			}
+			if out.Blocks[anchor] == nil {
+				out.Blocks[anchor] = map[string]int{}
+			}
+			out.Blocks[anchor][inScopeBandNames[k.band]]++
+		}
+	}
+	return out
 }
 
 // countHeardSquares counts the reports of the window [cutoff, now] per far-end
