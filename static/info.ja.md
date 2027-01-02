@@ -62,6 +62,8 @@ horstreporter は中核として pskreporter の firehose を *一度だけ* 購
 
 地磁気指数 Kp は <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>（ライセンス <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>）のデータです。
 
+伝搬予測には Nianfeng Li WU6P 氏の <a href="https://github.com/WU6P/VOA" target="_blank">VOA</a>（MIT ライセンス）を使用しています。NTIA/ITS の VOACAP を JavaScript に移植したものです。当日の実効太陽黒点数は、<a href="https://giro.uml.edu/" target="_blank">GIRO</a> ネットワークのイオノゾンデに基づく <a href="https://prop.kc2g.com/" target="_blank">KC2G</a> のデータで、月ごとの黒点数は <a href="https://www.swpc.noaa.gov/products/predicted-sunspot-number-and-radio-flux" target="_blank">NOAA SWPC</a> によるものです。
+
 ## 発行者情報とプライバシー
 
 Ingomar Otter DL9ET, Vortlager Damm 6, Lengerich, Germany

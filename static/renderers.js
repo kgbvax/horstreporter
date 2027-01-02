@@ -233,7 +233,9 @@ export function computeAutoZoomBox(spots, filterCtx) {
     };
 }
 
-export function updateMapVisualization(spots, maxMinutes) {
+// hideSpots: the map shows another hour than now (VOACAP forecast), so the spots
+// stay off it. The band rail still counts them.
+export function updateMapVisualization(spots, maxMinutes, { hideSpots = false } = {}) {
     if (!map) return;
 
     const perfEnabled = isPerfProfilingEnabled();
@@ -246,7 +248,7 @@ export function updateMapVisualization(spots, maxMinutes) {
 
     // Split spot sources once per render (the grid/area pass and
     // syncWsprMarkers both consume the split).
-    const { regularSpots, wsprSpots } = splitSpotSources(spots);
+    const { regularSpots, wsprSpots } = splitSpotSources(hideSpots ? [] : spots);
 
     if (style === 'active-area') {
         // The field + ring build is the expensive part (tens of ms on a
@@ -256,7 +258,7 @@ export function updateMapVisualization(spots, maxMinutes) {
         // every render.
         const now = Date.now();
         const radiusKm = activeAreaRadiusKm();
-        const key = activeAreaKey(filterCtx, radiusKm);
+        const key = `${activeAreaKey(filterCtx, radiusKm)}|${hideSpots}`;
         if (!state.heatLayer || key !== state.lastActiveAreaKey || (now - (state.lastActiveAreaRebuildAt || 0)) >= ACTIVE_AREA_REBUILD_INTERVAL_MS) {
             state.lastActiveAreaRebuildAt = now;
             state.lastActiveAreaKey = key;
@@ -268,7 +270,7 @@ export function updateMapVisualization(spots, maxMinutes) {
             const filtered = filterActiveAreaSpots(regularSpots, filterCtx);
             state.heatLayer = createTerritoryLayer(filtered, radiusKm).addTo(map);
             incrementPerfCounter('mercator.layers.added', 1);
-            updateBandLabels(spots, filterCtx, new Set(filtered.map((s) => s.band)));
+            updateBandLabels(spots, filterCtx, hideSpots ? null : new Set(filtered.map((s) => s.band)));
         }
     } else {
         // grid-snr: the aggregate is O(n) but cheap; the L.geoJSON layer
@@ -290,13 +292,13 @@ export function updateMapVisualization(spots, maxMinutes) {
         // Every frame, not just on a grid change: the band rail's counts and
         // sparklines move even when no square's appearance does.
         const bandLabelTimer = startPerfTimer();
-        updateBandLabels(spots, filterCtx, gridState.activeBands);
+        updateBandLabels(spots, filterCtx, hideSpots ? null : gridState.activeBands);
         endPerfTimer('mercator.band_labels.total_ms', bandLabelTimer);
     }
 
     syncWsprMarkers(filterWsprMarkerSpots(wsprSpots, filterCtx));
 
-    if (document.getElementById('auto-zoom')?.checked) {
+    if (!hideSpots && document.getElementById('auto-zoom')?.checked) {
         const now = Date.now();
         const interactionCooldownMs = 12000;
         const autoZoomMinIntervalMs = 5000;

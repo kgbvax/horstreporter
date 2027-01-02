@@ -31,6 +31,11 @@
     <link rel="modulepreload" href="almanac.js">
     <link rel="modulepreload" href="home-compare.js">
     <link rel="modulepreload" href="home-compare-view.js">
+    <link rel="modulepreload" href="voacap-model.js">
+    <link rel="modulepreload" href="forecast.js">
+    <link rel="modulepreload" href="forecast-layer.js">
+    <link rel="modulepreload" href="forecast-map.js">
+    <link rel="modulepreload" href="forecast-view.js">
     <link rel="modulepreload" href="place-search.js">
     <link rel="modulepreload" href="hot-band-indicator.js">
     <link rel="modulepreload" href="cond-now.js">
@@ -279,6 +284,14 @@
             <button id="band-solo-clear" type="button" class="panel-toggle band-solo-clear" title="Show all enabled bands" style="display: none;"><span class="band-solo-name"></span> <span aria-hidden="true">&times;</span></button>
             <button id="drill-down-clear" type="button" class="panel-toggle" title="Clear grid-square filter" style="display: none;"></button>
         </div>
+        <!-- What the VOACAP layer shows (forecast-map.js) -->
+        <div class="forecast-label-area">
+            <div id="forecast-label" class="forecast-label" role="status" hidden>
+                <div class="fc-line"><strong class="fc-title"></strong> <span class="fc-text"></span>
+                    <button type="button" class="fc-now btn btn-sm btn-outline-secondary" hidden>Back to now</button></div>
+                <div class="fc-legend"></div>
+            </div>
+        </div>
         <canvas id="azimuth-canvas" class="position-absolute top-0 start-0 w-100 h-100"></canvas>
         <!-- Dock closed: hot-band pills plus the button that reopens the Conditions dock. -->
         <div id="cond-collapsed" class="cond-collapsed">
@@ -312,6 +325,8 @@
                     <label class="btn btn-outline-primary btn-sm" for="cond-horizon-usual" title="Typical openings by time of day">Typical</label>
                     <input type="radio" class="btn-check" id="cond-horizon-home" name="cond-horizon" value="home" autocomplete="off" />
                     <label class="btn btn-outline-primary btn-sm" for="cond-horizon-home" title="How this place differs from your home">vs Home</label>
+                    <input type="radio" class="btn-check" id="cond-horizon-forecast" name="cond-horizon" value="forecast" autocomplete="off" />
+                    <label class="btn btn-outline-primary btn-sm" for="cond-horizon-forecast" title="What the model VOACAP expects for the next 24 hours">Forecast</label>
                 </div>
             </div>
             <div id="cond-now" class="cond-view">
@@ -374,6 +389,25 @@
                     <div id="home-compare-body" aria-busy="false"></div>
                 </div>
             </div>
+            <div id="cond-forecast" class="cond-view is-hidden">
+                <div id="forecast-window" class="home-compare" role="region" aria-label="VOACAP forecast">
+                    <!-- Static, so a redraw never disturbs a slider drag. -->
+                    <div id="forecast-bar" class="hc-bar" hidden>
+                        <label for="forecast-time">Local time</label>
+                        <output id="forecast-time-text" class="hc-time" for="forecast-time"></output>
+                        <input id="forecast-time" type="range" class="form-range" min="0" max="23" step="1" value="0" />
+                        <button id="forecast-now" type="button" class="btn btn-sm btn-outline-secondary" title="Follow the current time" aria-pressed="true">Now</button>
+                    </div>
+                    <div id="forecast-body" aria-busy="false"></div>
+                    <div class="fc-on-map">
+                        <span id="forecast-on-map">On the map</span>
+                        <div class="btn-group segmented-equal" role="group" aria-labelledby="forecast-on-map">
+                            <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="off" aria-pressed="true">Off</button>
+                            <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="area" aria-pressed="false" title="Where the bands are open in the present state of the ionosphere, below the live spots">Forecast</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </aside>
     </div>
@@ -390,6 +424,13 @@
                 <label class="setting-check" title="Show WSPR beacon spots on the live map (propagation reference)"><input type="checkbox" class="form-check-input" id="show-wspr-spots" autocomplete="off" checked>WSPR spots</label>
                 <label class="setting-check"><input type="checkbox" class="form-check-input" id="show-dxcc-labels" autocomplete="off">DXCC labels</label>
                 <div id="country-coloring-root"></div>
+            </div>
+            <div class="setting-group">
+                <span id="voacap-mode-label">VOACAP forecast</span>
+                <div class="btn-group w-100 segmented-equal" role="group" aria-labelledby="voacap-mode-label">
+                    <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="off" aria-pressed="true">Off</button>
+                    <button type="button" class="btn btn-outline-primary btn-sm" data-voacap-mode="area" aria-pressed="false" title="Where the bands are open in the present state of the ionosphere, below the live spots">Forecast</button>
+                </div>
             </div>
             <!-- DXCC density — only shown when DXCC labels is on -->
             <div id="dxcc-density-row" style="display: none;">

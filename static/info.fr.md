@@ -62,6 +62,8 @@ Les noms de villes proviennent de <a href="https://www.geonames.org" target="_bl
 
 L'indice magnétique Kp provient du <a href="https://kp.gfz.de/" target="_blank">GFZ Potsdam</a>, licence <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>.
 
+Les prévisions utilisent <a href="https://github.com/WU6P/VOA" target="_blank">VOA</a> de Nianfeng Li WU6P (licence MIT), un portage en JavaScript de VOACAP de NTIA/ITS. Le nombre effectif de taches solaires du jour provient de <a href="https://prop.kc2g.com/" target="_blank">KC2G</a>, à partir des ionosondes du réseau <a href="https://giro.uml.edu/" target="_blank">GIRO</a>, et celui du mois de <a href="https://www.swpc.noaa.gov/products/predicted-sunspot-number-and-radio-flux" target="_blank">NOAA SWPC</a>.
+
 ## Mentions légales et confidentialité
 
 Ingomar Otter DL9ET, Vortlager Damm 6, Lengerich, Allemagne

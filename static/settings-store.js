@@ -46,6 +46,7 @@ const saved = {
 const VIEW_KEYS = new Set([
     ...BANDS.map((band) => `enable-${band}`), 'selectedBand', UI_STATE_KEY, 'condDockOpen', 'condHorizon',
     'bandLabTimeRangeMinutes', 'wsprMatrixSources', 'rbnSpotsVisible', 'wsprSpotsVisible', 'homeQth',
+    'voacapLayer',
 ]);
 
 // The layer of a visit: key -> text, or null for a key without a value. Keys
@@ -245,7 +246,7 @@ function savedView() {
         .filter((band) => band !== '2m' || is('dk3jfModeEnabled', false));
     const mode = ['none', 'ssb', 'cw'].includes(ui.minSnr) ? ui.minSnr : PAGE_DEFAULTS.snr.mode;
     const horizon = saved.getItem('condHorizon');
-    const openPanel = horizon === 'usual' ? 'typical' : horizon === 'home' ? 'home' : 'now';
+    const openPanel = horizon === 'usual' ? 'typical' : ['home', 'forecast'].includes(horizon || '') ? String(horizon) : 'now';
     const sources = saved.getItem('wsprMatrixSources');
     return {
         qth: squareOfPlace(savedPlace('qth')),
@@ -261,6 +262,7 @@ function savedView() {
         detail: null,
         home: squareOfPlace(savedPlace('homeQth')),
         at: null,
+        voacap: saved.getItem('voacapLayer'),
         rbn: is('rbnSpotsVisible', PAGE_DEFAULTS.rbn),
         wspr: is('wsprSpotsVisible', PAGE_DEFAULTS.wspr),
     };
@@ -309,6 +311,7 @@ function startLayer(view) {
     else keys.set('condHorizon', view.panel === 'typical' ? 'usual' : view.panel);
     keys.set('bandLabTimeRangeMinutes', String(view.range));
     keys.set('wsprMatrixSources', view.src.join(','));
+    keys.set('voacapLayer', view.voacap || 'off');
     keys.set('rbnSpotsVisible', String(view.rbn));
     keys.set('wsprSpotsVisible', String(view.wspr));
 
@@ -329,7 +332,7 @@ function startLayer(view) {
 }
 
 /** @param {string} square */
-function squareCenter(square) {
+export function squareCenter(square) {
     const [lngField, latField, lng, lat] = square;
     /** @param {string} letter */
     const field = (letter) => letter.charCodeAt(0) - 65;

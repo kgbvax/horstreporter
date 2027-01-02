@@ -1174,6 +1174,24 @@ function drawGrayline(ctx, width, height, dataNowMs) {
     ctx.drawImage(overlayCanvas, 0, 0, width, height);
 }
 
+// A layer between the countries and the grayline (the VOACAP forecast). draw
+// gets the canvas and the view: size, what moves the map, and both projections.
+let underlay = null;
+export function setAzimuthUnderlay(draw) {
+    underlay = draw;
+}
+
+function drawUnderlay(ctx, width, height) {
+    underlay?.(ctx, {
+        width,
+        height,
+        key: `${width}x${height}:${state.zoom}:${state.horizonKm}:${state.center[0]}:${state.center[1]}`,
+        moving: Boolean(state.isDragging || state.zoomGesture),
+        unproject: (x, y) => unprojectFromCanvas(x, y, width, height),
+        project: (lat, lng) => projectToCanvas(lat, lng, width, height),
+    });
+}
+
 // Test seam (same pattern as timeline.js/session-ring.js): the grayline cache
 // key machinery and the basemap draw steps without the full scene render.
 export const __internals = { state, drawGrayline, drawBackground, drawWorld, drawWorldCached, drawAzimuthIndicator, drawDxccLabels };
@@ -1533,6 +1551,7 @@ export function renderAzimuthScene({ spots = [], style, dataNowMs } = {}) {
         if (profile) profile.worldStart = nowMs();
         drawWorldCached(state.ctx, width, height, plan);
         if (profile) profile.worldEnd = nowMs();
+        drawUnderlay(state.ctx, width, height);
 
         if (getGraylineEnabled()) {
             if (profile) profile.graylineStart = nowMs();

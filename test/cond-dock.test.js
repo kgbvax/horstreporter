@@ -5,6 +5,7 @@ vi.mock('../static/wspr-matrix.js', () => ({ setWsprMatrixVisible: vi.fn() }));
 vi.mock('../static/almanac.js', () => ({ setAlmanacVisible: vi.fn() }));
 vi.mock('../static/geomag.js', () => ({ setGeomagVisible: vi.fn() }));
 vi.mock('../static/home-compare-view.js', () => ({ setHomeCompareVisible: vi.fn() }));
+vi.mock('../static/forecast-view.js', () => ({ setForecastViewVisible: vi.fn() }));
 
 import { initCondDock, __test } from '../static/cond-dock.js';
 import { migrateLegacyState } from '../static/settings-store.js';
@@ -14,6 +15,7 @@ import { setWsprMatrixVisible } from '../static/wspr-matrix.js';
 import { setAlmanacVisible } from '../static/almanac.js';
 import { setGeomagVisible } from '../static/geomag.js';
 import { setHomeCompareVisible } from '../static/home-compare-view.js';
+import { setForecastViewVisible } from '../static/forecast-view.js';
 
 // Node's own localStorage global shadows jsdom's; use a Map-backed one.
 function installLocalStorageMock(initial = {}) {
@@ -43,10 +45,12 @@ function mountDom() {
                     <input type="radio" name="cond-horizon" value="now" checked>
                     <input type="radio" name="cond-horizon" value="usual">
                     <input type="radio" name="cond-horizon" value="home">
+                    <input type="radio" name="cond-horizon" value="forecast">
                 </div>
                 <div id="cond-now"><select id="band-lab-time-range"></select></div>
                 <div id="cond-typical" class="is-hidden"></div>
                 <div id="cond-home" class="is-hidden"></div>
+                <div id="cond-forecast" class="is-hidden"></div>
             </div>
         </aside>`;
 }
@@ -167,6 +171,19 @@ describe('cond dock', () => {
         click('cond-close');
         expect(setHomeCompareVisible).toHaveBeenLastCalledWith(false);
         expect(setGeomagVisible).toHaveBeenLastCalledWith(false);
+    });
+
+    it('Forecast runs alone and stops with the dock', () => {
+        initCondDock();
+        click('cond-open');
+        const radio = document.querySelector('input[value="forecast"]');
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change', { bubbles: true }));
+        expect([hidden('cond-forecast'), hidden('cond-now'), hidden('cond-home')]).toEqual([false, true, true]);
+        expect(setForecastViewVisible).toHaveBeenLastCalledWith(true);
+        for (const off of [setBandLabVisible, setWsprMatrixVisible, setAlmanacVisible, setHomeCompareVisible]) expect(off).toHaveBeenLastCalledWith(false);
+        click('cond-close');
+        expect(setForecastViewVisible).toHaveBeenLastCalledWith(false);
     });
 
     it('falls back to Now on an unknown saved horizon', () => {

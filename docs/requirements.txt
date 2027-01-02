@@ -31,7 +31,7 @@ Exposure of results to Home Assistant
 
 2.2 Out of Scope
 
-Prediction models (e.g., VOACAP)
+Prediction models in the scoring of bands (the web page shows a VOACAP forecast, which does not enter any score)
 Antenna or station-specific modeling
 Non-digital propagation sources (unless future extension)
 

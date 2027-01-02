@@ -23,6 +23,7 @@ const FULL = {
     detail: { band: '160m', region: 'KH6' },
     home: 'JN58',
     at: 29,
+    voacap: null,
     rbn: false,
     wspr: true,
 };
@@ -46,6 +47,7 @@ const STANDARD_1 = {
     detail: null,
     home: null,
     at: null,
+    voacap: null,
     rbn: true,
     wspr: true,
 };
@@ -107,6 +109,13 @@ describe('reading an address', () => {
         expect(view(VERSION_1.replace('panel=home', 'panel=now'))).toEqual({ ...FULL, panel: 'now', detail: null, home: null, at: null });
     });
 
+    it('reads the forecast panel with its hour and path, and the VOACAP layer with any panel', () => {
+        const link = '?v=1&qth=JO32&panel=forecast&detail=20m.NA&home=JN58&at=1500&voacap=area';
+        expect(view(link)).toEqual({ ...STANDARD_1, panel: 'forecast', detail: { band: '20m', region: 'NA' }, at: 30, voacap: 'area' });
+        expect(view('?v=1&qth=JO32&voacap=area').voacap).toBe('area');
+        for (const v of ['off', '', 'x']) expect(view(`?v=1&qth=JO32&voacap=${v}`).voacap).toBeNull();
+    });
+
     it('always has PSKReporter as a source', () => {
         expect(view('?qth=JO32&src=wspr').src).toEqual(['wspr', 'pskr']);
     });
@@ -130,6 +139,15 @@ describe('writing an address', () => {
         expect(window.location.search).toBe('?v=1&qth=JO32&bands=80m.40m.20m.17m.15m.12m.10m.6m&age=15&snr=ssb0&adj=0'
             + '&panel=closed&range=15&src=wspr.pskr.rbn&include_rbn=true&include_wspr=true');
         expect(view(window.location.search)).toEqual(STANDARD_1);
+    });
+
+    it('writes the VOACAP layer only while it is on', () => {
+        const forecast = { ...STANDARD_1, panel: 'forecast', at: 30, voacap: 'area' };
+        updateAddress(viewParts(forecast));
+        expect(window.location.search).toContain('&at=1500&voacap=area&');
+        expect(view(window.location.search)).toEqual(forecast);
+        updateAddress(viewParts({ ...forecast, voacap: 'off' }));
+        expect(window.location.search).not.toContain('voacap');
     });
 
     it('removes parts that no longer apply', () => {
