@@ -1855,6 +1855,15 @@ td.is-level-1 .fc-sign-as { color: var(--text-color); }
         font-size: 12px;
     }
 }
+@container (max-width: 160px) {
+    .forecast-label {
+        left: 2px;
+        bottom: 166px;
+        max-width: calc(100% - 4px);
+        padding: 3px 4px;
+        overflow-wrap: anywhere;
+    }
+}
 .forecast-label[hidden],
 .forecast-label [hidden] { display: none; }
 .fc-line {
