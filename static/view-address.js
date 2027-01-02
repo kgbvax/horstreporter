@@ -32,7 +32,7 @@ const BASE_SOURCE = 'pskr';
 export const TIME_RANGES = [15, 30, 60];
 const PANELS = ['closed', 'now', 'typical', 'home', 'forecast'];
 // The VOACAP layer on the map. An address without the part has no layer.
-const VOACAP_LAYERS = ['area'];
+const VOACAP_LAYERS = ['area', 'diff'];
 const SLOTS = 48; // half hours of a UTC day
 
 // Values for parts that an address does not contain, for each version. A table

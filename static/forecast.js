@@ -18,7 +18,7 @@ import { getEnabledBands, getMinSnrMode, getSelectedBand } from './utils.js';
 import { FORECAST_BANDS, POINT_COUNT, chanceField, gridPoints, newForecast, putPoint, snrLimit } from './voacap-model.js';
 
 const MODE_KEY = 'voacapLayer';
-export const MODES = ['off', 'area'];
+export const MODES = ['off', 'area', 'diff'];
 const HOUR_MS = 3_600_000;
 const TICK_MS = 20_000;
 const RETRY_MS = 60_000;

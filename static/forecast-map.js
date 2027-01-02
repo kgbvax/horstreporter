@@ -1,5 +1,5 @@
-// forecast-map.js: the VOACAP layer on the map (both projections) and the label
-// that says what it shows.
+// forecast-map.js: the VOACAP layer on the map (both projections), the label
+// that says what it shows, and the poll of the reports for the Difference view.
 //
 // syncForecastMap runs with each frame of the map. It compares one text key and
 // redraws only when the picture changes, so new spots cost nothing here.
@@ -8,11 +8,14 @@ import { setAzimuthUnderlay } from './azimuth-runtime.js';
 import { bandColors } from './utils.js';
 import {
     chooseHour, chosenHour, currentForecast, forecastBands, forecastField, forecastHour, forecastLimit,
-    forecastMode, forecastStatus, forecastTime, onForecast, setForecastMode,
+    forecastMode, forecastSquare, forecastStatus, forecastTime, onForecast, setForecastMode,
 } from './forecast.js';
+import { canProveSilence, compareBlocks } from './forecast-diff.js';
 import { drawAzimuthal, mercatorImage } from './forecast-layer.js';
 
 const PANE = 'forecast-pane';
+const REPORTS_MS = 60_000;
+const MAX_REPORTS_AGE_MS = 5 * 60_000;
 
 const runtime = {
     isAzimuth: () => false,
@@ -21,6 +24,10 @@ const runtime = {
     shownKey: '',     // picture on the Mercator map
     layer: null,
     retired: new Set(),
+    reports: null,    // { key, at, answer }
+    asking: '',
+    triedAt: 0,
+    timer: null,
 };
 
 /** The map shows another hour than now: live spots on it would mislead. */
@@ -28,18 +35,57 @@ export const forecastHidesSpots = () => forecastMode() !== 'off' && chosenHour()
 
 // --- What to paint ---------------------------------------------------------------------
 
+// Why the Difference view has nothing to show, or ''.
+function diffProblem() {
+    if (chosenHour() !== null) return 'The difference needs the present hour.';
+    const { solo, covered } = forecastBands();
+    if (!solo) return 'Select one band at the left to see the difference.';
+    return covered.length ? '' : `VOACAP does not cover ${solo}.`;
+}
+
 function presentPicture() {
     const forecast = currentForecast();
     const mode = forecastMode();
     if (!forecast || mode === 'off') return null;
     const hour = forecastHour();
+    const base = `${mode}|${forecast.key}|${forecast.step}|${hour}|${forecastLimit()}`;
     const { covered } = forecastBands();
-    if (!covered.length) return null;
-    const key = `${mode}|${forecast.key}|${forecast.step}|${hour}|${forecastLimit()}|${covered.join()}`;
+    if (mode === 'area') {
+        if (!covered.length) return null;
+        const key = `${base}|${covered.join()}`;
+        if (runtime.picture?.key === key) return runtime.picture;
+        // The highest band first, see paintPixel.
+        const bands = [...covered].reverse().map((band) => ({ band, color: bandColors[band], field: forecastField(band) }));
+        return { kind: 'area', key, forecast, bands };
+    }
+    if (diffProblem()) return null;
+    const [band] = covered;
+    askReports(band);
+    const reports = runtime.reports;
+    if (reports?.key !== `${forecastSquare()}|${band}` || Date.now() - reports.at > MAX_REPORTS_AGE_MS) return null;
+    const key = `${base}|${band}|${reports.at}`;
     if (runtime.picture?.key === key) return runtime.picture;
-    // The highest band first, see paintPixel.
-    const bands = [...covered].reverse().map((band) => ({ band, color: bandColors[band], field: forecastField(band) }));
-    return { kind: 'area', key, forecast, bands };
+    const blocks = compareBlocks({ forecast, field: forecastField(band), band, limit: forecastLimit(), answer: reports.answer });
+    return { kind: 'diff', key, blocks, proof: canProveSilence(reports.answer, band) };
+}
+
+// The reports of the last 30 minutes for the Difference view, once a minute.
+async function askReports(band) {
+    const key = `${forecastSquare()}|${band}`;
+    const same = key === runtime.asking;
+    if (same && Date.now() - runtime.triedAt < REPORTS_MS) return;
+    runtime.asking = key;
+    runtime.triedAt = Date.now();
+    try {
+        const resp = await fetch(`/api/heard_squares?qth=${forecastSquare()}&rings=auto&minutes=30&enabled_bands=${band}&active=1`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const answer = await resp.json();
+        if (runtime.asking !== key) return;
+        runtime.reports = { key, at: Date.now(), answer };
+        if (syncForecastMap()) runtime.render();
+    } catch (err) {
+        console.warn('reports for the forecast failed:', err);
+    }
 }
 
 // --- Painting ------------------------------------------------------------------------------
@@ -103,12 +149,19 @@ function labelParts() {
     if (mode === 'off') return null;
     const forecast = currentForecast();
     const status = forecastStatus();
-    const problem = statusText(status, Boolean(forecast));
+    const problem = statusText(status, Boolean(forecast)) || (mode === 'diff' ? diffProblem() : '');
     if (problem) return { title: 'VOACAP', text: problem, legend: '' };
     const time = `${clock(forecastTime())}${chosenHour() === null ? '' : ', live spots hidden'}`;
     const day = basisText(forecast);
     const { solo, covered } = forecastBands();
     const rough = status.status === 'loading' ? `, still rough (${Math.round(100 * status.share)}%)` : '';
+    if (mode === 'diff') {
+        // Without the proof of active stations, silence says nothing.
+        const unproved = runtime.picture && !runtime.picture.proof ? '. Too little data now to show what is not heard' : '';
+        return runtime.picture
+            ? { title: `VOACAP and reports, ${solo}`, text: `last 30 min against the forecast for ${forecast.solar.basis === 'today' ? day : `a ${day}`}${unproved}`, legend: 'diff' }
+            : { title: `VOACAP and reports, ${solo}`, text: 'Loading the reports', legend: '' };
+    }
     if (!covered.length) return { title: 'VOACAP', text: solo ? `VOACAP does not cover ${solo}.` : 'VOACAP covers 80m to 10m.', legend: '' };
     return { title: `VOACAP ${time}`, text: `${day}${rough}`, legend: covered.length > 1 ? 'bands' : 'band', color: covered.length > 1 ? '' : bandColors[covered[0]] };
 }
@@ -116,6 +169,7 @@ function labelParts() {
 const LEGENDS = {
     band: '<span><i class="fc-key is-likely"></i>likely</span><span><i class="fc-key is-possible"></i>possible</span>',
     bands: '<span><i class="fc-key is-likely"></i>likely</span><span><i class="fc-key is-possible"></i>possible</span><span>color: highest open band</span>',
+    diff: '<span><i class="fc-key is-as"></i>heard as forecast</span><span><i class="fc-key is-better"></i>better than forecast</span><span><i class="fc-key is-missing"></i>likely, but not heard</span>',
 };
 
 let labelKey = '';
@@ -171,6 +225,10 @@ export function initForecastMap({ isAzimuth, render, onTime }) {
         hour = chosenHour();
         hidden = now;
     });
+    // New reports for the Difference view also without new spots.
+    runtime.timer = setInterval(() => {
+        if (forecastMode() === 'diff' && document.visibilityState === 'visible' && syncForecastMap()) render();
+    }, REPORTS_MS / 2);
     renderModeButtons();
     syncForecastMap();
 }

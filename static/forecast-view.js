@@ -81,7 +81,7 @@ export function readLive(data) {
     return marks;
 }
 
-/** 'as', 'better', 'missing' or '' for a path. One report can have a wrong place or band, so 'better' needs two. */
+/** 'as', 'better', 'missing' or '' for a path, the rules of the Difference view. */
 export function liveMark(level, live, limit) {
     if (!live || level === null) return '';
     if (live.reports > 0 && live.best + SNR_BANDWIDTH_DB >= limit) {

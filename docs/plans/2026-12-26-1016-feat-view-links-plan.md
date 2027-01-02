@@ -287,7 +287,7 @@ An example is `/?v=1&qth=JO32&bands=80m.40m&age=15&snr=ssb-15&adj=0&panel=now&ra
 Rules for parts that do not fit together:
 
 - `home` counts only with `panel=home`, and `at` only with `panel=home` or `panel=forecast`. `detail` counts only with `panel=typical`, `panel=home` or `panel=forecast`.
-- `voacap=area` is the VOACAP layer on the map (added in January 2027). An address without the part has no layer, so version 1 stays as it is.
+- `voacap=area` or `voacap=diff` is the VOACAP layer on the map (added in January 2027). An address without the part has no layer, so version 1 stays as it is.
 - A detail for a band that is not selected is valid, because the tables show all bands.
 - An unknown band or region makes only its own part missing. In `bands` and `src`, unknown names drop out. If no known name remains, the part counts as missing.
 - `src` always contains `pskr`, because the page keeps this source on.
